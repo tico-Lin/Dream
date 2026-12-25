@@ -920,6 +920,7 @@ import { InputController } from "../src/platform/input.js";
   sim.startRun("arcade");
   sim.invuln = 0;
   sim.warmupBeats = 4;
+  sim.warmupBlasted = true;
   sim.setPointer(640, 360);
   sim.bullets.length = 0;
   sim.onBeatTick(6);
@@ -1109,9 +1110,116 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.14.0"), "sw.js cache must bump to v1.14.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.15.0"), "sw.js cache must bump to v1.15.0");
 
-  console.log("[verify-sim] 13/13 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
+  console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.14 FULL SUITE VERIFIED HEADLESSLY!");
+// 14. v1.15 All-Ages Causal Consistency: Penalty-Free Safety Vent & Interactive Warmup Handshake
+{
+  // 14a. Penalty-free emergency safety vent across arcade, roguelite, and hallucination
+  for (const modeId of ["arcade", "roguelite", "hallucination"]) {
+    const events = [];
+    const sim = new GameSimulation({ width: 1280, height: 720, modeId, onEvent: (e) => events.push(e) });
+    sim.startRun(modeId);
+    sim.invuln = 1.0;
+    sim.streak = 5;
+    sim.perfectStreak = 3;
+    for (let i = 0; i < N; i++) sim.pth[i] = 0.4;
+    sim.step(FIXED_DT);
+    assert.equal(sim.overSyncWarning, true, `${modeId}: aligned phases must trigger overSyncWarning`);
+
+    events.length = 0;
+    sim.floats.length = 0;
+    sim.blastCd = 0;
+    const grade = sim.triggerBeatBlast({ distSec: 0.2, signedSec: -0.2 });
+    assert.equal(grade, "MISS", `${modeId}: safety vent keeps honest MISS grade`);
+    assert.equal(sim.lastVentAmount, 0.2, `${modeId}: safety vent applies 0.20 phase scatter`);
+    assert.equal(sim.overSyncWarning, false, `${modeId}: safety vent exits overSyncWarning immediately`);
+    assert.equal(sim.streak, 5, `${modeId}: obeying red overSyncWarning must preserve all-ages streak`);
+    assert.equal(sim.perfectStreak, 0, `${modeId}: safety vent resets strict perfectStreak`);
+    assert.ok(events.some((e) => e.type === "sound" && e.name === "safetyVent"), `${modeId}: safety vent emits calm safetyVent sound`);
+    assert.ok(!events.some((e) => e.type === "sound" && e.name === "offBeat"), `${modeId}: safety vent must not emit punitive offBeat buzz`);
+    assert.ok(sim.floats.some((f) => f.text === "✓ 安全洩壓"), `${modeId}: safety vent shows positive-neutral ✓ 安全洩壓 cue`);
+  }
+
+  // 14b. Honest boundary contrast: normal non-warning OFF-BEAT & competitive rhythm mode stay strict
+  {
+    const evArc = [];
+    const simArc = new GameSimulation({ width: 1280, height: 720, modeId: "arcade", onEvent: (e) => evArc.push(e) });
+    simArc.startRun("arcade");
+    simArc.streak = 4;
+    simArc.overSyncWarning = false;
+    simArc.blastCd = 0;
+    assert.equal(simArc.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+    assert.equal(simArc.streak, 0, "Normal non-warning OFF-BEAT must still reset streak");
+    assert.equal(simArc.lastVentAmount, 0.08, "Normal non-warning OFF-BEAT keeps 0.08 vent");
+    assert.ok(evArc.some((e) => e.type === "sound" && e.name === "offBeat"), "Normal OFF-BEAT emits offBeat sound");
+
+    const evRhy = [];
+    const simRhy = new GameSimulation({ width: 1280, height: 720, modeId: "rhythm", onEvent: (e) => evRhy.push(e) });
+    simRhy.startRun("rhythm");
+    simRhy.invuln = 1.0;
+    simRhy.streak = 4;
+    for (let i = 0; i < N; i++) simRhy.pth[i] = 0.4;
+    simRhy.step(FIXED_DT);
+    assert.equal(simRhy.overSyncWarning, true);
+    evRhy.length = 0;
+    simRhy.blastCd = 0;
+    assert.equal(simRhy.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+    assert.equal(simRhy.streak, 0, "Competitive rhythm mode preserves strict streak penalty during overSyncWarning");
+    assert.ok(evRhy.some((e) => e.type === "sound" && e.name === "offBeat"), "Competitive rhythm mode emits offBeat sound");
+  }
+
+  // 14c. Interactive ACT1 warmup handshake (de-spammed, waits for 1st blast up to beat 8, zero delay if already blasted)
+  {
+    const simNew = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    simNew.startRun("arcade");
+    assert.equal(simNew.warmupBlasted, false);
+    simNew.floats.length = 0;
+    simNew.bullets.length = 0;
+    for (let b = 1; b <= 4; b++) simNew.onBeatTick(b);
+    assert.equal(simNew.bullets.length, 0, "No ACT1 bullets during beats 1-4");
+    assert.equal(simNew.floats.length, 1, "De-spammed warmup emits only 1 float during beats 1-4");
+
+    // Player has not blasted yet -> beats 5..8 hold bullets safely, nudging once on beat 5
+    for (let b = 5; b <= 8; b++) simNew.onBeatTick(b);
+    assert.equal(simNew.bullets.length, 0, "Unblasted beginner stays safe through beat 8");
+    assert.equal(simNew.floats.length, 2, "Warmup adds only 1 gentle nudge at beat 5");
+
+    // AFK safety cap: beat 9 (even/odd check -> beat 10 even) resumes combat automatically
+    simNew.onBeatTick(9);
+    simNew.onBeatTick(10);
+    assert.ok(simNew.bullets.length >= 1, "AFK safety cap resumes ACT1 bullets after beat 8");
+
+    // Experienced player who blasts during beats 1-4 enters combat immediately at beat 5-6 (zero tempo drag)
+    const simVet = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    simVet.startRun("arcade");
+    simVet.onBeatTick(1);
+    simVet.blastCd = 0;
+    simVet.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+    assert.equal(simVet.warmupBlasted, true, "First blast completes warmup handshake");
+    for (let b = 2; b <= 4; b++) simVet.onBeatTick(b);
+    simVet.bullets.length = 0;
+    simVet.onBeatTick(6); // warmupBeats=5, beatIdx=6 (even) -> fires immediately
+    assert.ok(simVet.bullets.length >= 1, "Blasted player starts combat right after beat 4 with zero delay");
+
+    // returnToTitle resets warmupBlasted
+    simVet.returnToTitle();
+    assert.equal(simVet.warmupBlasted, false, "returnToTitle must reset warmupBlasted");
+  }
+
+  // 14d. SoundClock safetyVent handler & version sync contracts
+  {
+    const sc = new SoundClock();
+    sc.handleSoundEvent({ name: "safetyVent" }); // safe no-op without AudioContext
+    const soundSrc = fs.readFileSync(new URL("../src/audio/sound-clock.js", import.meta.url), "utf8");
+    const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
+    assert.equal(pkgSrc.version, "1.15.0", "package.json version must bump to 1.15.0");
+  }
+
+  console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.15 FULL SUITE VERIFIED HEADLESSLY!");
