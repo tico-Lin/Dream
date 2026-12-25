@@ -189,6 +189,7 @@ export const HallucinationRuleModule = {
         for (let i = 0; i < N; i += 2) {
           const dx = h.phantom.x - sim.px[i];
           const dy = h.phantom.y - sim.py[i];
+          if (dx * dx + dy * dy >= 16900) continue;
           const d = Math.hypot(dx, dy) + 1;
           if (d < 130) {
             const pull = (1 - d / 130) * 650 * dt;
@@ -247,14 +248,7 @@ export const HallucinationRuleModule = {
       const sx = ((col + 0.5) / SPORE_COLS) * sim.width;
       const sy = ((row + 0.5) / SPORE_ROWS) * sim.height;
       const a = Math.atan2(sim.my - sy, sim.mx - sx);
-      sim.bullets.push({
-        x: sx,
-        y: sy,
-        vx: Math.cos(a) * 195,
-        vy: Math.sin(a) * 195,
-        r: 6,
-        color: "#FF3B6B",
-      });
+      sim._spawnBulletSafe(sx, sy, Math.cos(a) * 195, Math.sin(a) * 195, 6, "#FF3B6B");
     }
 
     // #3 Zero-permission DOM Tremor Popup & Title update when trembling
@@ -402,7 +396,7 @@ export const HallucinationRuleModule = {
         const pay = steady ? 2 : 1;
         h.debtBeats = Math.max(0, h.debtBeats - pay);
         h.clockOffsetSec = Math.max(0, h.clockOffsetSec - pay * 2.5);
-        if (!steady) h.debtMult = Math.min(6.0, h.debtMult + 0.25);
+        if (!steady) h.debtMult = Math.min(5.0, h.debtMult + 0.25);
 
         if (h.debtBeats === 0) {
           const burst = Math.round(h.debtMult * Math.max(0.3, sim.R) * 420);

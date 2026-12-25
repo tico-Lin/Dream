@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.14.0 — 真實無偏影音延遲校準、跨模式零貼臉／零 GC 一致性與輸入／低閃爍無障礙加固
+- **真實無偏影音延遲校準與安全對局中校準**：將 `#calibPulse` 取樣由 `click`（受放開手延遲影響 +40–120ms）改為 `pointerdown` 與鍵盤 `Space`/`Enter`，並以離群過濾＋截尾平均（`calcRobustOffsetMs`，滿 4 拍有效取樣才寫入）取代單點算術平均；重開校準面板自動復位文案與縮放；對局中開啟校準會自動進入安全暫停（享 2 拍倒數與 1.2s 無敵保護）且不破壞進行中的 132 BPM 時鐘原點；`SoundClock.beatPhase()` 取消負值鉗制，修正藍牙耳機高正偏移（如 `+250ms`）開局凍結拍環問題。
+- **跨模式安全生彈與 100% 熱路徑零 `splice`**：`HallucinationRuleModule` 孢子溢位彈幕改走 `sim._spawnBulletSafe()` 杜絕 0 幀貼臉中彈、幻肢牽引加入平方距離早退並統一時間欠條倍率上限（`5.0`）；`RogueliteRuleModule` 撞牆消彈改採 $O(1)$ `_swapRemove` 並消除熱路徑聯動閉包配置。
+- **輸入防呆、巢狀焦點堆疊與 WCAG 低閃爍護眼**：`InputController` 於 `pointerdown` 開頭補上 `isModalOpen()` 防護與非左／右鍵攔截（杜絕中鍵／側鍵瞬移核心）、限縮 `pointercancel` 僅影響當前主指標、修正暫停中按 `P` 鍵可正常恢復遊戲；`HudController` 改用 `_focusStack` 堆疊支援暫停→校準巢狀焦點還原，且護眼模式下不改寫 `document.title`；`.devour-telegraph` 閃爍頻率由 5 Hz 降至 2.5 Hz（符合 WCAG 2.3.1 ≤3 Hz 標準）並於護眼與減動媒體查詢補齊 `.boss-bar-wrap`/`.hud-bottom`，通過 **13/13** 無頭自動化驗證。
+
 ### v1.13.0 — 全齡零冤死開局、誠實過載安全洩壓、零跳閃拍環與行動端彈窗捲動加固
 - **零貼臉彈幕安全生怪距（`_spawnBulletSafe`）**：為 `ACT I`、`ACT II`、`BOSS` 三階段與頭目 AI 反擊（`pull`／`blast`）全面套用最小 `64px` 安全生成半徑與角落反推防呆；即使小朋友或長輩剛按完中央「點擊開拍」尚未移開游標，也絕不再吃 0 反應幀貼臉彈幕。
 - **誠實緊急安全洩壓與音遊暖身 4 拍免罰**：維持 `PERFECT (0.32) > GOOD (0.16) > 一般 OFF-BEAT (0.08)` 技術梯度，當紅色「`放開洩壓！`」警戒（`overSyncWarning`）觸發時，玩家主動放手即給予 `0.20` 緊急洩壓並同幀解除過載警戒，杜絕「照做放手仍立刻彈回扣血」的假安全閥；同時音遊大師前 4 拍暖身試按若為 `MISS` 不再污染準度百分比（`PERFECT`/`GOOD` 仍正常獎勵）。

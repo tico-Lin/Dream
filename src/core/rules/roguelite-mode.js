@@ -156,7 +156,7 @@ export const RogueliteRuleModule = {
 
   onWallBounce(sim, particleIdx, speed) {
     // Synergy: 深淵彈射 (anti_grav + zero_damp) adds tangential kick on wall impact
-    if (this.hasSynergy(sim, "abyss_pinball") && speed > 180) {
+    if (sim.hasRelic("anti_grav") && sim.hasRelic("zero_damp") && speed > 180) {
       const tx = -sim.pvy[particleIdx];
       const ty = sim.pvx[particleIdx];
       const len = Math.hypot(tx, ty) + 0.01;
@@ -169,7 +169,7 @@ export const RogueliteRuleModule = {
     sim._wallEchoCd = 0.25;
     const x = sim.px[particleIdx];
     const y = sim.py[particleIdx];
-    const hasResonance = this.hasSynergy(sim, "perpetual_resonance");
+    const hasResonance = sim.hasRelic("zero_damp");
     const rad = hasResonance ? 145 : 90;
 
     sim.rings.push({ x, y, r: 10, maxR: rad, color: "#4ECDC4", life: 0.75 });
@@ -178,7 +178,7 @@ export const RogueliteRuleModule = {
     if (hasResonance) {
       for (let i = sim.bullets.length - 1; i >= 0; i--) {
         if (Math.hypot(sim.bullets[i].x - x, sim.bullets[i].y - y) < rad) {
-          sim.bullets.splice(i, 1);
+          sim._swapRemove(sim.bullets, i);
         }
       }
     }

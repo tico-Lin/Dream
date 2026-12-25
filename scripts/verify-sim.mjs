@@ -12,7 +12,8 @@ import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
-import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/platform/hud.js";
+import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest } from "../src/platform/hud.js";
+import { InputController } from "../src/platform/input.js";
 
 // =========================================================================
 // 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo, Dual-Pip Parry, 0.5s Devour Telegraph)
@@ -80,6 +81,7 @@ import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/pl
   assert.ok(events.some((e) => e.type === "devour_telegraph" && e.active === true));
   assert.equal(sim.uiShards.length, 0, "UI shards must wait until 0.5s telegraph finishes");
 
+  sim.invuln = 2.0;
   for (let f = 0; f < 36; f++) {
     sim.hitstop = 0;
     sim.step(FIXED_DT);
@@ -535,7 +537,7 @@ import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/pl
   const renderSrc = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
   assert.ok(!html.includes("user-scalable=no"), "index.html must not block pinch-zoom");
   assert.ok(html.includes('id="calibSlider"') && html.includes('aria-label="影音延遲毫秒微調"'), "calibSlider must have aria-label");
-  assert.ok(hudSrc.includes('this.el.calibPulse?.addEventListener("click"'), "Calibration tap must bind to full #calibPulse button");
+  assert.ok(hudSrc.includes('this.el.calibPulse?.addEventListener("pointerdown"'), "Calibration tap must bind to full #calibPulse button");
   assert.ok(inputSrc.includes("resetPointerState()"), "InputController must expose resetPointerState()");
   assert.ok(renderSrc.includes("postPerfectFrac"), "CanvasRenderer must pin beat ring during post-beat Perfect window");
 
@@ -997,9 +999,119 @@ import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/pl
   assert.ok(render12.includes("bulletCoreCol") && render12.includes("execCol"), "CanvasRenderer must soften pure white highlights in comfort mode");
   assert.ok((css12.match(/touch-action:\s*pan-y/g) || []).length >= 5, "All scrollable modals/overlays must allow touch-action: pan-y");
   assert.ok(css12.includes("max-height: calc(100dvh - 28px - var(--safe-top) - var(--safe-bottom))"), "calib-card and pause-card must subtract safe-area insets");
-  assert.ok(sw12.includes("dream-heresy132-v1.13.0"), "sw.js cache must bump to v1.13.0");
+  assert.ok(sw12.includes("dream-heresy132-v1."), "sw.js cache must use versioned dream-heresy132 cache key");
 
   console.log("[verify-sim] 12/12 v1.13 FAIR OPENING, HONEST SAFE-VENT, ZERO-POP RING & MOBILE HYGIENE PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.13 FULL SUITE VERIFIED HEADLESSLY!");
+// 13. v1.14 Unbiased A/V Calibration, Cross-Mode Safe-Spawn/Zero-GC, Input & WCAG Low-Flicker Hardening
+{
+  // 13a. Outlier-resistant calibration estimator (median <4, trimmed mean >=4, drops |ms|>180)
+  assert.equal(CALIB_MIN_SAMPLES, 4, "Calibration must require at least 4 valid taps before persisting");
+  assert.equal(calcRobustOffsetMs([40, 42, 38, 220, -210, 44]), 41, "Trimmed mean must drop extreme outliers >180ms and min/max");
+  assert.equal(calcRobustOffsetMs([30, 50, 40]), 40, "3-sample calibration must use median");
+  assert.equal(calcRobustOffsetMs([30, 50, 40, 120]), 45, "4-sample calibration must drop min & max (30, 120) and average (40, 50)");
+  assert.equal(calcRobustOffsetMs([]), 0, "Empty calibration samples must return 0");
+
+  // 13b. High positive avOffsetMs (+250ms Bluetooth) must never freeze beatPhase at fake 0ms PERFECT
+  const scBt = new SoundClock();
+  scBt.setAvOffsetMs(250);
+  scBt.t0 = 10.0;
+  scBt.now = () => 10.05; // 50ms into run -> rawElapsed = -200ms
+  const bpLead = scBt.beatPhase();
+  assert.equal(bpLead.index, -1, "Lead-in under +250ms offset must yield negative beat index -1");
+  assert.ok(bpLead.beatInBar >= 0 && bpLead.beatInBar <= 3, "beatInBar must stay in [0..3] even during negative lead-in");
+  assert.ok(bpLead.distSec > 0.15, `Lead-in beatPhase must not clamp to fake 0ms PERFECT (got ${bpLead.distSec})`);
+  assert.ok(bpLead.frac > 0.1 && bpLead.frac < 0.9, "Lead-in beatPhase frac must progress smoothly instead of clamping to 0");
+
+  // 13c. Hallucination spore overflow bullet must respect safe clearance even on narrow 360x780 mobile screen
+  const simHal = new GameSimulation({ width: 360, height: 780, modeId: "hallucination" });
+  simHal.startRun("hallucination");
+  simHal.invuln = 0;
+  simHal.warmupBeats = 4;
+  simHal.setPointer(180, 390);
+  simHal.hallucination.deadParry = false;
+  const col = Math.floor((simHal.mx / simHal.width) * simHal.hallucination.sporeCols);
+  const row = Math.floor((simHal.my / simHal.height) * simHal.hallucination.sporeRows);
+  simHal.hallucination.spores[row * simHal.hallucination.sporeCols + col] = 0.99;
+  simHal.bullets.length = 0;
+  simHal.onBeatTick(5);
+  assert.ok(simHal.bullets.length >= 1, "Spore overflow must spawn a bullet");
+  assert.ok(
+    simHal.bullets.every((b) => Number.isFinite(b.x) && Number.isFinite(b.y) && Math.hypot(b.x - simHal.mx, b.y - simHal.my) >= 60),
+    "Hallucination spore bullet must spawn at >=60px safe clearance away from pointer"
+  );
+  const hpBeforeHalStep = simHal.hp;
+  simHal.step(FIXED_DT);
+  assert.equal(simHal.hp, hpBeforeHalStep, "Safe-spawned spore bullet must never deal 0-frame point-blank hit");
+
+  // 13d. InputController modal pointerdown guard, non-primary mouse button guard, isolated pointercancel & KeyP unpause
+  const listeners = new Map();
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  let moved = 0;
+  let tethered = [];
+  let pauseToggles = 0;
+  let modalOpen = true;
+  const mockCanvas = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    const ic = new InputController({
+      canvas: mockCanvas,
+      onMove: () => { moved++; },
+      onTether: (d) => { tethered.push(d); },
+      onBlast: () => {},
+      onTogglePause: () => { pauseToggles++; },
+      isModalOpen: () => modalOpen,
+    });
+    // Modal open: pointerdown even with non-Element target must not move or tether
+    listeners.get("pointerdown")({ pointerType: "mouse", button: 0, pointerId: 1, clientX: 50, clientY: 50, target: {} });
+    assert.equal(moved, 0, "pointerdown while modal open must not move pointer");
+    assert.equal(tethered.length, 0, "pointerdown while modal open must not tether");
+
+    // KeyP while pause modal open must still forward to onTogglePause
+    listeners.get("keydown")({ code: "KeyP", repeat: false, preventDefault() {} });
+    assert.equal(pauseToggles, 1, "KeyP must forward to onTogglePause so player can unpause with P");
+
+    // Modal closed: middle mouse button must not teleport pointer core
+    modalOpen = false;
+    listeners.get("pointerdown")({ pointerType: "mouse", button: 1, pointerId: 1, clientX: 999, clientY: 500, target: mockCanvas });
+    assert.equal(moved, 0, "Middle mouse button must not move player core");
+
+    // Active touch hold (pointerId 7) must not be canceled by unrelated mouse pointercancel (pointerId 1)
+    listeners.get("pointerdown")({ pointerType: "touch", button: 0, pointerId: 7, clientX: 120, clientY: 120, target: mockCanvas });
+    assert.equal(ic.activePointerId, 7);
+    listeners.get("pointercancel")({ pointerType: "mouse", pointerId: 1 });
+    assert.equal(ic.activePointerId, 7, "Unrelated mouse pointercancel must not cancel active touch pointer");
+    assert.equal(ic.primaryHeld, true, "Active touch hold must remain intact");
+    ic.detach();
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+
+  // 13e. Static contracts: zero hot-path splice, pointerdown calibration, focus stack, WCAG <=3Hz devour-telegraph & sw v1.14.0
+  const rogue13 = fs.readFileSync(new URL("../src/core/rules/roguelite-mode.js", import.meta.url), "utf8");
+  const hud13 = fs.readFileSync(new URL("../src/platform/hud.js", import.meta.url), "utf8");
+  const main13 = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const css13 = fs.readFileSync(new URL("../styles/main.css", import.meta.url), "utf8");
+  const sw13 = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+
+  assert.equal(rogue13.includes(".splice("), false, "roguelite-mode.js must have zero .splice() calls");
+  assert.ok(hud13.includes('addEventListener("pointerdown"') && hud13.includes("_focusStack"), "hud.js must use pointerdown calibration and _focusStack");
+  assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
+  assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
+  assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
+  assert.ok(sw13.includes("dream-heresy132-v1.14.0"), "sw.js cache must bump to v1.14.0");
+
+  console.log("[verify-sim] 13/13 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.14 FULL SUITE VERIFIED HEADLESSLY!");

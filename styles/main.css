@@ -95,7 +95,7 @@ body.show-cursor #game {
 .devour-telegraph {
   border-color: #FF2A4A !important;
   box-shadow: 0 0 22px rgba(255, 42, 74, 0.72);
-  animation: devourPull 0.1s infinite alternate ease-in-out;
+  animation: devourPull 0.2s infinite alternate ease-in-out;
 }
 
 @keyframes devourPull {
@@ -772,6 +772,8 @@ body.comfort-mode .boss-fill,
 body.comfort-mode .relic-card,
 body.comfort-mode .start-orb,
 body.comfort-mode .mode-pill,
+body.comfort-mode .boss-bar-wrap,
+body.comfort-mode .hud-bottom,
 body.comfort-mode .hallucination-oracle,
 body.comfort-mode .heart {
   transition: none !important;
@@ -790,6 +792,8 @@ body.comfort-mode .heart {
   .relic-card,
   .start-orb,
   .mode-pill,
+  .boss-bar-wrap,
+  .hud-bottom,
   .hallucination-oracle,
   .heart {
     transition: none !important;
