@@ -1086,7 +1086,7 @@ export class GameSimulation {
   // =========================================================================
 
   onBeatTick(beatIdx) {
-    if (this.paused || this.resumeCountdown > 0) return;
+    if (this.paused) return;
     this.emit("sound", {
       name: "beat",
       act: this.state === "ACT2" ? 2 : 1,
@@ -1094,6 +1094,7 @@ export class GameSimulation {
       beatIdx,
       streak: this.streak,
     });
+    if (this.resumeCountdown > 0) return;
 
     const W = this.width;
     const H = this.height;
