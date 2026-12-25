@@ -26,10 +26,13 @@ const sim = new GameSimulation({
   onEvent(evt) {
     switch (evt.type) {
       case "run_started":
-        hud?.onRunStarted();
+        hud?.onRunStarted(evt.mode?.id);
         break;
       case "hud_dirty":
         hud?.renderFull(sim);
+        break;
+      case "devour_telegraph":
+        hud?.setDevourTelegraph(evt.active);
         break;
       case "devour_ui":
         hud?.setDevouredUI(evt.devoured);
@@ -100,6 +103,9 @@ hud = new HudController({
     sound.unlock();
     const rawPhase = sound.beatPhase(true);
     return Math.round(rawPhase.signedSec * 1000);
+  },
+  onTriggerTimeDebt() {
+    if (sim.isPlaying()) sim.triggerTimeDebt();
   },
 });
 

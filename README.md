@@ -1,6 +1,13 @@
 # Dream (`HERESY-132`)
 
-**132 BPM 零依賴純 ESM 物理節奏街機** — 同一套純模組核心，原生支援 **Web (GitHub Pages)**、**Mobile PWA** 與 **Desktop (Tauri v2)**。
+**132 BPM 零依賴純 ESM 物理節奏街機** — 同一套純模組核心，內建 **4 套可插拔規則模組**，原生支援 **Web (GitHub Pages)**、**Mobile PWA** 與 **Desktop (Tauri v2)**。
+
+## 四大可插拔遊戲模式
+
+1. **無練街機 (`ARCADE`)**：3 分鐘極速攻防、標準節拍判定與三幕頭目戰。
+2. **音遊大師 (`RHYTHM`)**：零遺物公平競技、±38ms 嚴格判定、即時 Early/Late 毫秒遙測與影音延遲校準面板。
+3. **輪迴肉鴿 (`ROGUELITE`)**：改寫物理邊界（零阻尼、反重力、血拍契等）× 等價代價 × 遺物乘法聯動 × 無盡輪迴升階。
+4. **夢魘幻覺 (`HERESY-∞`)**：微抖測謊（滑鼠 EMA + 行動端陀螺儀）、4 拍零 GC 幻肢代打與屍體彈反、16×9 孢子場、時間欠條（`T` 鍵／行動端 `⏳ 借拍` 按鈕）、遞迴深淵與 16×16 白度審判。
 
 ## 專案架構
 
@@ -9,24 +16,25 @@ Dream/
 ├── index.html                  # 入口頁（PWA meta、viewport-fit=cover、ESM 載入）
 ├── manifest.webmanifest        # Mobile PWA 應用程式清單（standalone）
 ├── sw.js                       # 離線快取 Service Worker（相對路徑，支援 GitHub Pages）
-├── styles/main.css             # 響應式樣式與 env(safe-area-inset-*) 安全區適配
-├── assets/icon.svg             # 向量應用程式圖示（亦供 Tauri icon 生成使用）
+├── styles/main.css             # 響應式樣式、吞噬前兆動畫與安全區適配
+├── assets/                     # SVG 與 192/512 PNG 應用程式圖示
 ├── src/
 │   ├── main.js                 # 應用程式組裝與 60Hz 固定步長主迴圈
 │   ├── core/
 │   │   ├── constants.js        # 132 粒子／132 BPM 常數、遺物表與 132-bit 種子編碼
-│   │   └── simulation.js       # 零 DOM／Canvas／Audio 依賴的純物理與戰鬥模擬核心
+│   │   ├── simulation.js       # 零 DOM／Canvas／Audio 依賴的純物理與戰鬥模擬核心
+│   │   └── rules/              # 4 套可插拔規則模組（arcade / rhythm / roguelite / hallucination）
 │   ├── audio/
 │   │   └── sound-clock.js      # 132 BPM 無漂移音訊時鐘、合成器、OST 閃避匯流排與影音延遲校準
 │   ├── render/
-│   │   └── canvas-renderer.js  # 純 Canvas2D 渲染器與離屏字形採樣
+│   │   └── canvas-renderer.js  # 純 Canvas2D 渲染器、R-as-Ammo 儀表、雙點彈反與遞迴深淵
 │   └── platform/
 │       ├── viewport.js         # visualViewport 與 DPR 響應式視口管理
-│       ├── input.js            # 跨端統一 PointerEvent（鍵鼠／觸控）與鍵盤控制
-│       └── hud.js              # DOM HUD、遺物三選一、轉場橫幅與結算介面
+│       ├── input.js            # 統一單鍵 PointerEvent（按住牽引聚氣／放開踩拍洩壓）
+│       └── hud.js              # DOM HUD、模式切換、延遲校準與吞噬前兆控制
 ├── scripts/
 │   ├── build-dist.mjs          # 零依賴靜態資源同步腳本（供 Tauri v2 打包）
-│   └── verify-sim.mjs          # Node.js 無頭 ESM 核心自動化測試
+│   └── verify-sim.mjs          # Node.js 無頭 ESM 4/4 模式與 v1.5 核心手感自動化驗證
 └── src-tauri/                  # Tauri v2 輕量原生桌面封裝（Rust + ACL capabilities）
 ```
 
@@ -37,8 +45,8 @@ Dream/
 node scripts/verify-sim.mjs
 ```
 
-### 2. Web / Mobile PWA（GitHub Pages 或本地）
-- **GitHub Pages**：直接於 Settings → Pages 選擇 `main / (root)` 即可免建置上線，手機端可直接「加入主畫面」離線安裝。
+### 2. Web / Mobile PWA（本地或 GitHub Pages）
+- **GitHub Pages**：直接推送至 `main`，於 Settings → Pages 選擇 `main / (root)` 即可免建置上線，手機端可直接「加入主畫面」離線安裝。
 - **本地預覽**：
 ```bash
 npm run dev:web
@@ -48,11 +56,27 @@ npm run dev:web
 需先安裝 [Rust Toolchain](https://rustup.rs/) 與 Node.js 18+：
 ```bash
 npm install
-npx tauri icon assets/icon.svg   # 自動生成各平台桌面圖示（.ico / .icns / PNG）
-npm run tauri:dev                # 桌面端開發預覽
-npm run tauri:build              # 產出跨平台原生安裝檔（Windows / macOS / Linux）
+npm run tauri:dev      # 桌面端開發預覽
+npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linux）
 ```
 
-## 操控方式
-- **桌機**：按住左鍵牽引粒子；右鍵或 `Space` 踩 132 BPM 反拍爆破。
-- **行動端（PWA）**：單指按住拖曳牽引粒子，放開瞬間觸發反拍爆破。
+## 操控方式（v1.5 統一單鍵手感）
+- **統一主流程（桌機左鍵／行動端單指／手寫筆）**：**按住**牽引粒子並將同調率 $R$ 聚氣至甜區；**放開**瞬間依 132 BPM 踩拍觸發爆破並洩壓。
+- **桌機快捷鍵**：右鍵或 `Space` 可在不中斷牽引下直接踩拍爆破；夢魘幻覺模式可按 `T`（行動端點擊頂部 `⏳ 借拍`）預支 4 拍時間欠條。
+
+## 版本更新日誌
+
+### v1.5.0 — 核心手感重構（Core Feel Refactor）
+- **$R$-as-Ammo 聚氣與洩壓迴圈**：牽引粒子主動對齊相位累積 $R$，爆破威力隨 $R$ 動態倍增（`0.7 + R × 1.35`）；`PERFECT`／`GOOD` 命中會散射相位洩壓，亂按 `OFF-BEAT` 則不洩壓；高同步率區間啟動赤紅過載預警環。
+- **統一單鍵 `PointerEvent`**：桌機滑鼠左鍵與行動端觸控統一為「按住聚氣、放開爆破」，同時保留右鍵／`Space` 快捷踩拍，並為行動端補上夢魘幻覺模式專屬 `⏳ 借拍` 按鈕。
+- **Boss 雙點可視彈反（Dual-Pip Boss Parry）**：頭目反制預警對齊 2 拍，雙菱形節點收斂至核心，連踩 2 拍即可打斷反制、清場並觸發高傷破防。
+- **0.5 秒 HUD 吞噬前兆**：三階段轉場新增 0.5 秒赤紅引力虛線與 HUD 震動拉扯前兆演出，倒數完畢後再撕裂化為 4 塊實體裝甲殘骸。
+
+### v1.3.0 — `HERESY-∞` 夢魘幻覺模式
+- 新增第 4 套外掛規則模組 `src/core/rules/hallucination-mode.js`，融合微抖測謊（滑鼠 EMA + 行動端陀螺儀）、`128×4 Float32Array` 零 GC 幻肢代打與屍體彈反、16×9 孢子場、時間欠條、遞迴深淵與 16×16 白度審判、心理聲學真空靜音及護眼暗紅神諭彈窗。
+
+### v1.2.0 — 三大可插拔規則模組與影音延遲校準
+- 建立 `src/core/rules/` 插件介面，推出無練街機、音遊大師（含藍牙耳機適用 A/V 延遲校準面板）與輪迴肉鴿三套獨立模式。
+
+### v1.1.0 — 純 ESM 架構重構、Mobile PWA 與 Tauri v2
+- 將單檔原型解耦為零依賴純 ESM 模組，補齊 `manifest.webmanifest`、`sw.js` 離線快取、無頭驗證腳本與 Tauri v2 桌面封裝。

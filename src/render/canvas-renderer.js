@@ -153,9 +153,13 @@ export class CanvasRenderer {
     ctx.arc(cx, cy, dishR, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Order parameter R perimeter arc
-    ctx.strokeStyle = sim.R > 0.78 ? "#FFD166" : "rgba(212, 175, 55, 0.35)";
-    ctx.lineWidth = 2.5;
+    // Order parameter R perimeter arc (v1.5 R-as-Ammo Over-Sync crimson pulse)
+    ctx.strokeStyle = sim.overSyncWarning
+      ? "#FF2A4A"
+      : sim.R > 0.78
+      ? "#FFD166"
+      : "rgba(212, 175, 55, 0.35)";
+    ctx.lineWidth = sim.overSyncWarning ? 3.5 + beatFlash * 2 : 2.5;
     ctx.beginPath();
     ctx.arc(cx, cy, dishR + 8, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
     ctx.stroke();
@@ -213,7 +217,32 @@ export class CanvasRenderer {
       ctx.save();
       ctx.translate(bx, by);
 
-      if (sim.aiWarnTimer > 0) {
+      // v1.5 Visible Dual-Pip Boss Parry convergence indicator
+      if (sim.bossParry && sim.bossParry.active && sim.bossParry.pipsRemaining > 0) {
+        const prog = 1 - Math.max(0, Math.min(1, sim.bossParry.timer / Math.max(0.01, sim.bossParry.duration)));
+        const pipDist = 118 - prog * 54;
+        const pipCol = bp.distSec <= 0.08 ? "#FFFFFF" : "#00FFD1";
+        ctx.strokeStyle = sim.aiWarnType === "pull" ? "rgba(255, 42, 42, 0.75)" : "rgba(255, 209, 102, 0.75)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, pipDist, 0, Math.PI * 2);
+        ctx.stroke();
+
+        for (let p = 0; p < sim.bossParry.pipsRemaining; p++) {
+          const ang = p * Math.PI + prog * Math.PI * 1.25;
+          const px = Math.cos(ang) * pipDist;
+          const py = Math.sin(ang) * pipDist;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang + Math.PI / 4);
+          ctx.fillStyle = pipCol;
+          ctx.strokeStyle = "#FFD166";
+          ctx.lineWidth = 2;
+          ctx.fillRect(-7, -7, 14, 14);
+          ctx.strokeRect(-7, -7, 14, 14);
+          ctx.restore();
+        }
+      } else if (sim.aiWarnTimer > 0) {
         ctx.strokeStyle = sim.aiWarnType === "pull" ? "#FF2A2A" : "#FFD166";
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -269,6 +298,28 @@ export class CanvasRenderer {
         ctx.fill();
       }
       ctx.restore();
+
+      // v1.5 0.5s HUD Devour Telegraph crimson suction beams
+      if (sim.boss.devourPending && sim.boss.devourTelegraphTimer > 0) {
+        const pullProg = 1 - sim.boss.devourTelegraphTimer / 0.5;
+        const anchors = [
+          { x: Math.min(140, W * 0.25), y: 44 },
+          { x: W * 0.5, y: 74 },
+          { x: Math.max(W - 180, W * 0.75), y: 44 },
+          { x: W * 0.5, y: H - 44 },
+        ];
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 42, 74, ${(0.35 + pullProg * 0.6).toFixed(2)})`;
+        ctx.lineWidth = 2 + pullProg * 3;
+        ctx.setLineDash([8, 6]);
+        anchors.forEach((a) => {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
     }
 
     // Phase-3 Devoured UI Armor Shards
@@ -359,6 +410,13 @@ export class CanvasRenderer {
       ctx.lineWidth = bp.distSec <= 0.06 ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // v1.5 R-as-Ammo inner arc gauge around cursor
+      ctx.strokeStyle = sim.overSyncWarning ? "#FF2A4A" : sim.R > 0.55 ? "#FFD166" : "rgba(0, 255, 209, 0.5)";
+      ctx.lineWidth = sim.overSyncWarning ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(sim.mx, sim.my, 15, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : h && h.invertCore ? "#FF2A4A" : "#F8FFFF";

@@ -26,6 +26,7 @@
       <div class="hud-chip" id="hudRelics" style="display:none; gap:6px; align-items:center;"></div>
     </div>
     <div class="safe-controls">
+      <button class="safe-btn" id="debtBtn" type="button" style="display:none; border-color:#FFD166; color:#FFD166;">⏳ 借拍</button>
       <button class="safe-btn" id="calibBtn" type="button">🎛 校準</button>
       <button class="safe-btn" id="muteBtn" type="button">🔊 132 BPM</button>
       <button class="safe-btn" id="restartBtn" type="button">↺ 重來</button>
@@ -44,9 +45,8 @@
   <!-- Minimal Bottom Strip -->
   <div class="hud-bottom hidden" id="hudBottom">
     <span id="stageLabel"><b>ARCADE</b> · ACT I 黑曜金</span>
-    <span class="desktop-only"><span class="key">左鍵</span> 牽引甩動</span>
-    <span class="desktop-only"><span class="key">右鍵 / Space</span> 踩拍爆破</span>
-    <span class="touch-only"><span class="key">按住</span> 牽引 · <span class="key">放開</span> 踩拍爆破</span>
+    <span class="desktop-only"><span class="key">按住左鍵</span> 牽引聚氣 · <span class="key">放開 / 右鍵 / Space</span> 洩壓爆破</span>
+    <span class="touch-only"><span class="key">按住</span> 牽引聚氣 · <span class="key">放開</span> 踩拍洩壓</span>
     <span id="streakLabel" style="color:#00FFD1">連拍 0</span>
   </div>
 
@@ -65,7 +65,7 @@
     <div class="title-actions">
       <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準（藍牙耳機適用）</button>
     </div>
-    <div class="title-hint">桌機：左鍵牽引 · 右鍵／Space 踩拍爆破 ｜ 行動端：單指按住牽引、放開踩拍爆破</div>
+    <div class="title-hint">統一單鍵手感：按住牽引聚氣 (R)、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
   </div>
 
   <!-- A/V Latency Calibration Modal -->

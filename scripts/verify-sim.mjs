@@ -1,6 +1,6 @@
 /**
- * Headless Node.js ESM verification for GameSimulation and all 4 Pluggable Rule Modules:
- * 1. Arcade Mode (無練街機)
+ * Headless Node.js ESM verification for Dream v1.5 Core Feel + all 4 Pluggable Rule Modules:
+ * 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo charge/vent, Dual-Pip Boss Parry, 0.5s HUD Devour Telegraph)
  * 2. Rhythm Master Mode (音遊大師 — zero relics, strict ±38ms window, accuracy telemetry)
  * 3. Endless Roguelite Mode (輪迴肉鴿 — boundary rewrites, drawbacks, multiplicative synergies, Endless Loop)
  * 4. Hallucination Mode (夢魘幻覺 // HERESY-∞ — polygraph, 109-frame Ring Buffer phantom, dead parry, spores, time debt)
@@ -11,7 +11,7 @@ import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 
 // =========================================================================
-// 1. Default Arcade Mode
+// 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo, Dual-Pip Parry, 0.5s Devour Telegraph)
 // =========================================================================
 {
   const events = [];
@@ -20,26 +20,74 @@ import { GameSimulation } from "../src/core/simulation.js";
   assert.equal(sim.state, "ACT1");
   assert.equal(sim.px.length, N);
 
+  // R-as-Ammo: holding tether near particles charges R; PERFECT blast vents R downward
   sim.setPointer(640, 360);
   sim.setTether(true);
-  for (let f = 0; f < 120; f++) {
+  for (let f = 0; f < 90; f++) {
     if (f % 27 === 0) sim.onBeatTick(Math.floor(f / 27));
     sim.step(FIXED_DT);
   }
   assert.ok(sim.R >= 0 && sim.R <= 1.0001);
-  assert.equal(sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 }), "PERFECT");
+  // Align phases to verify R-as-Ammo venting on PERFECT vs no-vent on MISS
+  for (let i = 0; i < N; i++) sim.pth[i] = 0.2;
+  sim.step(FIXED_DT);
+  const rHigh = sim.R;
+  assert.ok(rHigh > 0.85, `Expected high R before blast, got ${rHigh}`);
+  assert.equal(sim.overSyncWarning, true, "High R must trigger overSyncWarning");
 
+  // OFF-BEAT MISS must NOT vent R
+  sim.blastCd = 0;
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+  assert.equal(sim.lastVentAmount, 0, "MISS must not vent R");
+
+  // PERFECT blast MUST vent R and scatter phase pressure
+  sim.blastCd = 0;
+  sim.hitstop = 0;
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 }), "PERFECT");
+  assert.ok(sim.lastVentAmount > 0.2, "PERFECT blast must vent R-as-Ammo");
+  sim.hitstop = 0;
+  sim.step(FIXED_DT);
+  assert.ok(sim.R < rHigh - 0.1, `PERFECT blast must drop R (was ${rHigh.toFixed(2)}, now ${sim.R.toFixed(2)})`);
+
+  // Boss Phase 1 -> Dual-Pip Boss Parry
   sim.enterBoss();
+  sim.startBossParry("pull");
+  assert.equal(sim.bossParry.active, true);
+  assert.equal(sim.bossParry.pipsRemaining, 2);
+  const hpBeforeParry = sim.boss.hp;
+  sim.setPointer(sim.boss.x + 80, sim.boss.y);
+  sim.blastCd = 0;
+  sim.hitstop = 0;
+  sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+  assert.equal(sim.bossParry.pipsRemaining, 1, "First parry blast must break Pip 1");
+  sim.blastCd = 0;
+  sim.hitstop = 0;
+  sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+  assert.equal(sim.bossParry.active, false, "Second parry blast must complete Dual-Pip Parry");
+  assert.equal(sim.bossParry.pipsRemaining, 0);
+  assert.ok(sim.boss.hp < hpBeforeParry - 250, "Full Dual-Pip Parry must deal stagger damage");
+
+  // Boss Phase 2 -> Phase 3 with 0.5s HUD Devour Telegraph
   sim.damageBoss(1700);
   assert.equal(sim.boss.phase, 2);
   sim.damageBoss(1600);
   assert.equal(sim.boss.phase, 3);
-  assert.equal(sim.uiShards.length, 4);
-  sim.damageBoss(2000);
+  assert.ok(sim.boss.devourTelegraphTimer > 0.4, "Phase 3 must start 0.5s HUD devour telegraph");
+  assert.ok(events.some((e) => e.type === "devour_telegraph" && e.active === true));
+  assert.equal(sim.uiShards.length, 0, "UI shards must wait until 0.5s telegraph finishes");
+
+  for (let f = 0; f < 36; f++) {
+    sim.hitstop = 0;
+    sim.step(FIXED_DT);
+  }
+  assert.equal(sim.boss.devourTelegraphTimer, 0);
+  assert.equal(sim.uiShards.length, 4, "4 UI shards must materialize right after 0.5s telegraph");
+
+  sim.damageBoss(2500);
   assert.equal(sim.state, "EXEC");
   for (let f = 0; f < 170; f++) sim.step(FIXED_DT);
   assert.equal(sim.state, "WIN");
-  console.log("[verify-sim] 1/4 ARCADE PASS");
+  console.log("[verify-sim] 1/4 ARCADE + v1.5 CORE FEEL PASS");
 }
 
 // =========================================================================
@@ -113,7 +161,7 @@ import { GameSimulation } from "../src/core/simulation.js";
   }
   assert.equal(sim.hallucination.phantom.active, true, "109-frame phantom cursor should activate");
 
-  // Release tether & hold completely still for 30 frames -> Dead Parry & Vacuum Silence
+  // Release tether & hold completely still for 35 frames -> Dead Parry & Vacuum Silence
   sim.setTether(false);
   for (let f = 0; f < 35; f++) {
     sim.step(FIXED_DT);
@@ -159,4 +207,4 @@ import { GameSimulation } from "../src/core/simulation.js";
   console.log("[verify-sim] 4/4 HALLUCINATION (HERESY-∞) PASS");
 }
 
-console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES VERIFIED HEADLESSLY!");
+console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES + v1.5 CORE FEEL VERIFIED HEADLESSLY!");

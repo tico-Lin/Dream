@@ -92,6 +92,17 @@ body.show-cursor #game {
   pointer-events: none;
 }
 
+.devour-telegraph {
+  border-color: #FF2A4A !important;
+  box-shadow: 0 0 22px rgba(255, 42, 74, 0.72);
+  animation: devourPull 0.1s infinite alternate ease-in-out;
+}
+
+@keyframes devourPull {
+  from { transform: translate(0, 0) scale(1); }
+  to   { transform: translate(0, 5px) scale(0.94); }
+}
+
 .hearts {
   display: flex;
   gap: 5px;

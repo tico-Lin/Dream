@@ -15,6 +15,7 @@ export class HudController {
     onSetAvOffset,
     onCalibrationToggle,
     onCalibrationTap,
+    onTriggerTimeDebt,
   }) {
     this.selectedModeId = initialModeId;
     this.onSelectMode = onSelectMode;
@@ -24,6 +25,7 @@ export class HudController {
     this.onSetAvOffset = onSetAvOffset;
     this.onCalibrationToggle = onCalibrationToggle;
     this.onCalibrationTap = onCalibrationTap;
+    this.onTriggerTimeDebt = onTriggerTimeDebt;
 
     this.el = {
       heartsWrap: document.getElementById("heartsWrap"),
@@ -56,6 +58,7 @@ export class HudController {
       stTime: document.getElementById("stTime"),
       endSeed: document.getElementById("endSeed"),
       muteBtn: document.getElementById("muteBtn"),
+      debtBtn: document.getElementById("debtBtn"),
       calibBtn: document.getElementById("calibBtn"),
       calibModal: document.getElementById("calibModal"),
       calibSlider: document.getElementById("calibSlider"),
@@ -115,6 +118,10 @@ export class HudController {
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
       this.el.muteBtn.textContent = muted ? "🔇 靜音" : "🔊 132 BPM";
+    });
+
+    this.el.debtBtn?.addEventListener("click", () => {
+      this.onTriggerTimeDebt?.();
     });
 
     document.getElementById("creditsBtn").addEventListener("click", () => {
@@ -183,13 +190,16 @@ export class HudController {
     }
   }
 
-  onRunStarted() {
+  onRunStarted(modeId) {
     document.body.classList.remove("show-cursor");
     this.el.titleOverlay.classList.add("hidden");
     this.el.endModal.classList.remove("open");
     this.el.relicModal.classList.remove("open");
     this.setCalibrationOpen(false);
     this.el.hudBottom.classList.remove("hidden");
+    if (this.el.debtBtn) {
+      this.el.debtBtn.style.display = modeId === "hallucination" ? "inline-flex" : "none";
+    }
     this.clearHallucinationUI();
   }
 
@@ -241,6 +251,12 @@ export class HudController {
 
   setStageLabel(html) {
     this.el.stageLabel.innerHTML = html;
+  }
+
+  setDevourTelegraph(active) {
+    ["hudHearts", "hudScore", "hudRelics", "bossBarWrap"].forEach((id) => {
+      document.getElementById(id)?.classList.toggle("devour-telegraph", Boolean(active));
+    });
   }
 
   setDevouredUI(devoured) {
@@ -304,6 +320,7 @@ export class HudController {
     const secs = Math.floor(runTime % 60).toString().padStart(2, "0");
     this.el.stTime.textContent = `${mins}:${secs}`;
     this.el.endSeed.textContent = `${modeName} // 132-BIT SEED #${seed}`;
+    if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
     this.clearHallucinationUI();
     this.el.endModal.classList.add("open");
   }

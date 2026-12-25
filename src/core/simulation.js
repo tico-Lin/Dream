@@ -5,6 +5,7 @@
 
 import {
   N,
+  BEAT_S,
   V_MAX,
   MAX_EMBERS,
   UI_ARMOR_WORDS,
@@ -62,6 +63,8 @@ export class GameSimulation {
     this.hallucination = null;
     this.gyroJitter = 0;
     this.R = 0.3;
+    this.overSyncWarning = false;
+    this.lastVentAmount = 0;
     this.psi = 0;
     this.K = 1.6;
     this.T = 0.25;
@@ -108,6 +111,17 @@ export class GameSimulation {
       vulnerable: false,
       flash: 0,
       laserAngle: 0,
+      devourTelegraphTimer: 0,
+      devourPending: false,
+    };
+
+    // v1.5 Visible Dual-Pip Boss Parry state
+    this.bossParry = {
+      active: false,
+      timer: 0,
+      duration: BEAT_S * 2,
+      pipsRemaining: 0,
+      type: "pull",
     };
 
     this.execTimer = 0;
@@ -278,6 +292,8 @@ export class GameSimulation {
     this.rhythmStats = null;
     this.hallucination = null;
     this.R = 0.35;
+    this.overSyncWarning = false;
+    this.lastVentAmount = 0;
     this.K = 1.6;
     this.T = 0.25;
     this.hitstop = 0;
@@ -300,12 +316,18 @@ export class GameSimulation {
     this.boss.ringCount = 3;
     this.boss.shield = 0;
     this.boss.vulnerable = false;
+    this.boss.devourTelegraphTimer = 0;
+    this.boss.devourPending = false;
+    this.bossParry.active = false;
+    this.bossParry.timer = 0;
+    this.bossParry.pipsRemaining = 0;
     this._pendingNextState = null;
 
     this.rules.onRunStart(this);
     this.initParticles();
 
     this.emit("run_started", { mode: this.rules });
+    this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · ACT I 黑曜金` });
     this.emit("banner", {
@@ -396,17 +418,48 @@ export class GameSimulation {
     this.boss.ringCount = 3;
     this.boss.shield = 0;
     this.boss.vulnerable = false;
+    this.boss.devourTelegraphTimer = 0;
+    this.boss.devourPending = false;
+    this.bossParry.active = false;
+    this.bossParry.timer = 0;
+    this.bossParry.pipsRemaining = 0;
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 終局：《第132號偽神》` });
     this.emit("banner", { tag: "ACT III // DEICIDE", quote: "判神無罪，判你即刻弒神。" });
     this.emit("hud_dirty");
   }
 
+  startBossParry(type = "pull") {
+    this.aiWarnType = type;
+    this.aiWarnTimer = BEAT_S * 2;
+    this.bossParry.active = true;
+    this.bossParry.type = type;
+    this.bossParry.duration = BEAT_S * 2;
+    this.bossParry.timer = BEAT_S * 2;
+    this.bossParry.pipsRemaining = 2;
+  }
+
   triggerBossPhase3Devour() {
+    // v1.5: 0.5s HUD Devour Telegraph before shards tear off screen
     this.boss.phase = 3;
     this.boss.shield = 0;
+    this.boss.devourTelegraphTimer = 0.5;
+    this.boss.devourPending = true;
+    this.bossParry.active = false;
+    this.bossParry.pipsRemaining = 0;
     this.bullets = [];
+    this.shake = 10;
+    this.chroma = 0.6;
+    this.emit("devour_telegraph", { active: true });
+    this.addFloat(this.boss.x, this.boss.y - 86, "⚠ HUD 吞噬前兆！", "#FF2A2A", 18);
+  }
+
+  _completeBossPhase3Devour() {
+    this.boss.devourPending = false;
+    this.boss.devourTelegraphTimer = 0;
     this.shake = 18;
     this.chroma = 1.0;
+    this.hitstop = 0.06;
+    this.emit("devour_telegraph", { active: false });
     this.emit("sound", { name: "uiTear" });
     this.emit("devour_ui", { devoured: true });
     this.emit("banner", {
@@ -449,6 +502,7 @@ export class GameSimulation {
     this.shake = 22;
     this.chroma = 1.0;
     this.setExecTargets(null);
+    this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     this.emit("execution_start", { text: "已弒神" });
   }
@@ -456,6 +510,7 @@ export class GameSimulation {
   finishGame(won) {
     this.state = won ? "WIN" : "LOSE";
     this.tetherDown = false;
+    this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     const accuracyPct =
       this.rules.id === "rhythm" && typeof this.rules.getAccuracyPct === "function"
@@ -516,7 +571,25 @@ export class GameSimulation {
       this.addFloat(this.mx, this.my - 20, "OFF-BEAT", "rgba(255,160,160,0.7)", 11);
     }
 
-    const power = this.rules.computeBlastPower(this, grade, basePower);
+    // v1.5 R-as-Ammo: Blast power scales with live Kuramoto R, and on-beat blasts vent phase pressure
+    const ammoMult = 0.7 + this.R * 1.35;
+    const power = this.rules.computeBlastPower(this, grade, basePower) * ammoMult;
+    this.lastVentAmount = grade === "PERFECT" ? 0.32 : grade === "GOOD" ? 0.16 : 0;
+    if (this.lastVentAmount > 0) {
+      const scatterCount = Math.floor(N * this.lastVentAmount);
+      for (let i = 0; i < scatterCount; i++) {
+        const idx = (i * 7 + Math.floor(this.runTime * 60)) % N;
+        this.pth[idx] = (this.pth[idx] + Math.PI * (0.65 + (i % 5) * 0.14)) % (Math.PI * 2);
+      }
+      // Recompute R immediately after venting
+      let vsc = 0;
+      let vss = 0;
+      for (let i = 0; i < N; i++) {
+        vsc += Math.cos(this.pth[i]);
+        vss += Math.sin(this.pth[i]);
+      }
+      this.R = Math.hypot(vsc, vss) / N;
+    }
     this.rules.onBeatBlast(this, grade, beatPhase);
 
     this.rings.push({
@@ -598,6 +671,36 @@ export class GameSimulation {
 
     if (this.state === "BOSS" && this.boss.active) {
       const dBoss = Math.hypot(this.boss.x - this.mx, this.boss.y - this.my);
+
+      // v1.5 Visible Dual-Pip Boss Parry
+      if (
+        this.bossParry.active &&
+        this.bossParry.pipsRemaining > 0 &&
+        (grade === "PERFECT" || grade === "GOOD") &&
+        dBoss < Math.max(radius + 110, 260)
+      ) {
+        this.bossParry.pipsRemaining--;
+        this.spawnEmbers(this.boss.x, this.boss.y, 18, "#00FFD1", 340);
+        if (this.bossParry.pipsRemaining > 0) {
+          this.score += 150 * this.getMultiplier();
+          this.hitstop = Math.max(this.hitstop, 0.04);
+          this.bossParry.timer = Math.max(this.bossParry.timer, BEAT_S * 1.15);
+          this.aiWarnTimer = this.bossParry.timer;
+          this.addFloat(this.boss.x, this.boss.y - 90, "PARRY 1/2！再補一拍！", "#FFD166", 17);
+        } else {
+          this.bossParry.active = false;
+          this.aiWarnTimer = 0;
+          this.invuln = Math.max(this.invuln, 0.6);
+          this.hitstop = 0.07;
+          this.shake = 16;
+          this.bullets = [];
+          const parryDmg = Math.round(280 * (1 + this.R));
+          this.score += 420 * this.getMultiplier();
+          this.addFloat(this.boss.x, this.boss.y - 96, `★ 雙拍彈反破防 -${parryDmg}！`, "#00FFD1", 21);
+          this.damageBoss(parryDmg);
+        }
+      }
+
       if (dBoss < radius + 68) {
         let dmg = 48 * power * (1 + this.R * 0.8);
         if (this.boss.phase === 1 && this.boss.ringCount > 0 && grade === "PERFECT") {
@@ -850,6 +953,8 @@ export class GameSimulation {
           const pull = (1 - d / haloR) * 1450 * dt;
           this.pvx[i] += (dx / d) * pull - (dy / d) * pull * 0.55;
           this.pvy[i] += (dy / d) * pull + (dx / d) * pull * 0.55;
+          // v1.5 R-as-Ammo: tethering actively aligns local particle phase to charge R
+          this.pth[i] += Math.sin(this.psi - this.pth[i]) * 2.6 * dt;
         }
       }
 
@@ -931,6 +1036,7 @@ export class GameSimulation {
       this.score += dt * 12 * this.getMultiplier();
     }
 
+    this.overSyncWarning = this.R >= phys.overSyncThreshold - 0.10;
     if (this.R >= phys.overSyncThreshold && this.invuln <= 0) {
       this.hurtPlayer("同調歸一衝擊！");
       for (let i = 0; i < N; i++) this.pth[i] = Math.random() * Math.PI * 2;
@@ -958,11 +1064,24 @@ export class GameSimulation {
       this.boss.laserAngle += 0.72 * dt;
       this.boss.flash = Math.max(0, this.boss.flash - dt);
 
+      // v1.5 0.5s HUD Devour Telegraph countdown
+      if (this.boss.devourPending) {
+        this.boss.devourTelegraphTimer = Math.max(0, this.boss.devourTelegraphTimer - dt);
+        if (this.boss.devourTelegraphTimer <= 0) {
+          this._completeBossPhase3Devour();
+        }
+      }
+
       const spdScale = phys.bulletSpeedScale;
       this.aiCounterCd = Math.max(0, this.aiCounterCd - dt);
       if (this.aiWarnTimer > 0) {
         this.aiWarnTimer -= dt;
+        if (this.bossParry.active) {
+          this.bossParry.timer = Math.max(0, this.aiWarnTimer);
+        }
         if (this.aiWarnTimer <= 0) {
+          this.bossParry.active = false;
+          this.bossParry.pipsRemaining = 0;
           if (this.aiWarnType === "pull") {
             for (let k = 0; k < 10; k++) {
               const a = (k / 10) * Math.PI * 2;
@@ -994,8 +1113,7 @@ export class GameSimulation {
         const leftBias = this.aiLeftTime / Math.max(1, this.actTime);
         const pick = this.aiLastType === "pull" ? "blast" : leftBias > 0.42 ? "pull" : "blast";
         this.aiLastType = pick;
-        this.aiWarnType = pick;
-        this.aiWarnTimer = 0.9;
+        this.startBossParry(pick);
         this.aiCounterCd = 12;
         this.addFloat(
           this.boss.x,

@@ -1,7 +1,9 @@
 /**
- * Unified PointerEvent + Keyboard input controller for Desktop, Trackpad, and Mobile Touch.
- * - Mouse: Left-hold tethers particles; Right-click or Spacebar triggers anti-beat blast.
- * - Touch / Pen: Single-finger press & drag tethers particles; release triggers anti-beat blast.
+ * Unified Single-Button PointerEvent + Keyboard input controller (v1.5).
+ * - Unified Primary Flow (Mouse Left / Touch / Pen):
+ *   Press & Hold tethers particles and charges R-as-Ammo; Release triggers Beat Blast.
+ * - Power-User Shortcuts (Desktop):
+ *   Right-click or Spacebar triggers Beat Blast immediately without breaking tether.
  */
 
 export class InputController {
@@ -18,6 +20,7 @@ export class InputController {
     this.onTether = onTether;
     this.onBlast = onBlast;
     this.activePointerId = null;
+    this.primaryHeld = false;
     this._bound = {};
     this.attach();
   }
@@ -31,7 +34,13 @@ export class InputController {
   }
 
   _isUiTarget(target) {
-    return Boolean(target && target.closest && target.closest("button, .safe-controls, .overlay:not(.hidden), .relic-modal.open, .end-modal.open"));
+    return Boolean(
+      target &&
+        target.closest &&
+        target.closest(
+          "button, input, .safe-controls, .overlay:not(.hidden), .relic-modal.open, .end-modal.open, .calib-modal.open"
+        )
+    );
   }
 
   attach() {
@@ -48,30 +57,33 @@ export class InputController {
       const { x, y } = this._toArenaCoords(e);
       this.onMove(x, y);
 
-      if (e.pointerType === "mouse") {
-        if (e.button === 0) this.onTether(true);
-        if (e.button === 2) this.onBlast();
-      } else {
-        // Unified single-finger touch/pen: press holds tether
-        if (this.activePointerId === null) {
-          this.activePointerId = e.pointerId;
-          try {
-            this.canvas.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignore synthetic events without capture support
-          }
-          this.onTether(true);
+      // Right-click power-user shortcut on mouse
+      if (e.pointerType === "mouse" && e.button === 2) {
+        this.onBlast();
+        return;
+      }
+
+      // Unified Primary Press (Mouse Left / Touch / Pen) -> Tether & Charge R
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (this.activePointerId === null) {
+        this.activePointerId = e.pointerId;
+        this.primaryHeld = true;
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic events without capture support
         }
+        this.onTether(true);
       }
     };
 
     this._bound.pointerup = (e) => {
-      if (e.pointerType === "mouse") {
-        if (e.button === 0) this.onTether(false);
-      } else if (e.pointerId === this.activePointerId) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (e.pointerId === this.activePointerId && this.primaryHeld) {
         const { x, y } = this._toArenaCoords(e);
         this.onMove(x, y);
         this.activePointerId = null;
+        this.primaryHeld = false;
         this.onTether(false);
         this.onBlast();
       }
@@ -80,6 +92,15 @@ export class InputController {
     this._bound.pointercancel = (e) => {
       if (e.pointerId === this.activePointerId || e.pointerType === "mouse") {
         this.activePointerId = null;
+        this.primaryHeld = false;
+        this.onTether(false);
+      }
+    };
+
+    this._bound.blur = () => {
+      if (this.primaryHeld) {
+        this.activePointerId = null;
+        this.primaryHeld = false;
         this.onTether(false);
       }
     };
@@ -97,6 +118,7 @@ export class InputController {
     window.addEventListener("pointerdown", this._bound.pointerdown);
     window.addEventListener("pointerup", this._bound.pointerup);
     window.addEventListener("pointercancel", this._bound.pointercancel);
+    window.addEventListener("blur", this._bound.blur);
     window.addEventListener("contextmenu", this._bound.contextmenu);
     window.addEventListener("keydown", this._bound.keydown);
   }
@@ -106,6 +128,7 @@ export class InputController {
     window.removeEventListener("pointerdown", this._bound.pointerdown);
     window.removeEventListener("pointerup", this._bound.pointerup);
     window.removeEventListener("pointercancel", this._bound.pointercancel);
+    window.removeEventListener("blur", this._bound.blur);
     window.removeEventListener("contextmenu", this._bound.contextmenu);
     window.removeEventListener("keydown", this._bound.keydown);
   }
