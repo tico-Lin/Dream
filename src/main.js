@@ -123,6 +123,9 @@ hud = new HudController({
   },
   onChooseRelic(relicId) {
     sim.chooseRelic(relicId);
+    sound.lastBeatIndex = sound.beatPhase().index;
+    acc = 0;
+    lastTs = performance.now();
   },
   onSetAvOffset(ms) {
     return sound.setAvOffsetMs(ms);
