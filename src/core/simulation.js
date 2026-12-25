@@ -68,6 +68,8 @@ export class GameSimulation {
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
+    this.lastCounterHits = 0;
+    this.lastDownbeatBonus = false;
     this.psi = 0;
     this.K = 1.6;
     this.T = 0.25;
@@ -394,6 +396,8 @@ export class GameSimulation {
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
+    this.lastCounterHits = 0;
+    this.lastDownbeatBonus = false;
     this.K = 1.6;
     this.T = 0.25;
     this.hitstop = 0;
@@ -436,10 +440,10 @@ export class GameSimulation {
     this.emit("run_started", { mode: this.rules });
     this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
-    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · ACT I 黑曜金` });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 第一關` });
     this.emit("banner", {
-      tag: `${this.rules.shortTag} // ACT I`,
-      quote: this.rules.id === "rhythm" ? "零遺物公平場，以 132 BPM 準度決勝。" : "主在喘息，眾生數錯字。",
+      tag: `${this.rules.shortTag} · 第一關`,
+      quote: this.rules.id === "rhythm" ? "純技術模式：跟著 132 BPM 踩準每一拍！" : "跟著 132 BPM 節拍，按住吸能量、放開爆破。",
     });
     this.emit("hud_dirty");
   }
@@ -459,6 +463,8 @@ export class GameSimulation {
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
+    this.lastCounterHits = 0;
+    this.lastDownbeatBonus = false;
     this.hitstop = 0;
     this.shake = 0;
     this.chroma = 0;
@@ -503,6 +509,8 @@ export class GameSimulation {
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
+    this.lastCounterHits = 0;
+    this.lastDownbeatBonus = false;
     this.hitstop = 0;
     this.aiWarnTimer = 0;
     this.boss.devourTelegraphTimer = 0;
@@ -567,8 +575,8 @@ export class GameSimulation {
         flash: 0,
       });
     }
-    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · ACT II 青裂` });
-    this.emit("banner", { tag: "ACT II // SCHISM", quote: "經文裂縫，開始吐出光。" });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 第二關` });
+    this.emit("banner", { tag: "第二關 · 能量節點", quote: "靠近旋轉節點，踩拍爆破將它們全數擊破！" });
     this.emit("hud_dirty");
   }
 
@@ -591,8 +599,8 @@ export class GameSimulation {
     this.bossParry.timer = 0;
     this.bossParry.pipsRemaining = 0;
     this.parryInRange = false;
-    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 終局：《第132號偽神》` });
-    this.emit("banner", { tag: "ACT III // DEICIDE", quote: "判神無罪，判你即刻弒神。" });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 頭目戰` });
+    this.emit("banner", { tag: "頭目戰 · 第 132 號核心", quote: "善用重拍爆破與雙拍彈反，擊破頭目核心！" });
     this.emit("hud_dirty");
   }
 
@@ -620,7 +628,7 @@ export class GameSimulation {
     this.shake = 10;
     this.chroma = 0.6;
     this.emit("devour_telegraph", { active: true });
-    this.addFloat(this.boss.x, this.boss.y - 86, "⚠ HUD 吞噬前兆！", "#FF2A2A", 18);
+    this.addFloat(this.boss.x, this.boss.y - 86, "⚠ 介面即將碎裂！", "#FF2A2A", 18);
   }
 
   _completeBossPhase3Devour() {
@@ -633,18 +641,18 @@ export class GameSimulation {
     this.emit("sound", { name: "uiTear" });
     this.emit("devour_ui", { devoured: true });
     this.emit("banner", {
-      tag: "PHASE III // 介面吞噬",
-      quote: "偽神吞噬了你的 HUD！牽引殘骸砸碎神核！",
+      tag: "最終階段 · 介面碎裂",
+      quote: "介面變成武器了！按住牽引碎片砸向頭目核心！",
     });
 
     const W = this.width;
     const H = this.height;
     this.uiShards = [];
     const coords = [
-      { x: Math.min(140, W * 0.25), y: 44, label: "♥ 聖心 HUD" },
-      { x: W * 0.5, y: 74, label: "偽神血條" },
-      { x: Math.max(W - 180, W * 0.75), y: 44, label: this.relics[0] ? this.relics[0].tag : "異端計數" },
-      { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "132 BPM 鐘" },
+      { x: Math.min(140, W * 0.25), y: 44, label: "♥ 生命條" },
+      { x: W * 0.5, y: 74, label: "頭目血條" },
+      { x: Math.max(W - 180, W * 0.75), y: 44, label: this.relics[0] ? this.relics[0].tag : "分數欄" },
+      { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "節拍器" },
     ];
     for (let idx = 0, len = UI_ARMOR_WORDS.length; idx < len; idx++) {
       const item = UI_ARMOR_WORDS[idx];
@@ -750,24 +758,34 @@ export class GameSimulation {
     this.warmupBlasted = true;
     this.aiRightCount++;
 
+    const preVentR = this.R;
+    this.lastCounterHits = 0;
+    this.lastDownbeatBonus = false;
     const { perfectSec, goodSec } = this.rules.getTimingWindows(this);
     let grade = "MISS";
     let basePower = 0.75;
+    let isDownbeatBonus = false;
     // v1.15 All-Ages Causal Consistency: obeying the red overSyncWarning prompt in non-rhythm modes
     // is treated as a neutral Safety Vent (preserves streak, calm chime) instead of an off-beat punishment.
     const isSafetyVent = this.overSyncWarning && this.rules.id !== "rhythm";
 
     if (beatPhase.distSec <= perfectSec) {
       grade = "PERFECT";
-      basePower = 2.5;
+      isDownbeatBonus = Boolean(beatPhase.isDownbeat);
+      this.lastDownbeatBonus = isDownbeatBonus;
+      basePower = isDownbeatBonus ? 2.5 * 1.25 : 2.5;
       this.perfects++;
       this.streak++;
       this.perfectStreak++;
-      this.hitstop = 0.045;
+      this.hitstop = isDownbeatBonus ? 0.055 : 0.045;
       this.invuln = Math.max(this.invuln, 0.14);
-      this.shake = Math.max(this.shake, 7);
+      this.shake = Math.max(this.shake, isDownbeatBonus ? 9 : 7);
       this.emit("sound", { name: "perfectBlast" });
-      this.addFloat(this.mx, this.my - 26, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
+      if (isDownbeatBonus) {
+        this.addFloat(this.mx, this.my - 28, `★ 重拍 PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#FFD166", 17);
+      } else {
+        this.addFloat(this.mx, this.my - 26, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
+      }
     } else if (beatPhase.distSec <= goodSec) {
       grade = "GOOD";
       basePower = 1.3;
@@ -834,6 +852,16 @@ export class GameSimulation {
       color: grade === "PERFECT" ? "#00FFD1" : grade === "GOOD" ? "#FFD166" : isSafetyVent ? "#8CE99A" : "#FF6B6B",
       life: 1.0,
     });
+    if (isDownbeatBonus) {
+      this.rings.push({
+        x: this.mx,
+        y: this.my,
+        r: 10,
+        maxR: radius * 1.15,
+        color: "#FFD166",
+        life: 1.0,
+      });
+    }
 
     let hitCount = 0;
     for (let i = 0; i < N; i++) {
@@ -857,17 +885,53 @@ export class GameSimulation {
       320
     );
 
+    // v1.17 High-Energy Overdrive Counter-Barrage: PERFECT at R >= 0.65 turns cleared bullets into direct counter-damage
+    const canOverdriveCounter = grade === "PERFECT" && preVentR >= 0.65;
+    let counterHits = 0;
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       const d = Math.hypot(b.x - this.mx, b.y - this.my);
       if (d < radius) {
         if (grade === "PERFECT" || this.hasRelic("invert")) {
-          this.spawnEmbers(b.x, b.y, 4, "#00FFD1", 160);
+          if (canOverdriveCounter) counterHits++;
+          this.spawnEmbers(b.x, b.y, 4, canOverdriveCounter ? "#FFD166" : "#00FFD1", 160);
           this._swapRemove(this.bullets, i);
         } else {
           b.vx = ((b.x - this.mx) / (d + 1)) * 280;
           b.vy = ((b.y - this.my) / (d + 1)) * 280;
         }
+      }
+    }
+    if (counterHits > 0) {
+      this.lastCounterHits = counterHits;
+      const counterDmg = counterHits * 22 * (isDownbeatBonus ? 1.25 : 1);
+      this.score += counterHits * 18 * this.getMultiplier();
+      this.addFloat(this.mx, Math.max(56, this.my - 46), `⚡ 反擊 ×${counterHits}`, "#FFD166", 15);
+      if (this.state === "ACT2" && this.nodes.length > 0) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let k = 0, len = this.nodes.length; k < len; k++) {
+          const nd = this.nodes[k];
+          const dist = Math.hypot(nd.x - this.mx, nd.y - this.my);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = k;
+          }
+        }
+        const target = this.nodes[bestIdx];
+        target.hp -= counterDmg;
+        target.flash = 0.16;
+        this.spawnEmbers(target.x, target.y, 10, "#FFD166", 260);
+        if (target.hp <= 0) {
+          this._swapRemove(this.nodes, bestIdx);
+          this.score += 180;
+          this.hitstop = Math.max(this.hitstop, 0.055);
+          this.shake = Math.max(this.shake, 10);
+          this.addFloat(target.x, target.y, "節點擊破！", "#4ECDC4", 18);
+        }
+      } else if (this.state === "BOSS" && this.boss.active) {
+        this.spawnEmbers(this.boss.x, this.boss.y, 12, "#FFD166", 280);
+        this.damageBoss(counterDmg);
       }
     }
 
@@ -924,7 +988,7 @@ export class GameSimulation {
             this.hitstop = Math.max(this.hitstop, 0.04);
             this.bossParry.timer = Math.max(this.bossParry.timer, BEAT_S * 1.15);
             this.aiWarnTimer = this.bossParry.timer;
-            this.addFloat(this.boss.x, this.boss.y - 90, "PARRY 1/2！再補一拍！", "#FFD166", 17);
+            this.addFloat(this.boss.x, this.boss.y - 90, "彈反 1/2！再踩一拍！", "#FFD166", 17);
           } else {
             this.bossParry.active = false;
             this.parryInRange = false;
@@ -935,11 +999,11 @@ export class GameSimulation {
             this.bullets.length = 0;
             const parryDmg = Math.round(280 * (1 + this.R));
             this.score += 420 * this.getMultiplier();
-            this.addFloat(this.boss.x, this.boss.y - 96, `★ 雙拍彈反破防 -${parryDmg}！`, "#00FFD1", 21);
+            this.addFloat(this.boss.x, this.boss.y - 96, `★ 雙拍彈反成功 -${parryDmg}！`, "#00FFD1", 21);
             this.damageBoss(parryDmg);
           }
         } else {
-          this.addFloat(this.mx, Math.max(56, this.my - 48), "太遠！靠近偽神彈反", "#FFD166", 14);
+          this.addFloat(this.mx, Math.max(56, this.my - 48), "太遠了！靠近頭目再彈反", "#FFD166", 14);
         }
       }
 
@@ -947,7 +1011,7 @@ export class GameSimulation {
         let dmg = 48 * power * (1 + this.R * 0.8);
         if (this.boss.phase === 1 && this.boss.ringCount > 0 && grade === "PERFECT") {
           this.boss.ringCount--;
-          this.addFloat(this.boss.x, this.boss.y - 68, "相位環碎裂！", "#FFD166", 17);
+          this.addFloat(this.boss.x, this.boss.y - 68, "外環擊破！", "#FFD166", 17);
           dmg *= 1.6;
         }
         if (this.boss.phase === 3 && !this.boss.vulnerable) dmg *= 0.45;
@@ -976,8 +1040,8 @@ export class GameSimulation {
       this.shake = 14;
       this.hitstop = 0.06;
       this.emit("banner", {
-        tag: "PHASE II // 青裂雙生",
-        quote: "甩動粒子撞碎偽神青盾！",
+        tag: "頭目戰 · 第二階段",
+        quote: "甩動粒子撞破頭目的青色護盾！",
       });
     } else if (this.boss.phase === 2 && this.boss.hp <= this.boss.maxHp * 0.3) {
       this.triggerBossPhase3Devour();
@@ -994,7 +1058,7 @@ export class GameSimulation {
     this.shake = 12;
     this.chroma = 0.7;
     this.emit("sound", { name: "damage" });
-    this.addFloat(this.mx, this.my - 28, reason || "-1 聖心", "#FF2A2A", 16);
+    this.addFloat(this.mx, this.my - 28, reason || "-1 生命", "#FF2A2A", 16);
     this.spawnEmbers(this.mx, this.my, 20, "#FF2A2A", 280);
     this.emit("hud_dirty");
     if (this.hp <= 0) this.finishGame(false);
@@ -1022,13 +1086,13 @@ export class GameSimulation {
       this.warmupBeats++;
       if (this.warmupBeats <= 4) {
         if (this.warmupBeats === 1) {
-          this.addFloat(this.mx, this.my - 42, "按住吸粒子 · 踩拍放開爆破", "#00FFD1", 13);
+          this.addFloat(this.mx, this.my - 42, "按住吸能量 · 踩拍放開爆破", "#00FFD1", 13);
         }
         return;
       }
       if (!this.warmupBlasted && this.warmupBeats <= 8) {
         if (this.warmupBeats === 5) {
-          this.addFloat(this.mx, this.my - 42, "放開觸發第一次爆破", "#8CE99A", 13);
+          this.addFloat(this.mx, this.my - 42, "放開手指，放出第一次爆破", "#8CE99A", 13);
         }
       } else if (beatIdx % 2 === 0) {
         const a = Math.atan2(this.my - H * 0.5, this.mx - W * 0.5) + (Math.random() - 0.5) * 0.5;
@@ -1279,7 +1343,7 @@ export class GameSimulation {
               if (this.boss.shield <= 0) {
                 this.boss.shield = 0;
                 this.hitstop = 0.05;
-                this.addFloat(this.boss.x, this.boss.y - 60, "青盾破防！", "#00FFD1", 18);
+                this.addFloat(this.boss.x, this.boss.y - 60, "護盾擊破！", "#00FFD1", 18);
               }
             } else {
               this.damageBoss(this.boss.vulnerable ? dmg * 2 : dmg);
@@ -1304,7 +1368,7 @@ export class GameSimulation {
     this._wasOverSyncWarning = nextOverSync;
     this.overSyncWarning = nextOverSync;
     if (this.R >= phys.overSyncThreshold && this.invuln <= 0) {
-      this.hurtPlayer("同調歸一衝擊！");
+      this.hurtPlayer("能量過載！");
       for (let i = 0; i < N; i++) this.pth[i] = Math.random() * Math.PI * 2;
     }
 
@@ -1351,7 +1415,7 @@ export class GameSimulation {
         if (this.aiWarnTimer <= 0) {
           this.bossParry.active = false;
           this.bossParry.pipsRemaining = 0;
-          this.parryInRange = false;
+    this.parryInRange = false;
           if (this.aiWarnType === "pull") {
             for (let k = 0; k < 10; k++) {
               const a = (k / 10) * Math.PI * 2;
@@ -1451,8 +1515,8 @@ export class GameSimulation {
       if (aliveCount === 0 && !this.boss.vulnerable) {
         this.boss.vulnerable = true;
         this.emit("banner", {
-          tag: "裝甲全碎 // 2× 易傷",
-          quote: "神核完全暴露！用反拍爆破處決偽神！",
+          tag: "護盾全破 · 2× 傷害",
+          quote: "頭目核心暴露！趁現在全力爆破！",
         });
       }
     }
@@ -1468,7 +1532,7 @@ export class GameSimulation {
       if (Math.hypot(b.x - this.mx, b.y - this.my) < b.r + 6) {
         this._swapRemove(this.bullets, i);
         if (!(this.rules.onBulletHit && this.rules.onBulletHit(this, b))) {
-          this.hurtPlayer("遭到相位彈幕擊中！");
+          this.hurtPlayer("被彈幕擊中！");
         }
       }
     }
