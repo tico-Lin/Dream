@@ -232,6 +232,7 @@ export class GameSimulation {
   }
 
   triggerTimeDebt() {
+    if (!this.isPlaying() || this.paused || this.resumeCountdown > 0) return false;
     if (this.rules.borrowTimeDebt) {
       return this.rules.borrowTimeDebt(this);
     }
@@ -306,7 +307,12 @@ export class GameSimulation {
     this.runTime = 0;
     this.actTime = 0;
     this.warmupBeats = 0;
+    this.maxHp = 5;
+    this.hp = 5;
     this.invuln = 0.8;
+    this.prevMx = this.mx;
+    this.prevMy = this.my;
+    this.handSpeed = 0;
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
@@ -338,6 +344,8 @@ export class GameSimulation {
     this.boss.ringCount = 3;
     this.boss.shield = 0;
     this.boss.vulnerable = false;
+    this.boss.flash = 0;
+    this.boss.laserAngle = 0;
     this.boss.devourTelegraphTimer = 0;
     this.boss.devourPending = false;
     this.bossParry.active = false;
@@ -345,6 +353,8 @@ export class GameSimulation {
     this.bossParry.pipsRemaining = 0;
     this.paused = false;
     this.resumeCountdown = 0;
+    this.execTimer = 0;
+    this.execTargets = [];
     this._pendingNextState = null;
 
     this.rules.onRunStart(this);
@@ -359,6 +369,46 @@ export class GameSimulation {
       quote: this.rules.id === "rhythm" ? "零遺物公平場，以 132 BPM 準度決勝。" : "主在喘息，眾生數錯字。",
     });
     this.emit("hud_dirty");
+  }
+
+  /**
+   * v1.8.0 One-tap return to Title Screen / Mode Selector with full state cleanup.
+   */
+  returnToTitle() {
+    this.state = "TITLE";
+    this.paused = false;
+    this.resumeCountdown = 0;
+    this.tetherDown = false;
+    this.warmupBeats = 0;
+    this.overSyncWarning = false;
+    this.lastVentAmount = 0;
+    this.hitstop = 0;
+    this.shake = 0;
+    this.chroma = 0;
+    this.hallucination = null;
+    this.rhythmStats = null;
+    this.bullets = [];
+    this.nodes = [];
+    this.rings = [];
+    this.floats = [];
+    this.uiShards = [];
+    this.aiWarnTimer = 0;
+    this.boss.active = false;
+    this.boss.flash = 0;
+    this.boss.laserAngle = 0;
+    this.boss.devourTelegraphTimer = 0;
+    this.boss.devourPending = false;
+    this.bossParry.active = false;
+    this.bossParry.timer = 0;
+    this.bossParry.pipsRemaining = 0;
+    this.execTimer = 0;
+    this.execTargets = [];
+    this._pendingNextState = null;
+    this.initParticles();
+
+    this.emit("devour_telegraph", { active: false });
+    this.emit("devour_ui", { devoured: false });
+    this.emit("returned_to_title", { mode: this.rules });
   }
 
   openRelicDraft(nextState) {
@@ -520,9 +570,16 @@ export class GameSimulation {
   triggerExecution() {
     this.state = "EXEC";
     this.execTimer = 0;
+    this.paused = false;
+    this.resumeCountdown = 0;
+    this.tetherDown = false;
     this.bullets = [];
     this.uiShards = [];
     this.boss.active = false;
+    this.boss.devourPending = false;
+    this.boss.devourTelegraphTimer = 0;
+    this.bossParry.active = false;
+    this.bossParry.pipsRemaining = 0;
     this.shake = 22;
     this.chroma = 1.0;
     this.setExecTargets(null);

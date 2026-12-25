@@ -20,6 +20,7 @@ export class HudController {
     onTogglePause,
     onResume,
     onToggleComfort,
+    onReturnToTitle,
   }) {
     this.selectedModeId = initialModeId;
     this.onSelectMode = onSelectMode;
@@ -33,6 +34,7 @@ export class HudController {
     this.onTogglePause = onTogglePause;
     this.onResume = onResume;
     this.onToggleComfort = onToggleComfort;
+    this.onReturnToTitle = onReturnToTitle;
     this.comfortMode = Boolean(initialComfortMode);
 
     this.el = {
@@ -132,6 +134,8 @@ export class HudController {
     });
     this.el.pauseBtn?.addEventListener("click", () => this.onTogglePause?.());
     document.getElementById("pauseResumeBtn")?.addEventListener("click", () => this.onResume?.());
+    document.getElementById("pauseTitleBtn")?.addEventListener("click", () => this.onReturnToTitle?.());
+    document.getElementById("endTitleBtn")?.addEventListener("click", () => this.onReturnToTitle?.());
 
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
@@ -199,6 +203,8 @@ export class HudController {
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {
       document.body.classList.add("show-cursor");
+    } else if (!this.hasOpenModal()) {
+      document.body.classList.remove("show-cursor");
     }
     this.onCalibrationToggle?.(this.isCalibrating);
   }
@@ -270,6 +276,20 @@ export class HudController {
     if (this.el.debtBtn) {
       this.el.debtBtn.style.display = modeId === "hallucination" ? "inline-flex" : "none";
     }
+    this.clearHallucinationUI();
+  }
+
+  showTitleOverlay() {
+    this.el.titleOverlay?.classList.remove("hidden");
+    this.el.endModal?.classList.remove("open");
+    this.el.relicModal?.classList.remove("open");
+    this.el.hudBottom?.classList.add("hidden");
+    this.el.bossBarWrap?.classList.remove("show");
+    if (this.el.pauseBtn) this.el.pauseBtn.style.display = "none";
+    if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
+    this.setPauseOpen(false);
+    this.setCalibrationOpen(false);
+    document.body.classList.add("show-cursor");
     this.clearHallucinationUI();
   }
 
@@ -409,6 +429,7 @@ export class HudController {
     for (let i = 0; i < sim.maxHp; i++) {
       const sp = document.createElement("span");
       sp.className = "heart" + (i >= sim.hp ? " empty" : "");
+      sp.setAttribute("aria-hidden", "true");
       sp.textContent = "♥";
       this.el.heartsWrap.appendChild(sp);
     }

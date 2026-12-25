@@ -339,4 +339,69 @@ import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src
   console.log("[verify-sim] 6/6 v1.7 EYE-SAFE COMFORT ENGINE & PRIVATE STORAGE RESILIENCE PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5 CORE FEEL + v1.6 PAUSE + v1.7 EYE-SAFE COMFORT VERIFIED HEADLESSLY!");
+// =========================================================================
+// 7. v1.8 One-Tap Return to Title, Cross-Mode Reset Hygiene & Time-Debt Guard
+// =========================================================================
+{
+  const events = [];
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "hallucination", onEvent: (e) => events.push(e) });
+  sim.startRun("hallucination");
+  sim.enterBoss();
+  sim.damageBoss(1700);
+  sim.damageBoss(1600); // Phase 3 devour telegraph
+  sim.startBossParry("pull");
+  sim.bullets.push({ x: 400, y: 400, vx: 50, vy: 50, r: 6, color: "#FF2A2A" });
+  sim.setPaused(true);
+
+  // Guard: triggerTimeDebt must be blocked while paused and during 2-beat resume countdown
+  assert.equal(sim.triggerTimeDebt(), false, "triggerTimeDebt must be blocked while paused");
+  sim.setPaused(false);
+  assert.ok(sim.resumeCountdown > 0);
+  assert.equal(sim.triggerTimeDebt(), false, "triggerTimeDebt must be blocked during resume countdown");
+
+  // One-tap returnToTitle() from active Boss P3 + Hallucination mode
+  sim.setPaused(true);
+  sim.returnToTitle();
+  assert.equal(sim.state, "TITLE");
+  assert.equal(sim.paused, false);
+  assert.equal(sim.resumeCountdown, 0);
+  assert.equal(sim.tetherDown, false);
+  assert.equal(sim.boss.active, false);
+  assert.equal(sim.boss.devourPending, false);
+  assert.equal(sim.boss.devourTelegraphTimer, 0);
+  assert.equal(sim.bossParry.active, false);
+  assert.equal(sim.bullets.length, 0);
+  assert.equal(sim.uiShards.length, 0);
+  assert.equal(sim.hallucination, null);
+  assert.ok(events.some((e) => e.type === "returned_to_title"));
+  assert.ok(events.some((e) => e.type === "devour_ui" && e.devoured === false));
+
+  // Cross-mode reset hygiene: Roguelite blood_tempo (maxHp=3) -> Arcade (maxHp=5)
+  sim.startRun("roguelite");
+  sim.openRelicDraft("ACT2");
+  sim.chooseRelic("blood_tempo");
+  assert.equal(sim.maxHp, 3);
+  sim.boss.flash = 0.5;
+  sim.boss.laserAngle = 1.2;
+  sim.startRun("arcade");
+  assert.equal(sim.maxHp, 5, "startRun must restore base maxHp across mode switches");
+  assert.equal(sim.hp, 5);
+  assert.equal(sim.boss.flash, 0);
+  assert.equal(sim.boss.laserAngle, 0);
+
+  // triggerExecution must clear active bossParry, devourPending, and tetherDown
+  sim.enterBoss();
+  sim.startBossParry("pull");
+  sim.boss.devourPending = true;
+  sim.boss.devourTelegraphTimer = 0.3;
+  sim.setTether(true);
+  sim.triggerExecution();
+  assert.equal(sim.bossParry.active, false);
+  assert.equal(sim.boss.devourPending, false);
+  assert.equal(sim.boss.devourTelegraphTimer, 0);
+  assert.equal(sim.tetherDown, false);
+
+  console.log("[verify-sim] 7/7 v1.8 RETURN TO TITLE, RESET HYGIENE & TIME-DEBT GUARD PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5 CORE FEEL + v1.6 PAUSE + v1.7 COMFORT + v1.8 RETURN-TO-TITLE VERIFIED HEADLESSLY!");

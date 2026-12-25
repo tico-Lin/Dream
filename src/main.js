@@ -74,6 +74,13 @@ const sim = new GameSimulation({
       case "hallucination_popup":
         hud?.handleHallucinationPopup(evt);
         break;
+      case "returned_to_title":
+        sound.updateHallucinationAudio(null);
+        sound.resetOrigin();
+        acc = 0;
+        lastTs = performance.now();
+        hud?.showTitleOverlay();
+        break;
       case "game_over":
         sound.updateHallucinationAudio(null);
         hud?.showEndScreen(evt);
@@ -111,6 +118,12 @@ hud = new HudController({
       sound.unlock();
       sound.resetOrigin();
       lastCalibBeatIndex = -1;
+    } else if (sim.paused) {
+      sound.pause();
+    } else {
+      sound.lastBeatIndex = sound.beatPhase().index;
+      acc = 0;
+      lastTs = performance.now();
     }
   },
   onCalibrationTap() {
@@ -131,6 +144,9 @@ hud = new HudController({
   },
   onToggleComfort() {
     return comfort.toggle();
+  },
+  onReturnToTitle() {
+    sim.returnToTitle();
   },
 });
 
@@ -201,7 +217,7 @@ if (typeof window !== "undefined" && "DeviceMotionEvent" in window) {
 
 // Press T in Hallucination Mode to actively borrow +4 beats of Time Debt (#2)
 window.addEventListener("keydown", (e) => {
-  if (e.code === "KeyT" && !e.repeat && sim.isPlaying()) {
+  if (e.code === "KeyT" && !e.repeat && sim.isPlaying() && !sim.paused && !hud?.hasOpenModal() && sim.resumeCountdown <= 0) {
     sim.triggerTimeDebt();
   }
 });

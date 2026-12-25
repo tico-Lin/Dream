@@ -79,6 +79,7 @@
         <button class="end-btn pause-primary" id="pauseResumeBtn" type="button">▶ 繼續遊戲</button>
         <button class="end-btn" id="pauseComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
         <button class="end-btn" id="pauseRestartBtn" type="button">↺ 重新開始</button>
+        <button class="end-btn" id="pauseTitleBtn" type="button">⌂ 返回主選單</button>
       </div>
     </div>
   </div>
@@ -117,14 +118,14 @@
   </div>
 
   <!-- Relic 3-Pick-1 Modal -->
-  <div class="relic-modal" id="relicModal">
+  <div class="relic-modal" id="relicModal" role="dialog" aria-modal="true" aria-label="選擇異端遺物">
     <div class="relic-kicker" id="relicKicker">PHASE SHIFT // 異端遺物</div>
     <h2 id="relicTitle">選擇一件掛載於 HUD 的異端遺物</h2>
     <div class="relic-grid" id="relicGrid"></div>
   </div>
 
   <!-- Victory / Defeat End Modal -->
-  <div class="end-modal" id="endModal">
+  <div class="end-modal" id="endModal" role="dialog" aria-modal="true" aria-label="結算畫面">
     <div class="end-card" id="endCard">
       <div class="end-title" id="endTitle">已弒神</div>
       <div class="end-quote" id="endQuote">祂的句子斷了，現在輪你開口。</div>
@@ -136,6 +137,7 @@
       <div class="end-seed" id="endSeed"></div>
       <div class="end-actions">
         <button class="end-btn" id="playAgainBtn" type="button">↺ 再來一局</button>
+        <button class="end-btn" id="endTitleBtn" type="button">⌂ 返回主選單</button>
         <button class="end-btn" id="creditsBtn" type="button">★ 10代理製作名單</button>
       </div>
       <ul class="credits-box" id="creditsBox">
@@ -148,7 +150,7 @@
         <li><b>7. Roguelite 輪迴設計師</b>：神不會死在第一次起義；但每一次輪迴，我們都帶著改寫物理邊界的代價來弒神。</li>
         <li><b>8. 頭目戰終局架構師</b>：當介面崩裂成武器，拍點落下的瞬間，凡人也能親手砸碎偽神。</li>
         <li><b>9. 硬核引擎架構師</b>：零依賴、零卡頓、零跳拍——神明也必須在 60fps 的純 ESM 核心裡乖乖服從時鐘。</li>
-        <li><b>10. 毒舌遊戲製作人</b>：砍掉所有廢話與縫合怪，只留單一核心與三大外掛模式。祝你破防愉快。</li>
+        <li><b>10. 毒舌遊戲製作人</b>：砍掉所有廢話與縫合怪，只留單一核心與四大外掛模式。祝你破防愉快。</li>
       </ul>
     </div>
   </div>

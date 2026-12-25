@@ -835,3 +835,10 @@ body.comfort-mode .mode-pill {
   transform: translate(0, 0) scale(0.15) !important;
   opacity: 0;
 }
+
+/* Accessible keyboard focus indicator across all buttons & controls */
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
