@@ -17,6 +17,8 @@ const BASS_ACT1 = [58, 58, 69, 65];
 const BASS_ACT2 = [68, 68, 82, 73];
 const BASS_P3 = [82, 77, 82, 98];
 const ACCENT_CHORDS = [264, 330, 396, 528];
+const BEAT_PULSE_START = [660, 396, 495, 396];
+const BEAT_PULSE_END = [528, 330, 396, 330];
 
 export class SoundClock {
   constructor() {
@@ -122,7 +124,7 @@ export class SoundClock {
       this.limiter.release.value = 0.12;
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.45;
+      this.master.gain.value = this.muted ? 0 : 0.72;
 
       // -6 dB ducking bus reserved for decoded 132 BPM OST AudioBuffer
       this.ostGain = this.ctx.createGain();
@@ -261,7 +263,7 @@ export class SoundClock {
       // Ignore storage quota / privacy mode errors
     }
     if (this.master && this.ctx) {
-      const unmuteGain = this._lastVacuumSilent === true ? 0.04 : 0.45;
+      const unmuteGain = this._lastVacuumSilent === true ? 0.04 : 0.72;
       this.master.gain.setTargetAtTime(this.muted ? 0 : unmuteGain, this.ctx.currentTime, 0.02);
     }
     return this.muted;
@@ -277,7 +279,7 @@ export class SoundClock {
     if (silent === this._lastVacuumSilent) return;
     this._lastVacuumSilent = silent;
     if (!this.master || !this.ctx || this.muted) return;
-    const target = silent ? 0.04 : 0.45;
+    const target = silent ? 0.04 : 0.72;
     this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
   }
 
@@ -324,7 +326,7 @@ export class SoundClock {
     const g = this.ctx.createGain();
     osc.type = "triangle";
     osc.frequency.setValueAtTime(accent ? 1320 : 880, now);
-    g.gain.setValueAtTime((accent ? 0.24 : 0.14) * gScale, now);
+    g.gain.setValueAtTime((accent ? 0.34 : 0.24) * gScale, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(g);
     g.connect(this.limiter);
@@ -346,15 +348,16 @@ export class SoundClock {
     const now = this.ctx.currentTime;
     const gScale = this.comfortMode ? 0.75 : 1;
 
-    // Layer 1: Primary 132 BPM Kick (always highest priority)
+    // Layer 1: Punchy 132 BPM Kick (upper-bass attack so phone/laptop speakers reproduce every beat)
     this.activeVoices++;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = this.comfortMode ? "sine" : bossPhase === 3 ? "sawtooth" : isDownbeat ? "triangle" : "sine";
-    const base = bossPhase === 3 ? 82 : act === 2 ? 68 : 58;
-    osc.frequency.setValueAtTime(isDownbeat ? base * 1.28 : base, now);
-    osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
-    const peak = (bossPhase > 0 ? 0.28 : 0.18) * (isDownbeat ? 1.22 : isBackbeat ? 1.0 : 0.78) * gScale;
+    const startHz = isDownbeat ? 150 : isBackbeat ? 132 : 118;
+    const endHz = bossPhase === 3 ? 58 : act === 2 ? 52 : 48;
+    osc.frequency.setValueAtTime(startHz, now);
+    osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.13);
+    const peak = (bossPhase > 0 ? 0.46 : 0.40) * (isDownbeat ? 1.15 : isBackbeat ? 1.0 : 0.85) * gScale;
     g.gain.setValueAtTime(peak, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(g);
@@ -367,15 +370,36 @@ export class SoundClock {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     };
 
-    // Layer 2: Warm 4/4 Bass Anchor on downbeat (and backbeat in Act 2 / Boss), reserving >= 3 voices for SFX
-    if (this.activeVoices <= this.maxVoices - 3 && (isDownbeat || (isBackbeat && (act === 2 || bossPhase > 0)))) {
+    // Layer 2: Audible 132Hz-Harmonic Mid-Range Pulse on EVERY beat (clear on phone/laptop speakers & comfort mode)
+    if (this.activeVoices <= this.maxVoices - 2) {
+      this.activeVoices++;
+      const pOsc = this.ctx.createOscillator();
+      const pGain = this.ctx.createGain();
+      pOsc.type = this.comfortMode ? "sine" : "triangle";
+      pOsc.frequency.setValueAtTime(BEAT_PULSE_START[step], now);
+      pOsc.frequency.exponentialRampToValueAtTime(BEAT_PULSE_END[step], now + 0.055);
+      pGain.gain.setValueAtTime((isDownbeat ? 0.20 : isBackbeat ? 0.15 : 0.12) * gScale, now);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      pOsc.connect(pGain);
+      pGain.connect(this.limiter);
+      pOsc.start(now);
+      pOsc.stop(now + 0.085);
+      pOsc.onended = () => {
+        pOsc.disconnect();
+        pGain.disconnect();
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      };
+    }
+
+    // Layer 2b: Warm 4/4 Bass Anchor on downbeat (and backbeat in Act 2 / Boss), reserving >= 4 voices for SFX
+    if (this.activeVoices <= this.maxVoices - 4 && (isDownbeat || (isBackbeat && (act === 2 || bossPhase > 0)))) {
       this.activeVoices++;
       const bassTable = bossPhase === 3 ? BASS_P3 : act === 2 ? BASS_ACT2 : BASS_ACT1;
       const bOsc = this.ctx.createOscillator();
       const bGain = this.ctx.createGain();
       bOsc.type = this.comfortMode ? "sine" : "triangle";
-      bOsc.frequency.setValueAtTime(bassTable[step], now);
-      bGain.gain.setValueAtTime((isDownbeat ? 0.085 : 0.055) * gScale, now);
+      bOsc.frequency.setValueAtTime(bassTable[step] * 1.5, now);
+      bGain.gain.setValueAtTime((isDownbeat ? 0.12 : 0.08) * gScale, now);
       bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
       bOsc.connect(bGain);
       bGain.connect(this.limiter);

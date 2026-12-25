@@ -238,15 +238,37 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
-    // Act II Resonance Nodes
+    // Act II Resonance Nodes (v1.16 world-space range lock & hit-confirm flash)
     if (sim.state === "ACT2") {
+      const nodeHitRange = sim.getNodeHitRange ? sim.getNodeHitRange("GOOD") : 193;
+      const lockCol = c.softBossFlash ? "#FFE8A3" : "#00FFD1";
       for (let i = 0, len = sim.nodes.length; i < len; i++) {
         const nd = sim.nodes[i];
+        const inRange = Math.hypot(nd.x - sim.mx, nd.y - sim.my) < nodeHitRange;
+        if (inRange) {
+          ctx.save();
+          ctx.setLineDash(TARGET_DASH);
+          ctx.strokeStyle = c.softBossFlash ? "rgba(255, 232, 163, 0.42)" : "rgba(0, 255, 209, 0.42)";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sim.mx, sim.my);
+          ctx.lineTo(nd.x, nd.y);
+          ctx.stroke();
+          ctx.setLineDash(EMPTY_DASH);
+          ctx.restore();
+
+          ctx.strokeStyle = lockCol;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(nd.x, nd.y, 36, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
         ctx.save();
         ctx.translate(nd.x, nd.y);
         ctx.rotate(sim.runTime * 1.5);
-        ctx.strokeStyle = "#00FFD1";
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = inRange ? lockCol : "#00FFD1";
+        ctx.lineWidth = inRange ? 3 : 2.2;
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
           const a = (k / 6) * Math.PI * 2;
@@ -255,6 +277,10 @@ export class CanvasRenderer {
           else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
         }
         ctx.closePath();
+        if (nd.flash > 0) {
+          ctx.fillStyle = c.softBossFlash ? "rgba(255, 232, 163, 0.3)" : "rgba(255, 255, 255, 0.34)";
+          ctx.fill();
+        }
         ctx.stroke();
         ctx.restore();
 
@@ -273,12 +299,28 @@ export class CanvasRenderer {
       ctx.save();
       ctx.translate(bx, by);
 
-      // v1.5 Visible Dual-Pip Boss Parry convergence indicator
+      // v1.5/v1.16 Visible Dual-Pip Boss Parry convergence + causal range tether & step countdown
       if (sim.bossParry && sim.bossParry.active && sim.bossParry.pipsRemaining > 0) {
         const prog = 1 - Math.max(0, Math.min(1, sim.bossParry.timer / Math.max(0.01, sim.bossParry.duration)));
         const pipDist = 118 - prog * 54;
         const bossPerfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
         const pipCol = bp.distSec <= bossPerfectWin ? (c.softBossFlash ? "#FFE8A3" : "#FFFFFF") : "#00FFD1";
+        const inRange = Boolean(sim.parryInRange);
+
+        // Dual-encoded range tether: solid line when in range, dashed line when too far
+        ctx.save();
+        if (!inRange) ctx.setLineDash(TARGET_DASH);
+        ctx.strokeStyle = inRange
+          ? c.softBossFlash ? "rgba(255, 232, 163, 0.5)" : "rgba(0, 255, 209, 0.55)"
+          : "rgba(255, 209, 102, 0.48)";
+        ctx.lineWidth = inRange ? 2.4 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(sim.mx - bx, sim.my - by);
+        ctx.lineTo(0, 0);
+        ctx.stroke();
+        ctx.setLineDash(EMPTY_DASH);
+        ctx.restore();
+
         ctx.strokeStyle = sim.aiWarnType === "pull" ? "rgba(255, 42, 42, 0.75)" : "rgba(255, 209, 102, 0.75)";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
@@ -299,6 +341,18 @@ export class CanvasRenderer {
           ctx.strokeRect(-7, -7, 14, 14);
           ctx.restore();
         }
+
+        // World-space numeric step countdown (2 -> 1) + range prompt
+        ctx.save();
+        ctx.font = "700 13px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = inRange ? (c.softBossFlash ? "#FFE8A3" : "#00FFD1") : "#FFD166";
+        const labelY = Math.max(-by + 64, -pipDist - 12);
+        const labelText = inRange
+          ? `彈反 ${sim.bossParry.pipsRemaining}`
+          : `靠近 · 彈反 ${sim.bossParry.pipsRemaining}`;
+        ctx.fillText(labelText, 0, labelY);
+        ctx.restore();
       } else if (sim.aiWarnTimer > 0) {
         ctx.strokeStyle = sim.aiWarnType === "pull" ? "#FF2A2A" : "#FFD166";
         ctx.lineWidth = 3;
