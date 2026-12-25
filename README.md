@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.22.0 — 響應式零重疊 HUD 頂部堆疊與窄屏防裁切（零新介面清晰化）
+- **消除頭目戰頂部 HUD × 頭目血條 × 幻覺神諭固定座標撞車（`styles/main.css`、`src/platform/hud.js`）**：修正先前 `.boss-bar-wrap`（`top: 60px`）與 `.hallucination-oracle`（`top: 96px`）寫死縱向座標，在 320–414px 窄螢幕手機或桌機持有遺物／協同標籤導致 `.hud-cluster` 換行時直接互壓遮擋愛心與血條的硬傷。導入 CSS 單一真理來源變數（`--boss-bar-top`／`--oracle-top`）與純算術偏移函式 `computeTopStackOffsets()`，僅於低頻版面事件（開局、`renderFull()`、`resize`）差值同步寫入（0 負擔於 60Hz 熱路徑），確保任何視窗寬度與系統縮放倍率下皆保有 `>= 8px` 清晰間距。
+- **行動端窄屏觸控按鈕折行與底部連拍防硬裁切（`styles/main.css`）**：在 `<= 640px` 螢幕下開放 `.safe-controls` 自然折行對齊（完整保留每顆按鈕 `>= 44×44px` WCAG 觸控熱區），並修正 `.hud-bottom` Flex 容器裁切行為——鎖定 `#stageLabel` 與 `#streakLabel` 不可壓縮（`flex-shrink: 0`），讓中央提示優先省略號收合，並在 `<= 420px` 窄屏自動收起冗長觸控提示以完整保住連拍數與準度百分比。
+- **無頭驗證擴充（21/21）**：於 `scripts/verify-sim.mjs` 新增第 21 套驗證，覆蓋 `computeTopStackOffsets()` 單列／雙列／三列＋瀏海安全區與非有限值防呆斷言、CSS 變數／44px 熱區／底部防裁切靜態契約，以及 `updateLiveScore()` 60Hz 熱路徑零版面重排檢查，同步更新 `sw.js` 快取版本與 `package.json` 至 `v1.22.0`。
+
 ### v1.21.0 — 復拍與選強化 2 拍倒數有聲接拍與 132 BPM 視覺鎖相
 - **修復 2 拍「準備接拍」倒數完全靜音痛點（`src/core/simulation.js`）**：先前 `onBeatTick()` 在 `resumeCountdown > 0` 時提早 `return`，導致從暫停恢復或選完「能力強化 3 選 1」進入 2 拍倒數時完全沒有 132 BPM 節拍聲、直到開打當下才突然恢復出聲。現在保留暫停靜音，但在 `resumeCountdown > 0` 期間會先發出既有的 `beat` 節拍音效事件，再嚴格攔截熱身計數、彈幕生成與規則副作用（零新增音軌、嚴守 `maxVoices = 8` 預算），讓全齡玩家都能聽著 132 BPM 鼓點從容「1、2、接拍」。
 - **視覺倒數環與真實 132 BPM 音訊時鐘 1:1 鎖相（`src/render/canvas-renderer.js`）**：將倒數收縮環半徑由點擊當下時間餘數 `(sim.resumeCountdown % BEAT_S) / BEAT_S` 改為直接鎖定 `SoundClock` 真實相位 `1 - bp.frac`（含 `NaN` 防呆），使倒數光環在每拍落點精準收束至 `46px`，徹底消除視覺與聽覺不同步的拍點錯位。

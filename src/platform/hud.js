@@ -8,6 +8,23 @@ export const PB_STORAGE_KEY = "dream_pb_v1";
 export const CALIB_MIN_SAMPLES = 4;
 const CALIB_DEFAULT_HINT = "跟著 132 BPM 聲音點 4 下自動校準";
 
+export const HUD_STACK_GAP_PX = 8;
+export const HUD_BOSS_TOP_FLOOR_PX = 64;
+export const HUD_ORACLE_GAP_FLOOR_PX = 40;
+
+/**
+ * Pure, zero-dependency top-HUD stack offset calculator (SSOT for Boss HP bar & Oracle).
+ * Guarantees zero overlap when .hud-top wraps on narrow phones or with multiple relics.
+ */
+export function computeTopStackOffsets(hudTopBottom, bossBarHeight = 0, safeTop = 0) {
+  const safeFloor = Number.isFinite(Number(safeTop)) && Number(safeTop) > 0 ? Math.ceil(Number(safeTop)) : 0;
+  const topBottom = Number.isFinite(Number(hudTopBottom)) && Number(hudTopBottom) > 0 ? Math.ceil(Number(hudTopBottom)) : 0;
+  const barHeight = Number.isFinite(Number(bossBarHeight)) && Number(bossBarHeight) > 0 ? Math.ceil(Number(bossBarHeight)) : 0;
+  const bossTop = Math.max(HUD_BOSS_TOP_FLOOR_PX + safeFloor, topBottom + HUD_STACK_GAP_PX);
+  const oracleTop = bossTop + Math.max(HUD_ORACLE_GAP_FLOOR_PX, barHeight + HUD_STACK_GAP_PX);
+  return { bossTop, oracleTop };
+}
+
 /**
  * Outlier-resistant A/V latency estimator (pure, zero-dependency):
  * drops extreme accidental taps (|ms| > 180), uses median for <4 samples
@@ -157,6 +174,7 @@ export class HudController {
       stPerf: document.getElementById("stPerf"),
       stTime: document.getElementById("stTime"),
       endSeed: document.getElementById("endSeed"),
+      hudTop: document.querySelector(".hud-top"),
       muteBtn: document.getElementById("muteBtn"),
       debtBtn: document.getElementById("debtBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
@@ -181,6 +199,8 @@ export class HudController {
     this._lastSummary = "";
     this._calibSamples = [];
     this._focusStack = [];
+    this._lastBossTop = -1;
+    this._lastOracleTop = -1;
     this.isCalibrating = false;
 
     this._renderModePills();
@@ -189,6 +209,27 @@ export class HudController {
     this.updateOffsetDisplay(initialOffsetMs);
     this.setComfortMode(this.comfortMode);
     this._syncMuteButton(initialMuted);
+    this.syncTopStackOffsets();
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("resize", () => this.syncTopStackOffsets(), { passive: true });
+    }
+  }
+
+  syncTopStackOffsets() {
+    if (typeof document === "undefined" || !document.documentElement?.style) return;
+    const topRect = this.el.hudTop?.getBoundingClientRect?.();
+    if (!topRect || !Number.isFinite(topRect.bottom) || topRect.bottom <= 0) return;
+    const bossRect = this.el.bossBarWrap?.getBoundingClientRect?.();
+    const bossHeight = bossRect && Number.isFinite(bossRect.height) ? bossRect.height : 0;
+    const { bossTop, oracleTop } = computeTopStackOffsets(topRect.bottom, bossHeight, 0);
+    if (bossTop !== this._lastBossTop) {
+      this._lastBossTop = bossTop;
+      document.documentElement.style.setProperty("--boss-bar-top", `${bossTop}px`);
+    }
+    if (oracleTop !== this._lastOracleTop) {
+      this._lastOracleTop = oracleTop;
+      document.documentElement.style.setProperty("--oracle-top", `${oracleTop}px`);
+    }
   }
 
   _syncMuteButton(muted) {
@@ -442,6 +483,7 @@ export class HudController {
       this.el.debtBtn.style.display = modeId === "hallucination" ? "inline-flex" : "none";
     }
     this.clearHallucinationUI();
+    this.syncTopStackOffsets();
   }
 
   showTitleOverlay() {
@@ -460,6 +502,7 @@ export class HudController {
     this.setCalibrationOpen(false);
     document.body.classList.add("show-cursor");
     this.clearHallucinationUI();
+    this.syncTopStackOffsets();
   }
 
   clearHallucinationUI() {
@@ -654,5 +697,7 @@ export class HudController {
     } else {
       this.el.bossBarWrap.classList.remove("show");
     }
+
+    this.syncTopStackOffsets();
   }
 }
