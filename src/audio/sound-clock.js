@@ -295,6 +295,9 @@ export class SoundClock {
       case "offBeat":
         this.playOffBeat();
         break;
+      case "safetyVent":
+        this.playSafetyVent();
+        break;
       case "overSyncWarn":
         this.playOverSyncWarn();
         break;
@@ -514,6 +517,29 @@ export class SoundClock {
     g.connect(this.limiter);
     osc.start(now);
     osc.stop(now + 0.1);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playSafetyVent() {
+    if (this.muted || this.paused || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    const gScale = this.comfortMode ? 0.72 : 1;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(392, now);
+    osc.frequency.exponentialRampToValueAtTime(523.25, now + 0.09);
+    g.gain.setValueAtTime(0.075 * gScale, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.12);
     osc.onended = () => {
       osc.disconnect();
       g.disconnect();
