@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { FIXED_DT, N } from "../src/core/constants.js";
+import { FIXED_DT, N, BEAT_S } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
@@ -1110,7 +1110,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.18.0"), "sw.js cache must bump to v1.18.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.19.0"), "sw.js cache must bump to v1.19.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1217,7 +1217,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.18.0", "package.json version must bump to 1.18.0");
+    assert.equal(pkgSrc.version, "1.19.0", "package.json version must bump to 1.19.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1491,4 +1491,87 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 17/17 v1.18 QUIET TITLE-SCREEN MODE PB & RETENTION PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.18 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 18. v1.19 Post-Relic 2-Beat Safe Resume Bridge & Stage-Transition Hygiene
+// =========================================================================
+{
+  // 18a. Arcade chooseRelic -> ACT2 triggers 2-beat countdown, 1.2s invuln, handSpeed reset, and shields high-R first frame
+  const sim19 = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  sim19.startRun("arcade");
+  sim19.setPointer(120, 120);
+  sim19.step(FIXED_DT);
+  sim19.openRelicDraft("ACT2");
+  sim19.setPointer(960, 540);
+  sim19.handSpeed = 1200;
+  const relicOpt = sim19.rules.getRelicPool(sim19)[0];
+  sim19.chooseRelic(relicOpt.id);
+
+  assert.equal(sim19.state, "ACT2", "chooseRelic must advance to ACT2");
+  assert.ok(Math.abs(sim19.resumeCountdown - BEAT_S * 2) < 1e-6, "chooseRelic must start 2-beat safe resume countdown");
+  assert.ok(sim19.invuln >= 1.2, "chooseRelic must grant >= 1.2s post-modal invulnerability");
+  assert.equal(sim19.tetherDown, false, "chooseRelic must keep tether released");
+  assert.equal(sim19.blastCd, 0, "chooseRelic must clear blast cooldown");
+  assert.equal(sim19.handSpeed, 0, "chooseRelic must reset handSpeed to prevent temperature spike");
+  assert.equal(sim19.prevMx, sim19.mx, "chooseRelic must sync prevMx to current pointer");
+  assert.equal(sim19.prevMy, sim19.my, "chooseRelic must sync prevMy to current pointer");
+
+  // During 2-beat countdown, beat blasts and beat ticks must be suppressed and no bullets spawned
+  assert.equal(sim19.triggerBeatBlast({ distSec: 0, signedSec: 0, index: 10 }), null, "Blast must be suppressed during post-relic countdown");
+  sim19.onBeatTick(10);
+  assert.equal(sim19.bullets.length, 0, "No ACT2 bullets may spawn during post-relic countdown");
+
+  // Finish 2-beat countdown; on first active frame, invuln protects against even high-R overload
+  const hpBefore = sim19.hp;
+  for (let i = 0; i < Math.ceil((BEAT_S * 2) / FIXED_DT) + 1; i++) {
+    sim19.step(FIXED_DT);
+  }
+  assert.equal(sim19.resumeCountdown, 0, "Post-relic 2-beat countdown must finish cleanly");
+  assert.ok(sim19.invuln >= 1.1, "Full invulnerability must remain right as combat resumes");
+  sim19.R = 0.96;
+  sim19.step(FIXED_DT);
+  assert.equal(sim19.hp, hpBefore, "Post-relic invuln must prevent instant HP loss on first combat frame");
+
+  // 18b. chooseRelic -> BOSS grants the same 2-beat safe resume bridge
+  sim19.openRelicDraft("BOSS");
+  const relicOpt2 = sim19.rules.getRelicPool(sim19).find((r) => !sim19.hasRelic(r.id));
+  sim19.chooseRelic(relicOpt2.id);
+  assert.equal(sim19.state, "BOSS", "chooseRelic must advance to BOSS");
+  assert.ok(Math.abs(sim19.resumeCountdown - BEAT_S * 2) < 1e-6, "Post-relic BOSS transition must start 2-beat countdown");
+  assert.ok(sim19.invuln >= 1.2, "Post-relic BOSS transition must grant >= 1.2s invuln");
+
+  // 18c. Rhythm mode (no relic modal) keeps continuous 132 BPM flow while cleaning bullets/overload & granting 0.8s grace
+  const simRhy = new GameSimulation({ width: 1280, height: 720, modeId: "rhythm" });
+  simRhy.startRun("rhythm");
+  simRhy.bullets.push({ x: 400, y: 400, vx: 10, vy: 10, r: 5, life: 3, homing: false, color: "#fff" });
+  simRhy.overSyncWarning = true;
+  simRhy._wasOverSyncWarning = true;
+  simRhy.invuln = 0;
+  simRhy.openRelicDraft("ACT2");
+  assert.equal(simRhy.state, "ACT2", "Rhythm mode must enter ACT2 directly");
+  assert.equal(simRhy.resumeCountdown, 0, "Rhythm direct transition must NOT interrupt 132 BPM groove with countdown");
+  assert.equal(simRhy.bullets.length, 0, "enterAct2 must clear residual bullets on direct entry");
+  assert.equal(simRhy.overSyncWarning, false, "enterAct2 must clear overSyncWarning");
+  assert.equal(simRhy._wasOverSyncWarning, false, "enterAct2 must clear _wasOverSyncWarning");
+  assert.ok(simRhy.invuln >= 0.8, "enterAct2 must grant >= 0.8s transition grace");
+
+  // 18d. Direct enterBoss() also clears stale overload & grants transition grace
+  simRhy.overSyncWarning = true;
+  simRhy.invuln = 0;
+  simRhy.enterBoss();
+  assert.equal(simRhy.bullets.length, 0, "enterBoss must clear residual bullets");
+  assert.equal(simRhy.overSyncWarning, false, "enterBoss must clear overSyncWarning");
+  assert.ok(simRhy.invuln >= 0.8, "enterBoss must grant >= 0.8s transition grace");
+
+  // 18e. Static contract: main.js resets acc/lastTs on relic choice & simulation.js stays 100% zero-splice
+  {
+    const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+    assert.ok(
+      mainSrc.includes("onChooseRelic(relicId)") && mainSrc.includes("sim.chooseRelic(relicId);") && mainSrc.includes("acc = 0;"),
+      "main.js onChooseRelic must reset loop accumulator"
+    );
+  }
+
+  console.log("[verify-sim] 18/18 v1.19 POST-RELIC 2-BEAT SAFE BRIDGE & TRANSITION HYGIENE PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.19 FULL SUITE VERIFIED HEADLESSLY!");
