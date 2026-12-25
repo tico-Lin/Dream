@@ -26,6 +26,12 @@ export class CanvasRenderer {
     this.comfortMode = false;
     this._comfort = getComfortScales(false);
     this.touchInput = false;
+    this._devourAnchors = [
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+    ];
     this._lumaCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
     if (this._lumaCanvas) {
       this._lumaCanvas.width = 16;
@@ -148,11 +154,11 @@ export class CanvasRenderer {
       const cw = W / h.sporeCols;
       const ch = H / h.sporeRows;
       for (let r = 0; r < h.sporeRows; r++) {
-        for (let c = 0; c < h.sporeCols; c++) {
-          const val = h.spores[r * h.sporeCols + c];
+        for (let col = 0; col < h.sporeCols; col++) {
+          const val = h.spores[r * h.sporeCols + col];
           if (val > 0.06) {
             ctx.fillStyle = `rgba(255, 42, 85, ${(val * 0.34).toFixed(3)})`;
-            ctx.fillRect(c * cw, r * ch, cw, ch);
+            ctx.fillRect(col * cw, r * ch, cw, ch);
           }
         }
       }
@@ -233,7 +239,8 @@ export class CanvasRenderer {
 
     // Act II Resonance Nodes
     if (sim.state === "ACT2") {
-      sim.nodes.forEach((nd) => {
+      for (let i = 0, len = sim.nodes.length; i < len; i++) {
+        const nd = sim.nodes[i];
         ctx.save();
         ctx.translate(nd.x, nd.y);
         ctx.rotate(sim.runTime * 1.5);
@@ -255,7 +262,7 @@ export class CanvasRenderer {
         ctx.beginPath();
         ctx.arc(nd.x, nd.y, 30, -Math.PI / 2, -Math.PI / 2 + (nd.hp / nd.maxHp) * Math.PI * 2);
         ctx.stroke();
-      });
+      }
     }
 
     // Boss《第132號偽神》
@@ -353,30 +360,35 @@ export class CanvasRenderer {
       // v1.5 0.5s HUD Devour Telegraph crimson suction beams
       if (sim.boss.devourPending && sim.boss.devourTelegraphTimer > 0) {
         const pullProg = 1 - sim.boss.devourTelegraphTimer / 0.5;
-        const anchors = [
-          { x: Math.min(140, W * 0.25), y: 44 },
-          { x: W * 0.5, y: 74 },
-          { x: Math.max(W - 180, W * 0.75), y: 44 },
-          { x: W * 0.5, y: H - 44 },
-        ];
+        const anchors = this._devourAnchors;
+        anchors[0].x = Math.min(140, W * 0.25);
+        anchors[0].y = 44;
+        anchors[1].x = W * 0.5;
+        anchors[1].y = 74;
+        anchors[2].x = Math.max(W - 180, W * 0.75);
+        anchors[2].y = 44;
+        anchors[3].x = W * 0.5;
+        anchors[3].y = H - 44;
         ctx.save();
         ctx.strokeStyle = `rgba(255, 42, 74, ${(0.35 + pullProg * 0.6).toFixed(2)})`;
         ctx.lineWidth = 2 + pullProg * 3;
         ctx.setLineDash(DEVOUR_DASH);
-        anchors.forEach((a) => {
+        for (let i = 0; i < 4; i++) {
+          const a = anchors[i];
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(bx, by);
           ctx.stroke();
-        });
+        }
         ctx.restore();
       }
     }
 
     // Phase-3 Devoured UI Armor Shards
     if (sim.state === "BOSS" && sim.boss.phase === 3) {
-      sim.uiShards.forEach((sh) => {
-        if (!sh.alive) return;
+      for (let i = 0, len = sim.uiShards.length; i < len; i++) {
+        const sh = sim.uiShards[i];
+        if (!sh.alive) continue;
         const d = Math.hypot(sh.x - sim.mx, sh.y - sim.my);
         if (d < 240) {
           ctx.save();
@@ -411,11 +423,12 @@ export class CanvasRenderer {
         ctx.font = "10px monospace";
         ctx.fillText(sh.label, 0, 12);
         ctx.restore();
-      });
+      }
     }
 
     // Bullets
-    sim.bullets.forEach((b) => {
+    for (let i = 0, len = sim.bullets.length; i < len; i++) {
+      const b = sim.bullets[i];
       ctx.fillStyle = b.color;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -424,10 +437,11 @@ export class CanvasRenderer {
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
-    });
+    }
 
     // Blast Rings
-    sim.rings.forEach((r) => {
+    for (let i = 0, len = sim.rings.length; i < len; i++) {
+      const r = sim.rings[i];
       ctx.strokeStyle = r.color;
       ctx.globalAlpha = Math.max(0, r.life);
       ctx.lineWidth = 3;
@@ -435,7 +449,7 @@ export class CanvasRenderer {
       ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
-    });
+    }
 
     // 256-Ember Pool
     for (let i = 0; i < MAX_EMBERS; i++) {
@@ -549,12 +563,13 @@ export class CanvasRenderer {
 
     // Floating Text Popups
     ctx.textAlign = "center";
-    sim.floats.forEach((f) => {
+    for (let i = 0, len = sim.floats.length; i < len; i++) {
+      const f = sim.floats[i];
       ctx.globalAlpha = Math.max(0, f.life);
       ctx.fillStyle = f.color;
       ctx.font = `bold ${f.size}px ui-monospace, monospace`;
       ctx.fillText(f.text, f.x, f.y);
-    });
+    }
     ctx.globalAlpha = 1;
 
     // v1.6 2-Beat Visual Resume Countdown (aligned to 132 BPM, zero-jump recovery)

@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.12.0 — 全齡 4/4 動態律動、護眼柔音與 WebAudio／渲染零 GC 加固
+- **4/4 動態律動與連拍和聲抬升（零新按鈕、零外掛）**：升級 `SoundClock.playBeat()`，以預配置頻率表與 28ms 輕量噪點緩衝區建立「底鼓＋強拍低音錨點＋4 連拍以上柔和泛音和聲」，讓小朋友與長輩不必盯字也能靠耳朵自然抓準 4/4 小節結構；嚴守 `maxVoices = 8` 聲部餘裕（為玩家踩拍爆破保留 ≥3 聲部空間），不吃拍、不爆音。
+- **護眼模式音訊聯動與 WebAudio 100% 節點釋放**：將 `ComfortController` 同步接通至 `SoundClock.setComfortMode()`，開啟護眼減動時自動將刺耳 `sawtooth`/`square` 波形柔化為 `sine`/`triangle`、降低峰值增益並靜音高頻刷音；補齊全部 9 個音效方法於 `onended` 明確 `disconnect()`（含滿載前檢查杜絕孤兒 `BiquadFilter`）、修正幻覺真空靜音下解除靜音的瞬間音量尖峰，以及 `setAvOffsetMs(±Infinity)` 邊界防呆。
+- **零干擾本機個人最佳分數（PB）與 60fps 零 GC 清理**：於結算頁既有種子列安靜呈現各模式 `PB`／`NEW PB`（不新增彈窗、不自動改動共用裝置預設模式，全面防禦私密瀏覽 `SecurityError`、`QuotaExceededError`、損毀 JSON 與原型污染）；消除 `CanvasRenderer.render()` 每幀 6 處 `.forEach` 閉包與變數遮蔽、補齊 `openRelicDraft()`/`triggerExecution()`/`finishGame()` 過載預警與彈反殘留清理，並擴充至 11/11 全套無頭自動化驗證。
+
 ### v1.11.0 — 全齡核心循環防挫敗（R 過載安全洩壓＋GOOD 連拍保護）、iOS 音訊零卡死與深層無障礙加固
 - **消除 $R$ 過載沉默死亡陷阱（Safety Vent + 視聽引導）**：為 `OFF-BEAT` 補上最小安全洩壓（`0.08`，維持 `PERFECT 0.32 > GOOD 0.16 > OFF-BEAT 0.08` 技術梯度），確保小朋友與長輩只要放手即可安全洩壓；進入過載紅區邊緣時邊緣觸發柔和警示音（`playOverSyncWarn`）並於畫布游標上方顯示高對比虛線弧與「`放開洩壓！`」提示（色弱友善、零新增 HUD 按鈕）。
 - **全齡 `GOOD` 連拍保護與雙軌判定**：`GOOD` 不再粗暴歸零 `streak`（僅 `OFF-BEAT` 與受傷歸零），同時獨立維護 `perfectStreak` 供音遊大師純技術 4 連回復使用；同步讓 Boss 雙點彈反菱形改讀當前模式實際 `perfectSec`。

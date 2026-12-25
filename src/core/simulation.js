@@ -444,8 +444,19 @@ export class GameSimulation {
 
     this.state = nextState === "ACT2" ? "RELIC1" : "RELIC2";
     this._pendingNextState = nextState;
-    this.bullets = [];
+    this.bullets.length = 0;
     this.tetherDown = false;
+    this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
+    this.lastVentAmount = 0;
+    this.hitstop = 0;
+    this.aiWarnTimer = 0;
+    this.boss.devourTelegraphTimer = 0;
+    this.boss.devourPending = false;
+    this.bossParry.active = false;
+    this.bossParry.timer = 0;
+    this.bossParry.pipsRemaining = 0;
+    this.emit("devour_telegraph", { active: false });
     const owned = new Set(this.relics.map((r) => r.id));
     const pool = this.rules.getRelicPool(this);
     const options = pool
@@ -599,7 +610,10 @@ export class GameSimulation {
     this.paused = false;
     this.resumeCountdown = 0;
     this.tetherDown = false;
-    this.bullets = [];
+    this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
+    this.lastVentAmount = 0;
+    this.bullets.length = 0;
     this.uiShards = [];
     this.boss.active = false;
     this.boss.devourPending = false;
@@ -619,6 +633,9 @@ export class GameSimulation {
     this.paused = false;
     this.resumeCountdown = 0;
     this.tetherDown = false;
+    this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
+    this.lastVentAmount = 0;
     this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     const accuracyPct =
@@ -889,6 +906,7 @@ export class GameSimulation {
       act: this.state === "ACT2" ? 2 : 1,
       bossPhase: this.boss.active ? this.boss.phase : 0,
       beatIdx,
+      streak: this.streak,
     });
 
     const W = this.width;

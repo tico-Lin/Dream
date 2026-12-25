@@ -4,6 +4,58 @@
 
 import { listRuleModules } from "../core/rules/index.js";
 
+export const PB_STORAGE_KEY = "dream_pb_v1";
+
+function getValidModeIds() {
+  return new Set(listRuleModules().map((m) => m.id));
+}
+
+export function loadPersonalBests() {
+  const clean = Object.create(null);
+  const validIds = getValidModeIds();
+  try {
+    const raw = globalThis.localStorage?.getItem(PB_STORAGE_KEY);
+    if (!raw) return clean;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return clean;
+    for (const id of validIds) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, id)) continue;
+      const val = Number(parsed[id]);
+      if (Number.isFinite(val) && val > 0) {
+        clean[id] = Math.floor(val);
+      }
+    }
+  } catch {
+    // Private browsing / corrupt JSON fallback
+  }
+  return clean;
+}
+
+export function recordPersonalBest(modeId, score) {
+  const validIds = getValidModeIds();
+  const safeScore = Number.isFinite(Number(score)) && Number(score) > 0 ? Math.floor(Number(score)) : 0;
+  if (typeof modeId !== "string" || !validIds.has(modeId)) {
+    return { best: safeScore, isNew: false };
+  }
+  const map = loadPersonalBests();
+  const prev = map[modeId] || 0;
+  const isNew = safeScore > prev;
+  const best = isNew ? safeScore : prev;
+  if (isNew) {
+    map[modeId] = best;
+    try {
+      const out = {};
+      for (const id of validIds) {
+        if (map[id] > 0) out[id] = map[id];
+      }
+      globalThis.localStorage?.setItem(PB_STORAGE_KEY, JSON.stringify(out));
+    } catch {
+      // Ignore SecurityError / QuotaExceededError
+    }
+  }
+  return { best, isNew };
+}
+
 export class HudController {
   constructor({
     initialModeId = "arcade",
@@ -444,7 +496,9 @@ export class HudController {
     const mins = Math.floor(runTime / 60);
     const secs = Math.floor(runTime % 60).toString().padStart(2, "0");
     this.el.stTime.textContent = `${mins}:${secs}`;
-    this.el.endSeed.textContent = `${modeName} // 132-BIT SEED #${seed}`;
+    const { best, isNew } = recordPersonalBest(modeId, score);
+    const pbTag = isNew ? `NEW PB ${best}` : `PB ${best}`;
+    this.el.endSeed.textContent = `${modeName} // ${pbTag} // SEED #${seed}`;
     if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
     if (this.el.pauseBtn) this.el.pauseBtn.style.display = "none";
     this.setPauseOpen(false);

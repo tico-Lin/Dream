@@ -17,6 +17,7 @@ const sound = new SoundClock();
 const renderer = new CanvasRenderer(canvas);
 const comfort = new ComfortController();
 renderer.setComfortMode(comfort.enabled);
+sound.setComfortMode(comfort.enabled);
 const initialViewport = getViewportMetrics();
 
 let hud = null;
@@ -166,6 +167,7 @@ hud = new HudController({
 
 comfort.subscribe((enabled) => {
   renderer.setComfortMode(enabled);
+  sound.setComfortMode(enabled);
   hud?.setComfortMode(enabled);
 });
 

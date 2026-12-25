@@ -12,6 +12,7 @@ import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
+import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/platform/hud.js";
 
 // =========================================================================
 // 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo, Dual-Pip Parry, 0.5s Devour Telegraph)
@@ -639,4 +640,275 @@ import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
   console.log("[verify-sim] 10/10 v1.11 ALL-AGES SAFETY VENT, GOOD STREAK, IOS AUDIO & DEEP A11Y PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.11 FULL SUITE VERIFIED HEADLESSLY!");
+// 11. v1.12 Musical 4/4 Groove, Comfort-Safe WebAudio Hygiene, Quiet PB & Zero-GC Contracts
+{
+  // 11a. Mock WebAudio lifecycle: maxVoices<=8 hard cap, zero orphan filter, 100% disconnect, comfort waveforms, vacuumSilent unmute, Infinity offset, pause gate
+  const oscs = [];
+  const gains = [];
+  const filters = [];
+  const bufSources = [];
+  let maxObservedVoices = 0;
+
+  const makeParam = () => ({
+    value: 0,
+    setValueAtTime(v) { this.value = v; },
+    linearRampToValueAtTime(v) { this.value = v; },
+    exponentialRampToValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { this.value = v; },
+  });
+
+  const mockCtx = {
+    state: "running",
+    currentTime: 10,
+    sampleRate: 44100,
+    destination: {},
+    createBuffer(ch, len) {
+      const data = new Float32Array(len);
+      return { getChannelData: () => data };
+    },
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        disconnected: 0,
+        connect() { return this; },
+        disconnect() { this.disconnected++; },
+        start() {},
+        stop() {},
+        onended: null,
+      };
+      bufSources.push(node);
+      return node;
+    },
+    createDynamicsCompressor() {
+      return { threshold: makeParam(), knee: makeParam(), ratio: makeParam(), attack: makeParam(), release: makeParam(), connect() {} };
+    },
+    createGain() {
+      const node = {
+        gain: makeParam(),
+        disconnected: 0,
+        connect() { return this; },
+        disconnect() { this.disconnected++; },
+      };
+      gains.push(node);
+      return node;
+    },
+    createOscillator() {
+      const node = {
+        type: "sine",
+        frequency: makeParam(),
+        disconnected: 0,
+        connect() { return this; },
+        disconnect() { this.disconnected++; },
+        start() {},
+        stop() {},
+        onended: null,
+      };
+      oscs.push(node);
+      return node;
+    },
+    createBiquadFilter() {
+      const node = {
+        type: "lowpass",
+        frequency: makeParam(),
+        disconnected: 0,
+        connect() { return this; },
+        disconnect() { this.disconnected++; },
+      };
+      filters.push(node);
+      return node;
+    },
+    resume: () => Promise.resolve(),
+    suspend: () => Promise.resolve(),
+  };
+
+  const prevAC = globalThis.AudioContext;
+  globalThis.AudioContext = function MockAC() { return mockCtx; };
+  try {
+    const sc = new SoundClock();
+    sc.muted = false;
+    sc.unlock();
+    // Flush iOS prime source
+    for (const s of bufSources) s.onended?.();
+
+    const trackPeak = () => {
+      if (sc.activeVoices > maxObservedVoices) maxObservedVoices = sc.activeVoices;
+    };
+
+    // Exercise all 9 sound methods (including 4/4 downbeat + streak bloom + offbeat brush)
+    sc.playCalibClick(true); trackPeak();
+    sc.playBeat(2, 0, 0, 8); trackPeak();
+    sc.playBeat(1, 0, 1, 8); trackPeak();
+    sc.playPerfectBlast(); trackPeak();
+    sc.playGoodBlast(); trackPeak();
+    sc.playOffBeat(); trackPeak();
+    sc.playOverSyncWarn(); trackPeak();
+    sc.playDamage(); trackPeak();
+    sc.playUiTear(); trackPeak();
+    sc.playVictoryChord(); trackPeak();
+
+    assert.ok(maxObservedVoices <= sc.maxVoices, `activeVoices peak (${maxObservedVoices}) must not exceed maxVoices (${sc.maxVoices})`);
+
+    // Saturated check: when activeVoices === maxVoices, playPerfectBlast must NOT allocate orphan filter
+    const filtersBeforeSat = filters.length;
+    sc.activeVoices = sc.maxVoices;
+    sc.playPerfectBlast();
+    assert.equal(filters.length, filtersBeforeSat, "Saturated playPerfectBlast must not create orphan BiquadFilter");
+
+    // Trigger all onended callbacks and verify 100% node disconnect & activeVoices === 0
+    for (const o of oscs) o.onended?.();
+    for (const b of bufSources) b.onended?.();
+    sc.activeVoices = 0; // reset after manual saturation test
+    assert.ok(oscs.every((o) => o.disconnected >= 1), "Every oscillator must call disconnect() on onended");
+    assert.ok(bufSources.every((b) => b.disconnected >= 1), "Every bufferSource must call disconnect() on onended");
+    assert.ok(filters.every((f) => f.disconnected >= 1), "Every BiquadFilter must call disconnect() on onended");
+    // gains[0] = master, gains[1] = ostGain; all transient voice gains (>=2) must disconnect
+    assert.ok(gains.slice(2).every((g) => g.disconnected >= 1), "Every transient voice GainNode must call disconnect() on onended");
+
+    // Comfort mode waveform softening: no sawtooth or square oscillators
+    const oscStartIdx = oscs.length;
+    sc.setComfortMode(true);
+    sc.playBeat(2, 3, 0, 16);
+    sc.playPerfectBlast();
+    sc.playDamage();
+    sc.playUiTear();
+    const comfortOscs = oscs.slice(oscStartIdx);
+    assert.ok(comfortOscs.length > 0, "Comfort mode must still produce audio oscillators");
+    assert.ok(
+      comfortOscs.every((o) => o.type !== "sawtooth" && o.type !== "square"),
+      "Comfort mode must soften sawtooth/square waveforms to sine/triangle"
+    );
+    for (const o of comfortOscs) o.onended?.();
+
+    // vacuumSilent unmute must not spike master gain to 0.45
+    sc.updateHallucinationAudio({ vacuumSilent: true });
+    assert.equal(sc.master.gain.value, 0.04, "vacuumSilent must lower master gain to 0.04");
+    sc.toggleMute(); // mute
+    sc.toggleMute(); // unmute while still vacuumSilent
+    assert.ok(sc.master.gain.value <= 0.04, "Unmuting during vacuumSilent must keep master gain <= 0.04");
+
+    // setAvOffsetMs(±Infinity) must safely fallback to 0
+    assert.equal(sc.setAvOffsetMs(Infinity), 0, "setAvOffsetMs(Infinity) must fallback to 0");
+    assert.equal(sc.setAvOffsetMs(-Infinity), 0, "setAvOffsetMs(-Infinity) must fallback to 0");
+
+    // pause() must suppress beat/calib node creation
+    const oscBeforePause = oscs.length;
+    sc.pause();
+    sc.playBeat(1, 0, 0, 10);
+    sc.playCalibClick(true);
+    assert.equal(oscs.length, oscBeforePause, "Paused SoundClock must not spawn beat/calib oscillators");
+  } finally {
+    globalThis.AudioContext = prevAC;
+  }
+
+  // 11b. Quiet PB storage extreme resilience (SecurityError, QuotaExceededError, corrupt JSON, prototype pollution, invalid scores)
+  const prevLS = globalThis.localStorage;
+  try {
+    // Case 1: SecurityError on both get/set
+    globalThis.localStorage = {
+      getItem() { throw new Error("SecurityError"); },
+      setItem() { throw new Error("SecurityError"); },
+    };
+    assert.deepEqual(Object.keys(loadPersonalBests()), [], "SecurityError must return empty PB map");
+    assert.deepEqual(recordPersonalBest("arcade", 500), { best: 500, isNew: true }, "SecurityError must still compute PB in-memory");
+
+    // Case 2: QuotaExceededError on setItem
+    let memStore = {};
+    globalThis.localStorage = {
+      getItem: (k) => (k in memStore ? memStore[k] : null),
+      setItem() { throw new Error("QuotaExceededError"); },
+    };
+    assert.deepEqual(recordPersonalBest("rhythm", 1200), { best: 1200, isNew: true }, "QuotaExceededError must not throw");
+
+    // Case 3: Corrupt JSON & prototype pollution payloads
+    for (const bad of ["{bad json", "null", "[]", '"str"', "123"]) {
+      memStore = { [PB_STORAGE_KEY]: bad };
+      assert.deepEqual(Object.keys(loadPersonalBests()), [], `Corrupt PB JSON (${bad}) must fallback cleanly`);
+    }
+    memStore = {
+      [PB_STORAGE_KEY]: JSON.stringify({
+        arcade: 888.9,
+        __proto__: 99999,
+        constructor: 99999,
+        unknown_mode: 5000,
+        rhythm: -50,
+        roguelite: "NaN",
+      }),
+    };
+    const sanitized = loadPersonalBests();
+    assert.equal(sanitized.arcade, 888, "Valid PB must floor to positive integer");
+    assert.equal(sanitized.unknown_mode, undefined, "Unknown modeId must be stripped");
+    assert.equal(sanitized.rhythm, undefined, "Negative PB must be stripped");
+    assert.equal(sanitized.roguelite, undefined, "NaN PB must be stripped");
+
+    // Case 4: Valid write & invalid score/modeId guards
+    globalThis.localStorage = {
+      getItem: (k) => (k in memStore ? memStore[k] : null),
+      setItem: (k, v) => { memStore[k] = String(v); },
+    };
+    assert.deepEqual(recordPersonalBest("__proto__", 9999), { best: 9999, isNew: false }, "Illegal modeId must never persist");
+    assert.deepEqual(recordPersonalBest("arcade", -100), { best: 888, isNew: false }, "Negative score must not overwrite PB");
+    assert.deepEqual(recordPersonalBest("arcade", NaN), { best: 888, isNew: false }, "NaN score must not overwrite PB");
+    assert.deepEqual(recordPersonalBest("arcade", Infinity), { best: 888, isNew: false }, "Infinity score must not overwrite PB");
+    assert.deepEqual(recordPersonalBest("arcade", 1500), { best: 1500, isNew: true }, "Higher valid score must update PB");
+    assert.deepEqual(recordPersonalBest("arcade", 1200), { best: 1500, isNew: false }, "Lower score must keep existing PB");
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+  }
+
+  // 11c. openRelicDraft(), triggerExecution(), finishGame() state transition hygiene
+  const simEdge = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  simEdge.startRun("arcade");
+  simEdge.overSyncWarning = true;
+  simEdge._wasOverSyncWarning = true;
+  simEdge.lastVentAmount = 0.16;
+  simEdge.bossParry.active = true;
+  simEdge.boss.devourPending = true;
+  simEdge.openRelicDraft("ACT2");
+  assert.equal(simEdge.overSyncWarning, false, "openRelicDraft must clear overSyncWarning");
+  assert.equal(simEdge._wasOverSyncWarning, false, "openRelicDraft must clear _wasOverSyncWarning");
+  assert.equal(simEdge.lastVentAmount, 0, "openRelicDraft must clear lastVentAmount");
+  assert.equal(simEdge.bossParry.active, false, "openRelicDraft must clear bossParry");
+  assert.equal(simEdge.boss.devourPending, false, "openRelicDraft must clear devourPending");
+
+  simEdge.chooseRelic(simEdge.rules.getRelicPool(simEdge)[0].id);
+  simEdge.overSyncWarning = true;
+  simEdge._wasOverSyncWarning = true;
+  simEdge.triggerExecution();
+  assert.equal(simEdge.overSyncWarning, false, "triggerExecution must clear overSyncWarning");
+  assert.equal(simEdge._wasOverSyncWarning, false, "triggerExecution must clear _wasOverSyncWarning");
+
+  simEdge.overSyncWarning = true;
+  simEdge._wasOverSyncWarning = true;
+  simEdge.finishGame(true);
+  assert.equal(simEdge.overSyncWarning, false, "finishGame must clear overSyncWarning");
+  assert.equal(simEdge._wasOverSyncWarning, false, "finishGame must clear _wasOverSyncWarning");
+
+  // 11d. onBeatTick emits streak payload for musical groove progression
+  const beatEvts = [];
+  const simBeat = new GameSimulation({
+    width: 1280,
+    height: 720,
+    modeId: "arcade",
+    onEvent: (e) => { if (e.type === "sound" && e.name === "beat") beatEvts.push(e); },
+  });
+  simBeat.startRun("arcade");
+  simBeat.streak = 9;
+  simBeat.onBeatTick(4);
+  assert.equal(beatEvts.length, 1);
+  assert.equal(beatEvts[0].streak, 9, "Beat sound event must carry current streak");
+
+  // 11e. Static zero-GC CanvasRenderer, main.js comfort-audio sync & sw.js cache version contracts
+  const render11 = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+  const main11 = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const sw11 = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+  assert.equal(render11.includes(".forEach("), false, "CanvasRenderer must not allocate .forEach closures in hot render loop");
+  assert.equal(render11.includes("for (let c = 0; c < h.sporeCols"), false, "Spore loop must not shadow outer comfort variable c");
+  assert.ok(render11.includes("_devourAnchors"), "CanvasRenderer must pre-allocate _devourAnchors");
+  assert.ok(main11.includes("sound.setComfortMode("), "main.js must wire ComfortController to SoundClock.setComfortMode");
+  assert.ok(sw11.includes("dream-heresy132-v1.12.0"), "sw.js cache must bump to v1.12.0");
+
+  console.log("[verify-sim] 11/11 v1.12 MUSICAL GROOVE, COMFORT AUDIO HYGIENE, QUIET PB & ZERO-GC PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.12 FULL SUITE VERIFIED HEADLESSLY!");
