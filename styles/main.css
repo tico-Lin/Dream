@@ -14,6 +14,9 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  /* Dynamic Top HUD Stack SSOT (synced by HudController on layout changes) */
+  --boss-bar-top: calc(64px + var(--safe-top));
+  --oracle-top: calc(var(--boss-bar-top) + 40px);
 }
 
 * {
@@ -71,6 +74,7 @@ body.show-cursor #game {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .hud-chip {
@@ -173,7 +177,7 @@ body.show-cursor #game {
 /* Boss HP Bar (devoured in P3!) */
 .boss-bar-wrap {
   position: fixed;
-  top: calc(60px + var(--safe-top));
+  top: var(--boss-bar-top);
   left: 50%;
   transform: translateX(-50%);
   width: min(520px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
@@ -248,6 +252,18 @@ body.show-cursor #game {
   border-radius: 4px;
   color: #00FFD1;
   font-size: 11px;
+}
+
+#stageLabel,
+#streakLabel {
+  flex-shrink: 0;
+}
+.hud-bottom .desktop-only,
+.hud-bottom .touch-only {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .touch-only { display: none; }
@@ -732,10 +748,10 @@ body.show-cursor #game {
 }
 
 .pause-card h3 {
-  font-size: 24px;
+  font-size: 22px;
   letter-spacing: 0.14em;
   color: #FFF2C9;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .pause-primary {
@@ -746,6 +762,21 @@ body.show-cursor #game {
 }
 
 @media (max-width: 640px) {
+  :root {
+    --boss-bar-top: calc(108px + var(--safe-top));
+  }
+  .hud-top {
+    gap: 6px;
+  }
+  .hud-cluster {
+    gap: 5px;
+  }
+  .safe-controls {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 58%;
+  }
   .hud-chip {
     padding: 5px 9px;
     font-size: 12px;
@@ -760,6 +791,12 @@ body.show-cursor #game {
     font-size: 11px;
     gap: 8px;
     padding: 5px 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hud-bottom .touch-only {
+    display: none;
   }
 }
 
@@ -813,7 +850,7 @@ body.comfort-mode .heart {
 /* Hallucination Mode (HERESY-∞) Eye-Safe Oracle & Zero-Permission Shatter Popups */
 .hallucination-oracle {
   position: fixed;
-  top: calc(96px + var(--safe-top));
+  top: var(--oracle-top);
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
