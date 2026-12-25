@@ -1111,7 +1111,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.20.0"), "sw.js cache must bump to v1.20.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.21.0"), "sw.js cache must bump to v1.21.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1218,7 +1218,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.20.0", "package.json version must bump to 1.20.0");
+    assert.equal(pkgSrc.version, "1.21.0", "package.json version must bump to 1.21.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1684,4 +1684,122 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 19/19 v1.20 CURSOR DUAL-RING SEPARATION & ZERO DOUBLE-DASH PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.20 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 20. v1.21 Audible Phase-Locked 2-Beat Resume Countdown (Zero-UI Fix)
+// =========================================================================
+{
+  // 20a. Post-pause & post-relic countdown emits audible 132 BPM beat tick while suppressing combat side effects
+  {
+    const events = [];
+    const sim21 = new GameSimulation({ width: 1280, height: 720, modeId: "arcade", onEvent: (e) => events.push(e) });
+    sim21.startRun("arcade");
+    sim21.warmupBeats = 6;
+    sim21.warmupBlasted = true;
+    sim21.streak = 7;
+
+    // While paused: zero beat sound emitted
+    sim21.setPaused(true);
+    events.length = 0;
+    sim21.onBeatTick(10);
+    assert.equal(events.filter((e) => e.type === "sound" && e.name === "beat").length, 0, "Paused state must stay silent onBeatTick");
+
+    // Resume from pause -> 2-beat countdown: audible beat emitted, zero bullets & warmupBeats frozen
+    sim21.setPaused(false);
+    assert.ok(sim21.resumeCountdown > 0, "Resume from pause must start 2-beat countdown");
+    sim21.bullets.length = 0;
+    events.length = 0;
+    sim21.onBeatTick(12);
+    const beatEvs = events.filter((e) => e.type === "sound" && e.name === "beat");
+    assert.equal(beatEvs.length, 1, "Resume countdown must emit audible 132 BPM beat sound");
+    assert.equal(beatEvs[0].beatIdx, 12, "Resume countdown beat event must preserve beatIdx");
+    assert.equal(beatEvs[0].streak, 7, "Resume countdown beat event must preserve streak");
+    assert.equal(sim21.bullets.length, 0, "Resume countdown must strictly suppress bullet spawns");
+    assert.equal(sim21.warmupBeats, 6, "Resume countdown must not advance warmupBeats");
+
+    // Post-relic countdown in roguelite: audible beat emitted, zero ACT2 bullets/nodes spawned
+    const rogueEvs = [];
+    const simRogue = new GameSimulation({ width: 1280, height: 720, modeId: "roguelite", onEvent: (e) => rogueEvs.push(e) });
+    simRogue.startRun("roguelite");
+    simRogue.openRelicDraft("ACT2");
+    const firstId = simRogue.rules.getRelicPool(simRogue)[0].id;
+    simRogue.chooseRelic(firstId);
+    assert.ok(simRogue.resumeCountdown > 0, "Post-relic selection must start 2-beat countdown");
+    simRogue.bullets.length = 0;
+    rogueEvs.length = 0;
+    simRogue.onBeatTick(14);
+    const rBeatEvs = rogueEvs.filter((e) => e.type === "sound" && e.name === "beat");
+    assert.equal(rBeatEvs.length, 1, "Post-relic countdown must emit audible 132 BPM beat sound");
+    assert.equal(rBeatEvs[0].act, 2, "Post-relic ACT2 countdown beat event must report act=2");
+    assert.equal(simRogue.bullets.length, 0, "Post-relic countdown must strictly suppress bullet spawns");
+  }
+
+  // 20b. Headless Mock Canvas2D verification: countdown ring radius phase-locks to bp.frac (not resumeCountdown % BEAT_S)
+  {
+    const renderCountdownArc = (fracValue) => {
+      const arcs = [];
+      const mockCtx = {
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+        lineCap: "butt",
+        globalAlpha: 1,
+        font: "",
+        textAlign: "left",
+        textBaseline: "alphabetic",
+        shadowBlur: 0,
+        shadowColor: "",
+        setTransform() {},
+        clearRect() {},
+        fillRect() {},
+        strokeRect() {},
+        translate() {},
+        rotate() {},
+        scale() {},
+        transform() {},
+        save() {},
+        restore() {},
+        setLineDash() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        closePath() {},
+        fill() {},
+        stroke() {},
+        arc(x, y, r) {
+          arcs.push({ x, y, r, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth });
+        },
+        fillText() {},
+        createRadialGradient() {
+          return { addColorStop() {} };
+        },
+      };
+      const mockCanvas = { getContext: () => mockCtx, width: 1280, height: 720 };
+      const renderer = new CanvasRenderer(mockCanvas);
+      renderer.resize(1280, 720, 1);
+
+      const sim21r = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+      sim21r.startRun("arcade");
+      sim21r.setPaused(true);
+      sim21r.setPaused(false);
+      sim21r.resumeCountdown = BEAT_S * 1.37; // fixed unaligned countdown remainder
+
+      renderer.render(sim21r, { index: 8, beatInBar: 0, frac: fracValue, distSec: 0.1, signedSec: 0.1 }, false);
+      return arcs.find((a) => a.x === 640 && a.y === 360 && a.strokeStyle === "#00FFD1" && a.lineWidth === 3);
+    };
+
+    const arcEarly = renderCountdownArc(0.2);
+    const arcLate = renderCountdownArc(0.75);
+    const arcNaN = renderCountdownArc(Number.NaN);
+
+    assert.ok(arcEarly, "Countdown ring must render at center (640, 360)");
+    assert.ok(arcLate, "Countdown ring must render at late beat phase");
+    assert.ok(Math.abs(arcEarly.r - (46 + 0.8 * 34)) < 1e-6, `Expected radius 73.2 at bp.frac=0.2, got ${arcEarly.r}`);
+    assert.ok(Math.abs(arcLate.r - (46 + 0.25 * 34)) < 1e-6, `Expected radius 54.5 at bp.frac=0.75, got ${arcLate.r}`);
+    assert.ok(arcEarly.r > arcLate.r, "Countdown ring must contract smoothly toward the next 132 BPM beat");
+    assert.ok(arcNaN && Number.isFinite(arcNaN.r) && Math.abs(arcNaN.r - 80) < 1e-6, "Non-finite bp.frac must safely clamp to 0 (radius 80)");
+  }
+
+  console.log("[verify-sim] 20/20 v1.21 AUDIBLE PHASE-LOCKED 2-BEAT RESUME COUNTDOWN PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.21 FULL SUITE VERIFIED HEADLESSLY!");
