@@ -1,6 +1,6 @@
 /**
  * Dream (HERESY-132) Application Bootstrapper.
- * Wires pure ESM Simulation, WebAudio SoundClock, Canvas2D Renderer, Unified Input, HUD, and PWA SW.
+ * Wires pure ESM Simulation, Pluggable Rule Modules, WebAudio SoundClock, Canvas2D Renderer, Input, HUD, and PWA SW.
  */
 
 import { FIXED_DT } from "./core/constants.js";
@@ -17,10 +17,12 @@ const renderer = new CanvasRenderer(canvas);
 const initialViewport = getViewportMetrics();
 
 let hud = null;
+let lastCalibBeatIndex = -1;
 
 const sim = new GameSimulation({
   width: initialViewport.width,
   height: initialViewport.height,
+  modeId: "arcade",
   onEvent(evt) {
     switch (evt.type) {
       case "run_started":
@@ -39,7 +41,7 @@ const sim = new GameSimulation({
         hud?.showBanner(evt.tag, evt.quote);
         break;
       case "relic_draft":
-        hud?.openRelicDraft(evt.options);
+        hud?.openRelicDraft(evt.options, evt.modeId);
         break;
       case "sound":
         sound.handleSoundEvent(evt);
@@ -60,10 +62,15 @@ const sim = new GameSimulation({
 });
 
 hud = new HudController({
-  onStart() {
+  initialModeId: "arcade",
+  initialOffsetMs: sound.getAvOffsetMs(),
+  onSelectMode(modeId) {
+    sim.setMode(modeId);
+  },
+  onStart(modeId) {
     sound.unlock();
     sound.resetOrigin();
-    sim.startRun();
+    sim.startRun(modeId);
   },
   onToggleMute() {
     sound.unlock();
@@ -71,6 +78,21 @@ hud = new HudController({
   },
   onChooseRelic(relicId) {
     sim.chooseRelic(relicId);
+  },
+  onSetAvOffset(ms) {
+    return sound.setAvOffsetMs(ms);
+  },
+  onCalibrationToggle(open) {
+    if (open) {
+      sound.unlock();
+      sound.resetOrigin();
+      lastCalibBeatIndex = -1;
+    }
+  },
+  onCalibrationTap() {
+    sound.unlock();
+    const rawPhase = sound.beatPhase(true);
+    return Math.round(rawPhase.signedSec * 1000);
   },
 });
 
@@ -85,9 +107,11 @@ new InputController({
     sim.setPointer(x, y);
   },
   onTether(down) {
+    if (hud?.isCalibrating) return;
     sim.setTether(down);
   },
   onBlast() {
+    if (hud?.isCalibrating) return;
     sound.unlock();
     sim.triggerBeatBlast(sound.beatPhase());
   },
@@ -95,7 +119,13 @@ new InputController({
 
 // Register PWA Service Worker on Web (skip inside Tauri native desktop shell)
 const isTauri = "__TAURI_INTERNALS__" in window || window.location.protocol === "tauri:";
-if (!isTauri && "serviceWorker" in navigator && (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+if (
+  !isTauri &&
+  "serviceWorker" in navigator &&
+  (window.location.protocol === "https:" ||
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1")
+) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").catch(() => {
       // Non-fatal in restricted/private browsing environments
@@ -112,14 +142,25 @@ function loop(ts) {
   lastTs = ts;
   acc += dt;
 
+  if (hud?.isCalibrating) {
+    const rawBp = sound.beatPhase(true);
+    if (rawBp.index !== lastCalibBeatIndex) {
+      lastCalibBeatIndex = rawBp.index;
+      sound.playCalibClick(rawBp.index % 4 === 0);
+    }
+    hud.updateCalibrationPulse(rawBp.frac);
+  }
+
   const bp = sound.beatPhase();
-  if (bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
+  if (!hud?.isCalibrating && bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
     sound.lastBeatIndex = bp.index;
     sim.onBeatTick(bp.index);
   }
 
   while (acc >= FIXED_DT) {
-    sim.step(FIXED_DT);
+    if (!hud?.isCalibrating) {
+      sim.step(FIXED_DT);
+    }
     acc -= FIXED_DT;
   }
 

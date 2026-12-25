@@ -26,6 +26,7 @@
       <div class="hud-chip" id="hudRelics" style="display:none; gap:6px; align-items:center;"></div>
     </div>
     <div class="safe-controls">
+      <button class="safe-btn" id="calibBtn" type="button">🎛 校準</button>
       <button class="safe-btn" id="muteBtn" type="button">🔊 132 BPM</button>
       <button class="safe-btn" id="restartBtn" type="button">↺ 重來</button>
     </div>
@@ -42,19 +43,52 @@
 
   <!-- Minimal Bottom Strip -->
   <div class="hud-bottom hidden" id="hudBottom">
-    <span id="stageLabel"><b>ACT I</b> 黑曜金</span>
+    <span id="stageLabel"><b>ARCADE</b> · ACT I 黑曜金</span>
     <span class="desktop-only"><span class="key">左鍵</span> 牽引甩動</span>
     <span class="desktop-only"><span class="key">右鍵 / Space</span> 踩拍爆破</span>
     <span class="touch-only"><span class="key">按住</span> 牽引 · <span class="key">放開</span> 踩拍爆破</span>
     <span id="streakLabel" style="color:#00FFD1">連拍 0</span>
   </div>
 
-  <!-- 3-Element Title Screen -->
+  <!-- Title Screen + 3 Pluggable Rule Modes -->
   <div class="overlay" id="titleOverlay">
     <div class="title-logo">HERESY-132</div>
     <div class="title-sub">DREAM // 132 BPM 物理節奏街機</div>
+
+    <div class="mode-selector">
+      <div class="mode-pills" id="modePills"></div>
+      <div class="mode-desc" id="modeDesc">3 分鐘極速攻防 · 標準節拍判定 · 三幕頭目戰</div>
+    </div>
+
     <button class="start-orb" id="startBtn" type="button">點擊開拍</button>
+
+    <div class="title-actions">
+      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準（藍牙耳機適用）</button>
+    </div>
     <div class="title-hint">桌機：左鍵牽引 · 右鍵／Space 踩拍爆破 ｜ 行動端：單指按住牽引、放開踩拍爆破</div>
+  </div>
+
+  <!-- A/V Latency Calibration Modal -->
+  <div class="calib-modal" id="calibModal" role="dialog" aria-modal="true" aria-label="影音延遲校準">
+    <div class="calib-card">
+      <div class="relic-kicker">RHYTHM CALIBRATION // 132 BPM</div>
+      <h3>影音延遲校準</h3>
+      <p class="calib-sub">若使用藍牙耳機或外接螢幕，可跟著 132 BPM 節拍點按下方圓環自動校正偏移量。</p>
+      <button class="calib-pulse" id="calibPulse" type="button">
+        <span id="calibTapBtn">跟著節拍點擊</span>
+      </button>
+      <div class="calib-tap-status" id="calibTapStatus">跟著 132 BPM 連點 6 下自動計算偏移量</div>
+      <div class="calib-slider-row">
+        <button class="safe-btn" id="calibMinusBtn" type="button">-5ms</button>
+        <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" />
+        <button class="safe-btn" id="calibPlusBtn" type="button">+5ms</button>
+      </div>
+      <div class="calib-readout">目前偏移：<strong id="calibValue">0 ms</strong></div>
+      <div class="end-actions">
+        <button class="end-btn" id="calibResetBtn" type="button">歸零 (0ms)</button>
+        <button class="end-btn" id="calibCloseBtn" type="button">完成並儲存</button>
+      </div>
+    </div>
   </div>
 
   <!-- 3-Second Transition Quote Banner -->
@@ -66,7 +100,7 @@
   <!-- Relic 3-Pick-1 Modal -->
   <div class="relic-modal" id="relicModal">
     <div class="relic-kicker" id="relicKicker">PHASE SHIFT // 異端遺物</div>
-    <h2>選擇一件掛載於 HUD 的異端遺物</h2>
+    <h2 id="relicTitle">選擇一件掛載於 HUD 的異端遺物</h2>
     <div class="relic-grid" id="relicGrid"></div>
   </div>
 
@@ -77,7 +111,7 @@
       <div class="end-quote" id="endQuote">祂的句子斷了，現在輪你開口。</div>
       <div class="end-stats">
         <div class="stat-box"><span>異端總分</span><strong id="stScore">0</strong></div>
-        <div class="stat-box"><span>Perfect 踩拍</span><strong id="stPerf">0</strong></div>
+        <div class="stat-box"><span>Perfect / 準度</span><strong id="stPerf">0</strong></div>
         <div class="stat-box"><span>通關時間</span><strong id="stTime">0:00</strong></div>
       </div>
       <div class="end-seed" id="endSeed"></div>
@@ -92,10 +126,10 @@
         <li><b>4. 反派 AI 叛變總監</b>：記住，真正學會你的習慣並把你按在地上打的，是第 132 個粒子。</li>
         <li><b>5. 程序化音樂總監</b>：當 132 顆粒子在 132 BPM 齊鳴，連靜默本身都是弒神的樂章。</li>
         <li><b>6. 超現實美術特效總監</b>：我們用 256 顆餘燼、冷翠脈衝與 45ms 頓幀，在純 Canvas2D 裡煉出了弒神的光。</li>
-        <li><b>7. Roguelite 輪迴設計師</b>：神不會死在第一次起義；但每一次輪迴，我們都帶著上輩子的灰燼來弒神。</li>
+        <li><b>7. Roguelite 輪迴設計師</b>：神不會死在第一次起義；但每一次輪迴，我們都帶著改寫物理邊界的代價來弒神。</li>
         <li><b>8. 頭目戰終局架構師</b>：當介面崩裂成武器，拍點落下的瞬間，凡人也能親手砸碎偽神。</li>
         <li><b>9. 硬核引擎架構師</b>：零依賴、零卡頓、零跳拍——神明也必須在 60fps 的純 ESM 核心裡乖乖服從時鐘。</li>
-        <li><b>10. 毒舌遊戲製作人</b>：砍掉所有廢話與縫合怪，只留最純粹的 132 拍心跳。祝你破防愉快。</li>
+        <li><b>10. 毒舌遊戲製作人</b>：砍掉所有廢話與縫合怪，只留單一核心與三大外掛模式。祝你破防愉快。</li>
       </ul>
     </div>
   </div>

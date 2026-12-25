@@ -1,29 +1,30 @@
 /**
- * Pure headless 60Hz game simulation engine.
+ * Pure headless 60Hz game simulation engine with pluggable Rule Modules.
  * ZERO references to window, document, Canvas, or WebAudio.
- * Communicates with outer shells (Renderer, Audio, HUD) exclusively via state snapshots and domain events.
  */
 
 import {
   N,
   V_MAX,
   MAX_EMBERS,
-  RELIC_POOL,
   UI_ARMOR_WORDS,
   generateSeed132,
 } from "./constants.js";
+import { getRuleModule } from "./rules/index.js";
 
 export class GameSimulation {
   /**
    * @param {object} options
    * @param {number} [options.width=1280]
    * @param {number} [options.height=720]
+   * @param {string} [options.modeId="arcade"]
    * @param {(evt: {type: string, [key: string]: any}) => void} [options.onEvent]
    */
-  constructor({ width = 1280, height = 720, onEvent = () => {} } = {}) {
+  constructor({ width = 1280, height = 720, modeId = "arcade", onEvent = () => {} } = {}) {
     this.width = width;
     this.height = height;
     this.onEvent = onEvent;
+    this.rules = getRuleModule(modeId);
 
     // 132 Kuramoto Particles (TypedArray SoA for zero-GC 60fps)
     this.px = new Float32Array(N);
@@ -46,6 +47,7 @@ export class GameSimulation {
     // Core Mutable State
     this.state = "TITLE"; // TITLE, ACT1, RELIC1, ACT2, RELIC2, BOSS, EXEC, WIN, LOSE
     this.seed = generateSeed132();
+    this.loopCount = 1;
     this.runTime = 0;
     this.actTime = 0;
     this.warmupBeats = 0;
@@ -56,6 +58,7 @@ export class GameSimulation {
     this.perfects = 0;
     this.streak = 0;
     this.relics = [];
+    this.rhythmStats = null;
     this.R = 0.3;
     this.psi = 0;
     this.K = 1.6;
@@ -63,6 +66,7 @@ export class GameSimulation {
     this.hitstop = 0;
     this.shake = 0;
     this.chroma = 0;
+    this._wallEchoCd = 0;
 
     // Pointer / Input state (in logical arena coordinates)
     this.mx = width * 0.5;
@@ -111,6 +115,11 @@ export class GameSimulation {
     this.initParticles();
   }
 
+  setMode(modeId) {
+    this.rules = getRuleModule(modeId);
+    this.emit("mode_changed", { mode: this.rules });
+  }
+
   emit(type, payload = {}) {
     this.onEvent({ type, ...payload });
   }
@@ -147,15 +156,28 @@ export class GameSimulation {
     return this.relics.some((r) => r.id === id);
   }
 
+  getPhysicsParams() {
+    return this.rules.getPhysicsParams(this);
+  }
+
   getHaloRadius() {
-    return this.hasRelic("twin") ? 185 : 140;
+    return this.getPhysicsParams().haloRadius;
+  }
+
+  getActiveSynergies() {
+    return this.rules.getActiveSynergies(this);
+  }
+
+  getHudSummary() {
+    return this.rules.getHudSummary(this);
   }
 
   getMultiplier() {
     const bonus = this.hasRelic("plague") && this.R > 0.7 ? 1.0 : 0;
-    if (this.R >= 0.75) return 2.5 + bonus;
-    if (this.R >= 0.55) return 1.6 + bonus * 0.5;
-    return 1.0;
+    const loopBonus = this.loopCount > 1 ? (this.loopCount - 1) * 0.5 : 0;
+    if (this.R >= 0.75) return 2.5 + bonus + loopBonus;
+    if (this.R >= 0.55) return 1.6 + bonus * 0.5 + loopBonus;
+    return 1.0 + loopBonus;
   }
 
   setPointer(x, y) {
@@ -217,24 +239,28 @@ export class GameSimulation {
   // State Transitions
   // =========================================================================
 
-  startRun() {
+  startRun(modeId) {
+    if (modeId) this.rules = getRuleModule(modeId);
+
     this.state = "ACT1";
     this.seed = generateSeed132();
+    this.loopCount = 1;
     this.runTime = 0;
     this.actTime = 0;
     this.warmupBeats = 0;
-    this.hp = this.maxHp;
     this.invuln = 0.8;
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
     this.relics = [];
+    this.rhythmStats = null;
     this.R = 0.35;
     this.K = 1.6;
     this.T = 0.25;
     this.hitstop = 0;
     this.shake = 0;
     this.chroma = 0;
+    this._wallEchoCd = 0;
     this.bullets = [];
     this.nodes = [];
     this.rings = [];
@@ -245,37 +271,66 @@ export class GameSimulation {
     this.aiCounterCd = 6;
     this.aiWarnTimer = 0;
     this.boss.active = false;
-    this.boss.hp = this.boss.maxHp;
+    this.boss.maxHp = 4500;
+    this.boss.hp = 4500;
     this.boss.phase = 1;
     this.boss.ringCount = 3;
     this.boss.shield = 0;
     this.boss.vulnerable = false;
     this._pendingNextState = null;
 
+    this.rules.onRunStart(this);
     this.initParticles();
-    this.emit("run_started");
+
+    this.emit("run_started", { mode: this.rules });
     this.emit("devour_ui", { devoured: false });
-    this.emit("stage_label", { html: "<b>ACT I</b> 黑曜金（目標 300 異端）" });
-    this.emit("banner", { tag: "ACT I // 132 BPM", quote: "主在喘息，眾生數錯字。" });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · ACT I 黑曜金` });
+    this.emit("banner", {
+      tag: `${this.rules.shortTag} // ACT I`,
+      quote: this.rules.id === "rhythm" ? "零遺物公平場，以 132 BPM 準度決勝。" : "主在喘息，眾生數錯字。",
+    });
     this.emit("hud_dirty");
   }
 
   openRelicDraft(nextState) {
+    if (!this.rules.allowsRelics) {
+      if (nextState === "ACT2") this.enterAct2();
+      else this.enterBoss();
+      return;
+    }
+
     this.state = nextState === "ACT2" ? "RELIC1" : "RELIC2";
     this._pendingNextState = nextState;
     this.bullets = [];
     this.tetherDown = false;
     const owned = new Set(this.relics.map((r) => r.id));
-    const options = RELIC_POOL.filter((r) => !owned.has(r.id))
+    const pool = this.rules.getRelicPool(this);
+    const options = pool
+      .filter((r) => !owned.has(r.id))
       .sort(() => Math.random() - 0.5)
       .slice(0, 3);
-    this.emit("relic_draft", { options, nextState });
+
+    if (options.length === 0) {
+      if (nextState === "ACT2") this.enterAct2();
+      else this.enterBoss();
+      return;
+    }
+
+    this.emit("relic_draft", {
+      options,
+      nextState,
+      modeId: this.rules.id,
+    });
   }
 
   chooseRelic(relicId) {
-    const relic = RELIC_POOL.find((r) => r.id === relicId);
+    const pool = this.rules.getRelicPool(this);
+    const relic = pool.find((r) => r.id === relicId);
     if (!relic) return;
     this.relics.push(relic);
+    if (typeof this.rules.onRelicAcquired === "function") {
+      this.rules.onRelicAcquired(this, relicId);
+    }
     const next = this._pendingNextState;
     this._pendingNextState = null;
     if (next === "ACT2") this.enterAct2();
@@ -288,6 +343,7 @@ export class GameSimulation {
     this.K = 2.0;
     this.nodes = [];
     const dist = Math.min(this.width, this.height) * 0.25;
+    const nodeHp = Math.round(260 * Math.pow(1.2, this.loopCount - 1));
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
       this.nodes.push({
@@ -295,11 +351,11 @@ export class GameSimulation {
         dist,
         x: this.width * 0.5 + Math.cos(a) * dist,
         y: this.height * 0.5 + Math.sin(a) * dist,
-        hp: 260,
-        maxHp: 260,
+        hp: nodeHp,
+        maxHp: nodeHp,
       });
     }
-    this.emit("stage_label", { html: "<b>ACT II</b> 青裂（擊碎 3 顆共振節點）" });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · ACT II 青裂` });
     this.emit("banner", { tag: "ACT II // SCHISM", quote: "經文裂縫，開始吐出光。" });
     this.emit("hud_dirty");
   }
@@ -317,7 +373,7 @@ export class GameSimulation {
     this.boss.ringCount = 3;
     this.boss.shield = 0;
     this.boss.vulnerable = false;
-    this.emit("stage_label", { html: "<b>ACT III</b> 終局：《第132號偽神》" });
+    this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 終局：《第132號偽神》` });
     this.emit("banner", { tag: "ACT III // DEICIDE", quote: "判神無罪，判你即刻弒神。" });
     this.emit("hud_dirty");
   }
@@ -378,8 +434,16 @@ export class GameSimulation {
     this.state = won ? "WIN" : "LOSE";
     this.tetherDown = false;
     this.emit("devour_ui", { devoured: false });
+    const accuracyPct =
+      this.rules.id === "rhythm" && typeof this.rules.getAccuracyPct === "function"
+        ? this.rules.getAccuracyPct(this)
+        : null;
     this.emit("game_over", {
       won,
+      modeId: this.rules.id,
+      modeName: this.rules.name,
+      loopCount: this.loopCount,
+      accuracyPct,
       score: Math.floor(this.score),
       perfects: this.perfects,
       runTime: this.runTime,
@@ -392,22 +456,22 @@ export class GameSimulation {
   // =========================================================================
 
   /**
-   * @param {{ distSec: number }} beatPhase
+   * @param {{ distSec: number, signedSec?: number }} beatPhase
    */
   triggerBeatBlast(beatPhase) {
+    const phys = this.getPhysicsParams();
     if (!this.isPlaying() || this.blastCd > 0) return null;
-    this.blastCd = 0.14;
+    this.blastCd = phys.blastCd;
     this.aiRightCount++;
 
-    const perfWin = this.hasRelic("twin") ? 0.07 : 0.056;
-    const goodWin = 0.125;
+    const { perfectSec, goodSec } = this.rules.getTimingWindows(this);
     let grade = "MISS";
-    let power = 0.75;
+    let basePower = 0.75;
     let radius = 145;
 
-    if (beatPhase.distSec <= perfWin) {
+    if (beatPhase.distSec <= perfectSec) {
       grade = "PERFECT";
-      power = 2.5;
+      basePower = 2.5;
       radius = this.hasRelic("invert") ? 240 : 195;
       this.perfects++;
       this.streak++;
@@ -416,14 +480,9 @@ export class GameSimulation {
       this.shake = Math.max(this.shake, 7);
       this.emit("sound", { name: "perfectBlast" });
       this.addFloat(this.mx, this.my - 26, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
-
-      if (this.streak > 0 && this.streak % 3 === 0 && this.hp < this.maxHp) {
-        this.hp++;
-        this.addFloat(this.mx, this.my - 48, "♥ 聖心回復 +1", "#FF6B8A", 14);
-      }
-    } else if (beatPhase.distSec <= goodWin) {
+    } else if (beatPhase.distSec <= goodSec) {
       grade = "GOOD";
-      power = 1.3;
+      basePower = 1.3;
       radius = 165;
       this.streak = 0;
       this.emit("sound", { name: "goodBlast" });
@@ -434,8 +493,8 @@ export class GameSimulation {
       this.addFloat(this.mx, this.my - 20, "OFF-BEAT", "rgba(255,160,160,0.7)", 11);
     }
 
-    if (this.hasRelic("invert")) power *= 1.35;
-    if (this.hasRelic("plague") && this.R > 0.7) power *= 1.5;
+    const power = this.rules.computeBlastPower(this, grade, basePower);
+    this.rules.onBeatBlast(this, grade, beatPhase);
 
     this.rings.push({
       x: this.mx,
@@ -539,7 +598,11 @@ export class GameSimulation {
     this.boss.flash = 0.08;
     this.score += amount * 0.8;
 
-    if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.65) {
+    if (this.boss.hp <= 0) {
+      this.boss.hp = 0;
+      this.boss.active = false;
+      this.rules.onBossDefeated(this);
+    } else if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.65) {
       this.boss.phase = 2;
       this.boss.shield = 260;
       this.shake = 14;
@@ -550,9 +613,6 @@ export class GameSimulation {
       });
     } else if (this.boss.phase === 2 && this.boss.hp <= this.boss.maxHp * 0.3) {
       this.triggerBossPhase3Devour();
-    } else if (this.boss.hp <= 0) {
-      this.boss.hp = 0;
-      this.triggerExecution();
     }
     this.emit("hud_dirty");
   }
@@ -584,6 +644,7 @@ export class GameSimulation {
 
     const W = this.width;
     const H = this.height;
+    const spdScale = this.getPhysicsParams().bulletSpeedScale;
 
     if (this.state === "ACT1") {
       this.warmupBeats++;
@@ -596,8 +657,8 @@ export class GameSimulation {
         this.bullets.push({
           x: W * 0.5,
           y: H * 0.5,
-          vx: Math.cos(a) * 210,
-          vy: Math.sin(a) * 210,
+          vx: Math.cos(a) * 210 * spdScale,
+          vy: Math.sin(a) * 210 * spdScale,
           r: 6,
           color: "#FFB703",
         });
@@ -610,8 +671,8 @@ export class GameSimulation {
           this.bullets.push({
             x: nd.x,
             y: nd.y,
-            vx: Math.cos(a) * 225,
-            vy: Math.sin(a) * 225,
+            vx: Math.cos(a) * 225 * spdScale,
+            vy: Math.sin(a) * 225 * spdScale,
             r: 6,
             color: "#00FFD1",
           });
@@ -627,8 +688,8 @@ export class GameSimulation {
           this.bullets.push({
             x: bx,
             y: by,
-            vx: Math.cos(a) * 215,
-            vy: Math.sin(a) * 215,
+            vx: Math.cos(a) * 215 * spdScale,
+            vy: Math.sin(a) * 215 * spdScale,
             r: 6,
             color: "#FFD166",
           });
@@ -640,8 +701,8 @@ export class GameSimulation {
           this.bullets.push({
             x: bx,
             y: by,
-            vx: Math.cos(a) * 240,
-            vy: Math.sin(a) * 240,
+            vx: Math.cos(a) * 240 * spdScale,
+            vy: Math.sin(a) * 240 * spdScale,
             r: 6,
             color: "#4ECDC4",
           });
@@ -653,8 +714,8 @@ export class GameSimulation {
           this.bullets.push({
             x: bx,
             y: by,
-            vx: Math.cos(a) * 255,
-            vy: Math.sin(a) * 255,
+            vx: Math.cos(a) * 255 * spdScale,
+            vy: Math.sin(a) * 255 * spdScale,
             r: 6.5,
             color: "#FF3B3B",
           });
@@ -705,6 +766,7 @@ export class GameSimulation {
       this.actTime += dt;
       this.invuln = Math.max(0, this.invuln - dt);
       this.blastCd = Math.max(0, this.blastCd - dt);
+      this._wallEchoCd = Math.max(0, this._wallEchoCd - dt);
       if (this.tetherDown) this.aiLeftTime += dt;
     }
 
@@ -727,8 +789,11 @@ export class GameSimulation {
     this.R = Math.hypot(sc, ss) / N;
     this.psi = Math.atan2(ss, sc);
 
-    const haloR = this.getHaloRadius();
-    const damp = this.hasRelic("perpetual") ? 0.985 : 0.92;
+    const phys = this.getPhysicsParams();
+    const haloR = phys.haloRadius;
+    const damp = phys.damp;
+    const bounce = phys.wallBounce;
+    const centerPull = phys.centerPull;
     const W = this.width;
     const H = this.height;
     const cx = W * 0.5;
@@ -744,8 +809,8 @@ export class GameSimulation {
       const dcx = cx - this.px[i];
       const dcy = cy - this.py[i];
       const dc = Math.hypot(dcx, dcy) + 1;
-      this.pvx[i] += (dcx / dc) * 28 * dt;
-      this.pvy[i] += (dcy / dc) * 28 * dt;
+      this.pvx[i] += (dcx / dc) * centerPull * dt;
+      this.pvy[i] += (dcy / dc) * centerPull * dt;
 
       if (playing && this.tetherDown) {
         const dx = this.mx - this.px[i];
@@ -769,19 +834,27 @@ export class GameSimulation {
       this.px[i] += this.pvx[i] * dt;
       this.py[i] += this.pvy[i] * dt;
 
+      let bounced = false;
       if (this.px[i] < 12) {
         this.px[i] = 12;
-        this.pvx[i] = Math.abs(this.pvx[i]) * 0.72;
+        this.pvx[i] = Math.abs(this.pvx[i]) * bounce;
+        bounced = true;
       } else if (this.px[i] > W - 12) {
         this.px[i] = W - 12;
-        this.pvx[i] = -Math.abs(this.pvx[i]) * 0.72;
+        this.pvx[i] = -Math.abs(this.pvx[i]) * bounce;
+        bounced = true;
       }
       if (this.py[i] < 12) {
         this.py[i] = 12;
-        this.pvy[i] = Math.abs(this.pvy[i]) * 0.72;
+        this.pvy[i] = Math.abs(this.pvy[i]) * bounce;
+        bounced = true;
       } else if (this.py[i] > H - 12) {
         this.py[i] = H - 12;
-        this.pvy[i] = -Math.abs(this.pvy[i]) * 0.72;
+        this.pvy[i] = -Math.abs(this.pvy[i]) * bounce;
+        bounced = true;
+      }
+      if (bounced && playing) {
+        this.rules.onWallBounce(this, i, spd);
       }
 
       if (playing && spd > 280) {
@@ -803,7 +876,8 @@ export class GameSimulation {
           }
         } else if (this.state === "BOSS" && this.boss.active) {
           if (Math.hypot(this.px[i] - this.boss.x, this.py[i] - this.boss.y) < 58) {
-            const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R);
+            const overMult = this.hasRelic("devour_overdrive") ? 2.0 : 1.0;
+            const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R) * overMult;
             if (this.boss.phase === 2 && this.boss.shield > 0) {
               this.boss.shield -= dmg * 1.4;
               if (this.boss.shield <= 0) {
@@ -827,7 +901,7 @@ export class GameSimulation {
       this.score += dt * 12 * this.getMultiplier();
     }
 
-    if (this.R >= 0.985 && this.invuln <= 0) {
+    if (this.R >= phys.overSyncThreshold && this.invuln <= 0) {
       this.hurtPlayer("同調歸一衝擊！");
       for (let i = 0; i < N; i++) this.pth[i] = Math.random() * Math.PI * 2;
     }
@@ -838,14 +912,14 @@ export class GameSimulation {
         nd.x = W * 0.5 + Math.cos(nd.angle) * nd.dist;
         nd.y = H * 0.5 + Math.sin(nd.angle) * nd.dist;
       });
-      if (this.nodes.length === 0 || this.score >= 850) {
-        this.openRelicDraft("BOSS");
+      if (this.nodes.length === 0 || (this.loopCount === 1 && this.score >= 850)) {
+        this.rules.onAct2Complete(this);
         return;
       }
     }
 
     if (this.state === "ACT1" && (this.actTime >= 45 || this.score >= 300)) {
-      this.openRelicDraft("ACT2");
+      this.rules.onAct1Complete(this);
       return;
     }
 
@@ -854,6 +928,7 @@ export class GameSimulation {
       this.boss.laserAngle += 0.72 * dt;
       this.boss.flash = Math.max(0, this.boss.flash - dt);
 
+      const spdScale = phys.bulletSpeedScale;
       this.aiCounterCd = Math.max(0, this.aiCounterCd - dt);
       if (this.aiWarnTimer > 0) {
         this.aiWarnTimer -= dt;
@@ -864,8 +939,8 @@ export class GameSimulation {
               this.bullets.push({
                 x: this.boss.x,
                 y: this.boss.y,
-                vx: Math.cos(a) * 260,
-                vy: Math.sin(a) * 260,
+                vx: Math.cos(a) * 260 * spdScale,
+                vy: Math.sin(a) * 260 * spdScale,
                 r: 7,
                 color: "#FF2A2A",
               });
@@ -877,8 +952,8 @@ export class GameSimulation {
               this.bullets.push({
                 x: this.boss.x,
                 y: this.boss.y,
-                vx: Math.cos(a) * 290,
-                vy: Math.sin(a) * 290,
+                vx: Math.cos(a) * 290 * spdScale,
+                vy: Math.sin(a) * 290 * spdScale,
                 r: 6.5,
                 color: "#FFD166",
               });
@@ -927,24 +1002,24 @@ export class GameSimulation {
 
         if (sh.x < 54) {
           sh.x = 54;
-          sh.vx = Math.abs(sh.vx) * 0.72;
+          sh.vx = Math.abs(sh.vx) * bounce;
         } else if (sh.x > W - 54) {
           sh.x = W - 54;
-          sh.vx = -Math.abs(sh.vx) * 0.72;
+          sh.vx = -Math.abs(sh.vx) * bounce;
         }
         if (sh.y < 24) {
           sh.y = 24;
-          sh.vy = Math.abs(sh.vy) * 0.72;
+          sh.vy = Math.abs(sh.vy) * bounce;
         } else if (sh.y > H - 24) {
           sh.y = H - 24;
-          sh.vy = -Math.abs(sh.vy) * 0.72;
+          sh.vy = -Math.abs(sh.vy) * bounce;
         }
 
         if (s > 190 && Math.hypot(sh.x - this.boss.x, sh.y - this.boss.y) < 76) {
           sh.alive = false;
-          const winMult = this.hasRelic("window") ? 1.8 : 1.0;
+          const winMult = this.hasRelic("devour_overdrive") ? 2.0 : this.hasRelic("window") ? 1.8 : 1.0;
           const dmg = 340 * winMult;
-          this.hitstop = 0.065;
+          this.hitstop = this.hasRelic("devour_overdrive") ? 0.095 : 0.065;
           this.shake = 16;
           this.chroma = 0.9;
           this.emit("sound", { name: "perfectBlast" });

@@ -1,6 +1,6 @@
 /**
  * Drift-free 132 BPM WebAudio Clock + Procedural Synth + Hybrid OST Bus.
- * Supports A/V latency offset calibration and future 132 BPM AudioBuffer OST ducking (-6 dB).
+ * Supports A/V latency offset calibration (signed early/late telemetry) and future 132 BPM OST ducking (-6 dB).
  */
 
 import { BEAT_S } from "../core/constants.js";
@@ -23,22 +23,27 @@ export class SoundClock {
     this.activeVoices = 0;
     this.maxVoices = 8;
 
-    // User A/V latency calibration in seconds (positive = audio delayed, e.g. Bluetooth)
-    this.avOffsetSec = this._loadOffsetMs() / 1000;
+    this.avOffsetMs = this._loadOffsetMs();
+    this.avOffsetSec = this.avOffsetMs / 1000;
   }
 
   _loadOffsetMs() {
     try {
       const raw = globalThis.localStorage?.getItem(OFFSET_STORAGE_KEY);
       const val = Number(raw);
-      return Number.isFinite(val) ? Math.max(-250, Math.min(250, val)) : 0;
+      return Number.isFinite(val) ? Math.max(-250, Math.min(250, Math.round(val))) : 0;
     } catch {
       return 0;
     }
   }
 
+  getAvOffsetMs() {
+    return this.avOffsetMs;
+  }
+
   setAvOffsetMs(ms) {
-    const clamped = Math.max(-250, Math.min(250, Number(ms) || 0));
+    const clamped = Math.max(-250, Math.min(250, Math.round(Number(ms) || 0)));
+    this.avOffsetMs = clamped;
     this.avOffsetSec = clamped / 1000;
     try {
       globalThis.localStorage?.setItem(OFFSET_STORAGE_KEY, String(clamped));
@@ -64,7 +69,6 @@ export class SoundClock {
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.45;
 
-      // -6 dB ducking bus reserved for decoded 132 BPM OST AudioBuffer
       this.ostGain = this.ctx.createGain();
       this.ostGain.gain.value = 0.5;
       this.ostGain.connect(this.limiter);
@@ -77,10 +81,6 @@ export class SoundClock {
     }
   }
 
-  /**
-   * Optional: decode and attach a 132 BPM looping OST AudioBuffer.
-   * @param {ArrayBuffer} arrayBuffer
-   */
   async loadOstBuffer(arrayBuffer) {
     this.unlock();
     if (!this.ctx) return false;
@@ -128,14 +128,17 @@ export class SoundClock {
     if (this.ostBuffer) this.startOstLoop();
   }
 
-  beatPhase() {
-    const elapsed = Math.max(0, this.now() - this.t0 - this.avOffsetSec);
+  beatPhase(ignoreOffset = false) {
+    const off = ignoreOffset ? 0 : this.avOffsetSec;
+    const elapsed = Math.max(0, this.now() - this.t0 - off);
     const raw = elapsed / BEAT_S;
     const frac = raw - Math.floor(raw);
+    const signedFrac = frac <= 0.5 ? frac : frac - 1;
     return {
       index: Math.floor(raw),
       frac,
-      distSec: Math.min(frac, 1 - frac) * BEAT_S,
+      distSec: Math.abs(signedFrac) * BEAT_S,
+      signedSec: signedFrac * BEAT_S,
     };
   }
 
@@ -170,6 +173,21 @@ export class SoundClock {
       default:
         break;
     }
+  }
+
+  playCalibClick(accent = false) {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(accent ? 1320 : 880, now);
+    g.gain.setValueAtTime(accent ? 0.24 : 0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.06);
   }
 
   playBeat(act, bossPhase) {

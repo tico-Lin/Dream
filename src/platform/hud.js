@@ -1,13 +1,29 @@
 /**
- * DOM HUD, Relic Draft Modal, Act Banner, and End Screen controller.
- * Isolated from core simulation so core/simulation.js remains headless.
+ * DOM HUD, Mode Selector, A/V Latency Calibration Panel, Relic Draft, and End Screen controller.
  */
 
+import { listRuleModules } from "../core/rules/index.js";
+
 export class HudController {
-  constructor({ onStart, onToggleMute, onChooseRelic }) {
+  constructor({
+    initialModeId = "arcade",
+    initialOffsetMs = 0,
+    onSelectMode,
+    onStart,
+    onToggleMute,
+    onChooseRelic,
+    onSetAvOffset,
+    onCalibrationToggle,
+    onCalibrationTap,
+  }) {
+    this.selectedModeId = initialModeId;
+    this.onSelectMode = onSelectMode;
     this.onStart = onStart;
     this.onToggleMute = onToggleMute;
     this.onChooseRelic = onChooseRelic;
+    this.onSetAvOffset = onSetAvOffset;
+    this.onCalibrationToggle = onCalibrationToggle;
+    this.onCalibrationTap = onCalibrationTap;
 
     this.el = {
       heartsWrap: document.getElementById("heartsWrap"),
@@ -22,10 +38,14 @@ export class HudController {
       stageLabel: document.getElementById("stageLabel"),
       streakLabel: document.getElementById("streakLabel"),
       titleOverlay: document.getElementById("titleOverlay"),
+      modePills: document.getElementById("modePills"),
+      modeDesc: document.getElementById("modeDesc"),
       actBanner: document.getElementById("actBanner"),
       bannerTag: document.getElementById("bannerTag"),
       bannerQuote: document.getElementById("bannerQuote"),
       relicModal: document.getElementById("relicModal"),
+      relicKicker: document.getElementById("relicKicker"),
+      relicTitle: document.getElementById("relicTitle"),
       relicGrid: document.getElementById("relicGrid"),
       endModal: document.getElementById("endModal"),
       endCard: document.getElementById("endCard"),
@@ -36,24 +56,128 @@ export class HudController {
       stTime: document.getElementById("stTime"),
       endSeed: document.getElementById("endSeed"),
       muteBtn: document.getElementById("muteBtn"),
+      calibBtn: document.getElementById("calibBtn"),
+      calibModal: document.getElementById("calibModal"),
+      calibSlider: document.getElementById("calibSlider"),
+      calibValue: document.getElementById("calibValue"),
+      calibPulse: document.getElementById("calibPulse"),
+      calibTapStatus: document.getElementById("calibTapStatus"),
       creditsBox: document.getElementById("creditsBox"),
     };
 
     this._bannerTimer = null;
+    this._calibSamples = [];
+    this.isCalibrating = false;
+
+    this._renderModePills();
     this._bindButtons();
+    this.updateOffsetDisplay(initialOffsetMs);
+  }
+
+  _renderModePills() {
+    if (!this.el.modePills) return;
+    const modes = listRuleModules();
+    this.el.modePills.innerHTML = "";
+    modes.forEach((m) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mode-pill" + (m.id === this.selectedModeId ? " active" : "");
+      btn.dataset.mode = m.id;
+      btn.textContent = m.name;
+      btn.addEventListener("click", () => {
+        this.selectedModeId = m.id;
+        this._syncModePills(m);
+        this.onSelectMode?.(m.id);
+      });
+      this.el.modePills.appendChild(btn);
+      if (m.id === this.selectedModeId && this.el.modeDesc) {
+        this.el.modeDesc.textContent = m.subtitle;
+      }
+    });
+  }
+
+  _syncModePills(mode) {
+    this.el.modePills.querySelectorAll(".mode-pill").forEach((el) => {
+      el.classList.toggle("active", el.dataset.mode === mode.id);
+    });
+    if (this.el.modeDesc) {
+      this.el.modeDesc.textContent = mode.subtitle;
+    }
   }
 
   _bindButtons() {
-    document.getElementById("startBtn").addEventListener("click", () => this.onStart());
-    document.getElementById("playAgainBtn").addEventListener("click", () => this.onStart());
-    document.getElementById("restartBtn").addEventListener("click", () => this.onStart());
+    document.getElementById("startBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
+    document.getElementById("playAgainBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
+    document.getElementById("restartBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
+
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
       this.el.muteBtn.textContent = muted ? "🔇 靜音" : "🔊 132 BPM";
     });
+
     document.getElementById("creditsBtn").addEventListener("click", () => {
       this.el.creditsBox.classList.toggle("open");
     });
+
+    const openCalib = () => this.setCalibrationOpen(true);
+    const closeCalib = () => this.setCalibrationOpen(false);
+    this.el.calibBtn?.addEventListener("click", openCalib);
+    document.getElementById("titleCalibBtn")?.addEventListener("click", openCalib);
+    document.getElementById("calibCloseBtn")?.addEventListener("click", closeCalib);
+
+    this.el.calibSlider?.addEventListener("input", (e) => {
+      const val = this.onSetAvOffset(Number(e.target.value));
+      this.updateOffsetDisplay(val);
+    });
+    document.getElementById("calibMinusBtn")?.addEventListener("click", () => {
+      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) - 5);
+      this.updateOffsetDisplay(val);
+    });
+    document.getElementById("calibPlusBtn")?.addEventListener("click", () => {
+      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) + 5);
+      this.updateOffsetDisplay(val);
+    });
+    document.getElementById("calibResetBtn")?.addEventListener("click", () => {
+      this._calibSamples = [];
+      const val = this.onSetAvOffset(0);
+      this.updateOffsetDisplay(val);
+      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 連點 6 下自動校準";
+    });
+    document.getElementById("calibTapBtn")?.addEventListener("click", () => {
+      const rawMs = this.onCalibrationTap?.();
+      if (typeof rawMs !== "number") return;
+      this._calibSamples.push(rawMs);
+      if (this._calibSamples.length > 8) this._calibSamples.shift();
+      const avg = Math.round(this._calibSamples.reduce((a, b) => a + b, 0) / this._calibSamples.length);
+      const saved = this.onSetAvOffset(avg);
+      this.updateOffsetDisplay(saved);
+      if (this.el.calibTapStatus) {
+        this.el.calibTapStatus.textContent = `已取樣 ${this._calibSamples.length} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms → 建議偏移 ${saved > 0 ? "+" : ""}${saved}ms`;
+      }
+    });
+  }
+
+  setCalibrationOpen(open) {
+    this.isCalibrating = Boolean(open);
+    this._calibSamples = [];
+    this.el.calibModal?.classList.toggle("open", this.isCalibrating);
+    if (this.isCalibrating) {
+      document.body.classList.add("show-cursor");
+    }
+    this.onCalibrationToggle?.(this.isCalibrating);
+  }
+
+  updateCalibrationPulse(beatFrac) {
+    if (!this.isCalibrating || !this.el.calibPulse) return;
+    const scale = 1 + Math.pow(1 - beatFrac, 3) * 0.32;
+    this.el.calibPulse.style.transform = `scale(${scale.toFixed(3)})`;
+  }
+
+  updateOffsetDisplay(ms) {
+    if (this.el.calibSlider) this.el.calibSlider.value = String(ms);
+    if (this.el.calibValue) {
+      this.el.calibValue.textContent = `${ms > 0 ? "+" : ""}${ms} ms`;
+    }
   }
 
   onRunStarted() {
@@ -61,6 +185,7 @@ export class HudController {
     this.el.titleOverlay.classList.add("hidden");
     this.el.endModal.classList.remove("open");
     this.el.relicModal.classList.remove("open");
+    this.setCalibrationOpen(false);
     this.el.hudBottom.classList.remove("hidden");
   }
 
@@ -84,11 +209,24 @@ export class HudController {
     }, 2600);
   }
 
-  openRelicDraft(options) {
+  openRelicDraft(options, modeId) {
     document.body.classList.add("show-cursor");
+    if (this.el.relicKicker) {
+      this.el.relicKicker.textContent =
+        modeId === "roguelite"
+          ? "ROGUELITE // 改寫邊界 × 等價代價"
+          : "PHASE SHIFT // 異端遺物";
+    }
+    if (this.el.relicTitle) {
+      this.el.relicTitle.textContent =
+        modeId === "roguelite"
+          ? "選擇一件改寫物理規則的異端遺物（必帶代價）"
+          : "選擇一件掛載於 HUD 的異端遺物";
+    }
     this.el.relicGrid.innerHTML = "";
     options.forEach((rel) => {
       const card = document.createElement("button");
+      card.type = "button";
       card.className = "relic-card";
       card.innerHTML = `<div class="relic-badge">${rel.tag}</div><div class="relic-desc">${rel.desc}</div>`;
       card.addEventListener("click", () => {
@@ -101,27 +239,28 @@ export class HudController {
     this.el.relicModal.classList.add("open");
   }
 
-  showEndScreen({ won, score, perfects, runTime, seed }) {
+  showEndScreen({ won, modeId, modeName, loopCount, accuracyPct, score, perfects, runTime, seed }) {
     document.body.classList.add("show-cursor");
     this.el.hudBottom.classList.add("hidden");
     this.el.endCard.classList.toggle("defeat", !won);
-    this.el.endTitle.textContent = won ? "已弒神" : "遭同化";
+    this.el.endTitle.textContent = won ? "已弒神" : modeId === "roguelite" ? `輪迴止步 · LOOP ${loopCount}` : "遭同化";
     this.el.endTitle.style.color = won ? "#FFD166" : "#FF2A2A";
     this.el.endQuote.textContent = won
       ? "祂的句子斷了，現在輪你開口。"
       : "你的名字，已淪為祂的標點。";
     this.el.stScore.textContent = score;
-    this.el.stPerf.textContent = perfects;
+    this.el.stPerf.textContent = accuracyPct !== null ? `${accuracyPct.toFixed(1)}%` : perfects;
     const mins = Math.floor(runTime / 60);
     const secs = Math.floor(runTime % 60).toString().padStart(2, "0");
     this.el.stTime.textContent = `${mins}:${secs}`;
-    this.el.endSeed.textContent = `132-BIT SEED // #${seed}`;
+    this.el.endSeed.textContent = `${modeName} // 132-BIT SEED #${seed}`;
     this.el.endModal.classList.add("open");
   }
 
   updateLiveScore(sim) {
     this.el.scoreVal.textContent = Math.floor(sim.score);
     this.el.multVal.textContent = `×${sim.getMultiplier().toFixed(1)}`;
+    this.el.streakLabel.textContent = sim.getHudSummary();
   }
 
   renderFull(sim) {
@@ -134,13 +273,15 @@ export class HudController {
     }
 
     this.updateLiveScore(sim);
-    this.el.streakLabel.textContent = `連拍 ${sim.streak}`;
 
-    if (sim.relics.length > 0) {
+    const synergies = sim.getActiveSynergies();
+    if (sim.relics.length > 0 || synergies.length > 0) {
       this.el.hudRelics.style.display = "flex";
-      this.el.hudRelics.innerHTML = sim.relics
-        .map((r) => `<span class="relic-slot">${r.tag}</span>`)
+      const relicHtml = sim.relics.map((r) => `<span class="relic-slot">${r.tag}</span>`).join("");
+      const synHtml = synergies
+        .map((s) => `<span class="relic-slot synergy-slot">★${s.name}</span>`)
         .join("");
+      this.el.hudRelics.innerHTML = relicHtml + synHtml;
     } else {
       this.el.hudRelics.style.display = "none";
     }
@@ -153,7 +294,8 @@ export class HudController {
           : sim.boss.phase === 2
           ? "II 青裂"
           : "III 赤紅奇點";
-      this.el.bossName.textContent = `《第132號偽神》 PHASE ${pRoman}`;
+      const loopSuffix = sim.loopCount > 1 ? ` [LOOP ${sim.loopCount}]` : "";
+      this.el.bossName.textContent = `《第132號偽神》 PHASE ${pRoman}${loopSuffix}`;
       this.el.bossHpText.textContent = `${Math.max(0, Math.ceil(sim.boss.hp))} / ${sim.boss.maxHp}`;
       this.el.bossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
     } else {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-heresy132-v1.1.0";
+const CACHE_NAME = "dream-heresy132-v1.2.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -9,6 +9,10 @@ const PRECACHE_ASSETS = [
   "./src/main.js",
   "./src/core/constants.js",
   "./src/core/simulation.js",
+  "./src/core/rules/index.js",
+  "./src/core/rules/arcade-mode.js",
+  "./src/core/rules/rhythm-mode.js",
+  "./src/core/rules/roguelite-mode.js",
   "./src/audio/sound-clock.js",
   "./src/render/canvas-renderer.js",
   "./src/platform/viewport.js",
@@ -46,7 +50,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Stale-while-revalidate for fast offline-ready loads
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

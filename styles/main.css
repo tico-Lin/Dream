@@ -123,6 +123,12 @@ body.show-cursor #game {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+.synergy-slot {
+  border-color: rgba(255, 209, 102, 0.85);
+  background: rgba(46, 28, 8, 0.88);
+  color: #FFE8A3;
+}
+
 .safe-controls {
   display: flex;
   gap: 8px;
@@ -235,7 +241,7 @@ body.show-cursor #game {
   .touch-only { display: inline; }
 }
 
-/* Title Screen */
+/* Title Screen + Mode Selector */
 .overlay {
   position: fixed;
   inset: 0;
@@ -274,12 +280,60 @@ body.show-cursor #game {
   font-size: 14px;
   letter-spacing: 0.22em;
   color: var(--muted);
-  margin-bottom: 34px;
+  margin-bottom: 20px;
+}
+
+.mode-selector {
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.mode-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.mode-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 16, 22, 0.78);
+  color: rgba(244, 236, 216, 0.78);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, color 0.2s, transform 0.15s;
+}
+
+.mode-pill:hover {
+  border-color: var(--mint);
+  color: #FFFFFF;
+}
+
+.mode-pill.active {
+  border-color: #00FFD1;
+  background: rgba(0, 255, 209, 0.16);
+  color: #00FFD1;
+  box-shadow: 0 0 18px rgba(0, 255, 209, 0.22);
+}
+
+.mode-desc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #FFE8A3;
+  letter-spacing: 0.06em;
+  max-width: 480px;
 }
 
 .start-orb {
-  width: 148px;
-  height: 148px;
+  width: 142px;
+  height: 142px;
   border-radius: 50%;
   border: 2px solid #00FFD1;
   background: radial-gradient(circle, rgba(0, 255, 209, 0.16), rgba(8, 8, 11, 0.72));
@@ -298,14 +352,105 @@ body.show-cursor #game {
   border-color: #FFD166;
 }
 
+.title-actions {
+  margin-top: 18px;
+}
+
 .title-hint {
-  margin-top: 26px;
+  margin-top: 18px;
   max-width: 560px;
   line-height: 1.6;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   color: rgba(244, 236, 216, 0.58);
   letter-spacing: 0.06em;
+}
+
+/* A/V Latency Calibration Modal */
+.calib-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: calc(18px + var(--safe-top)) calc(18px + var(--safe-right)) calc(18px + var(--safe-bottom)) calc(18px + var(--safe-left));
+  background: rgba(6, 8, 12, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.calib-modal.open { display: flex; }
+
+.calib-card {
+  width: min(460px, 100%);
+  background: rgba(14, 16, 22, 0.96);
+  border: 1.5px solid rgba(0, 255, 209, 0.45);
+  border-radius: 16px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.calib-card h3 {
+  font-size: 22px;
+  letter-spacing: 0.14em;
+  color: #FFF2C9;
+  margin-bottom: 8px;
+}
+
+.calib-sub {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+
+.calib-pulse {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 2px solid #00FFD1;
+  background: radial-gradient(circle, rgba(0, 255, 209, 0.22), rgba(8, 8, 11, 0.8));
+  color: #F8FFFF;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  cursor: pointer;
+  margin: 0 auto 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+.calib-tap-status {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #9BF6FF;
+  margin-bottom: 16px;
+  min-height: 18px;
+}
+
+.calib-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.calib-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: #00FFD1;
+}
+
+.calib-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  margin-bottom: 18px;
+  color: var(--text);
+}
+
+.calib-readout strong {
+  color: #FFD166;
 }
 
 /* Relic 3-pick-1 Draft */
