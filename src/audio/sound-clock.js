@@ -23,6 +23,7 @@ export class SoundClock {
     this.activeVoices = 0;
     this.maxVoices = 8;
 
+    // User A/V latency calibration in seconds (positive = audio delayed, e.g. Bluetooth)
     this.avOffsetMs = this._loadOffsetMs();
     this.avOffsetSec = this.avOffsetMs / 1000;
   }
@@ -60,15 +61,16 @@ export class SoundClock {
       this.ctx = new AC();
 
       this.limiter = this.ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -12;
+      this.limiter.threshold.value = -6;
       this.limiter.knee.value = 6;
-      this.limiter.ratio.value = 12;
+      this.limiter.ratio.value = 20;
       this.limiter.attack.value = 0.003;
       this.limiter.release.value = 0.12;
 
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.45;
 
+      // -6 dB ducking bus reserved for decoded 132 BPM OST AudioBuffer
       this.ostGain = this.ctx.createGain();
       this.ostGain.gain.value = 0.5;
       this.ostGain.connect(this.limiter);
@@ -128,12 +130,17 @@ export class SoundClock {
     if (this.ostBuffer) this.startOstLoop();
   }
 
+  /**
+   * Returns beat index, 0..1 phase fraction, unsigned distance to nearest beat (distSec),
+   * and signed error (signedSec: negative = early, positive = late).
+   * @param {boolean} [ignoreOffset=false] - True when measuring raw hardware latency during calibration.
+   */
   beatPhase(ignoreOffset = false) {
     const off = ignoreOffset ? 0 : this.avOffsetSec;
     const elapsed = Math.max(0, this.now() - this.t0 - off);
     const raw = elapsed / BEAT_S;
     const frac = raw - Math.floor(raw);
-    const signedFrac = frac <= 0.5 ? frac : frac - 1;
+    const signedFrac = frac <= 0.5 ? frac : frac - 1; // [-0.5, +0.5]
     return {
       index: Math.floor(raw),
       frac,
@@ -148,6 +155,17 @@ export class SoundClock {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
     }
     return this.muted;
+  }
+
+  /**
+   * #4 Psychoacoustic chain for Hallucination Mode:
+   * Drops master gain smoothly to near-vacuum silence during ZERO-stillness lock,
+   * creating intense heartbeat anticipation before releasing back on execution.
+   */
+  updateHallucinationAudio(h) {
+    if (!this.master || !this.ctx || this.muted) return;
+    const target = h && h.vacuumSilent ? 0.04 : 0.45;
+    this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
   }
 
   handleSoundEvent(evt) {

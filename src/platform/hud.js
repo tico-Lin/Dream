@@ -63,6 +63,8 @@ export class HudController {
       calibPulse: document.getElementById("calibPulse"),
       calibTapStatus: document.getElementById("calibTapStatus"),
       creditsBox: document.getElementById("creditsBox"),
+      hallucinationOracle: document.getElementById("hallucinationOracle"),
+      fakePopupLayer: document.getElementById("fakePopupLayer"),
     };
 
     this._bannerTimer = null;
@@ -119,6 +121,7 @@ export class HudController {
       this.el.creditsBox.classList.toggle("open");
     });
 
+    // A/V Latency Calibration Modal controls
     const openCalib = () => this.setCalibrationOpen(true);
     const closeCalib = () => this.setCalibrationOpen(false);
     this.el.calibBtn?.addEventListener("click", openCalib);
@@ -187,6 +190,53 @@ export class HudController {
     this.el.relicModal.classList.remove("open");
     this.setCalibrationOpen(false);
     this.el.hudBottom.classList.remove("hidden");
+    this.clearHallucinationUI();
+  }
+
+  clearHallucinationUI() {
+    document.title = "Dream // HERESY-132";
+    if (this.el.hallucinationOracle) {
+      this.el.hallucinationOracle.className = "hallucination-oracle";
+      this.el.hallucinationOracle.textContent = "";
+    }
+    if (this.el.fakePopupLayer) {
+      this.el.fakePopupLayer.innerHTML = "";
+    }
+  }
+
+  showHallucinationOracle({ text, mode, title }) {
+    if (title) document.title = title;
+    if (!this.el.hallucinationOracle) return;
+    this.el.hallucinationOracle.textContent = text || "";
+    this.el.hallucinationOracle.className = `hallucination-oracle show mode-${mode || "idle"}`;
+  }
+
+  handleHallucinationPopup({ action, jitterPx, count }) {
+    if (!this.el.fakePopupLayer) return;
+    if (action === "shatter") {
+      this.el.fakePopupLayer.querySelectorAll(".fake-tremor-pill").forEach((el) => {
+        el.style.left = "50%";
+        el.style.top = "50%";
+        el.classList.add("shatter");
+      });
+      setTimeout(() => {
+        if (this.el.fakePopupLayer) this.el.fakePopupLayer.innerHTML = "";
+      }, 300);
+      return;
+    }
+    if (action === "spawn") {
+      const pill = document.createElement("div");
+      pill.className = "fake-tremor-pill";
+      pill.textContent = `⚠ SYS.TREMOR // 抖了 ${jitterPx}px`;
+      const lx = 12 + ((count * 23) % 68);
+      const ty = 18 + ((count * 19) % 58);
+      pill.style.left = `${lx}vw`;
+      pill.style.top = `${ty}vh`;
+      this.el.fakePopupLayer.appendChild(pill);
+      if (this.el.fakePopupLayer.children.length > 5) {
+        this.el.fakePopupLayer.firstElementChild?.remove();
+      }
+    }
   }
 
   setStageLabel(html) {
@@ -254,6 +304,7 @@ export class HudController {
     const secs = Math.floor(runTime % 60).toString().padStart(2, "0");
     this.el.stTime.textContent = `${mins}:${secs}`;
     this.el.endSeed.textContent = `${modeName} // 132-BIT SEED #${seed}`;
+    this.clearHallucinationUI();
     this.el.endModal.classList.add("open");
   }
 

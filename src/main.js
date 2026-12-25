@@ -52,7 +52,14 @@ const sim = new GameSimulation({
         setTimeout(() => sound.playVictoryChord(), 400);
         break;
       }
+      case "hallucination_oracle":
+        hud?.showHallucinationOracle(evt);
+        break;
+      case "hallucination_popup":
+        hud?.handleHallucinationPopup(evt);
+        break;
       case "game_over":
+        sound.updateHallucinationAudio(null);
         hud?.showEndScreen(evt);
         break;
       default:
@@ -117,6 +124,23 @@ new InputController({
   },
 });
 
+// Mobile gyro / accelerometer micro-tremor input for Hallucination Mode (#9)
+if (typeof window !== "undefined" && "DeviceMotionEvent" in window) {
+  window.addEventListener("devicemotion", (e) => {
+    const r = e.rotationRate;
+    if (!r) return;
+    const degPerSec = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
+    sim.setGyroJitter(degPerSec);
+  });
+}
+
+// Press T in Hallucination Mode to actively borrow +4 beats of Time Debt (#2)
+window.addEventListener("keydown", (e) => {
+  if (e.code === "KeyT" && !e.repeat && sim.isPlaying()) {
+    sim.triggerTimeDebt();
+  }
+});
+
 // Register PWA Service Worker on Web (skip inside Tauri native desktop shell)
 const isTauri = "__TAURI_INTERNALS__" in window || window.location.protocol === "tauri:";
 if (
@@ -142,6 +166,7 @@ function loop(ts) {
   lastTs = ts;
   acc += dt;
 
+  // Calibration metronome pulse when A/V calibration panel is open
   if (hud?.isCalibrating) {
     const rawBp = sound.beatPhase(true);
     if (rawBp.index !== lastCalibBeatIndex) {
@@ -165,6 +190,7 @@ function loop(ts) {
   }
 
   renderer.render(sim, bp);
+  sound.updateHallucinationAudio(sim.isPlaying() ? sim.hallucination : null);
   if (sim.isPlaying()) {
     hud.updateLiveScore(sim);
   }

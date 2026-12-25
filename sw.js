@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-heresy132-v1.2.0";
+const CACHE_NAME = "dream-heresy132-v1.3.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -13,6 +13,7 @@ const PRECACHE_ASSETS = [
   "./src/core/rules/arcade-mode.js",
   "./src/core/rules/rhythm-mode.js",
   "./src/core/rules/roguelite-mode.js",
+  "./src/core/rules/hallucination-mode.js",
   "./src/audio/sound-clock.js",
   "./src/render/canvas-renderer.js",
   "./src/platform/viewport.js",

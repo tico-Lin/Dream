@@ -59,6 +59,8 @@ export class GameSimulation {
     this.streak = 0;
     this.relics = [];
     this.rhythmStats = null;
+    this.hallucination = null;
+    this.gyroJitter = 0;
     this.R = 0.3;
     this.psi = 0;
     this.K = 1.6;
@@ -175,9 +177,29 @@ export class GameSimulation {
   getMultiplier() {
     const bonus = this.hasRelic("plague") && this.R > 0.7 ? 1.0 : 0;
     const loopBonus = this.loopCount > 1 ? (this.loopCount - 1) * 0.5 : 0;
-    if (this.R >= 0.75) return 2.5 + bonus + loopBonus;
-    if (this.R >= 0.55) return 1.6 + bonus * 0.5 + loopBonus;
-    return 1.0 + loopBonus;
+    const extra = this.rules.getExtraMultiplier ? this.rules.getExtraMultiplier(this) : 1.0;
+    if (this.R >= 0.75) return (2.5 + bonus + loopBonus) * extra;
+    if (this.R >= 0.55) return (1.6 + bonus * 0.5 + loopBonus) * extra;
+    return (1.0 + loopBonus) * extra;
+  }
+
+  setGyroJitter(degPerSec) {
+    this.gyroJitter = Number.isFinite(degPerSec) ? Math.max(0, degPerSec) : 0;
+  }
+
+  setBrightnessSample(ratio) {
+    if (!this.hallucination) return;
+    const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+    this.hallucination.lumaRatio = clamped;
+    this.hallucination.lumaMult = 1 + clamped * 1.5;
+    this.hallucination.invertCore = clamped > 0.7;
+  }
+
+  triggerTimeDebt() {
+    if (this.rules.borrowTimeDebt) {
+      return this.rules.borrowTimeDebt(this);
+    }
+    return false;
   }
 
   setPointer(x, y) {
@@ -254,6 +276,7 @@ export class GameSimulation {
     this.streak = 0;
     this.relics = [];
     this.rhythmStats = null;
+    this.hallucination = null;
     this.R = 0.35;
     this.K = 1.6;
     this.T = 0.25;
@@ -735,6 +758,9 @@ export class GameSimulation {
         }
       }
     }
+    if (this.rules.onBeatTick) {
+      this.rules.onBeatTick(this, beatIdx);
+    }
   }
 
   // =========================================================================
@@ -772,6 +798,10 @@ export class GameSimulation {
 
     this.shake *= Math.exp(-12 * dt);
     this.chroma *= Math.exp(-8 * dt);
+
+    if (this.rules.onStep) {
+      this.rules.onStep(this, dt);
+    }
 
     const hDist = Math.hypot(this.mx - this.prevMx, this.my - this.prevMy);
     this.handSpeed = this.handSpeed * 0.8 + (hDist / Math.max(dt, 0.001)) * 0.2;
@@ -1048,7 +1078,9 @@ export class GameSimulation {
       }
       if (Math.hypot(b.x - this.mx, b.y - this.my) < b.r + 6) {
         this.bullets.splice(i, 1);
-        this.hurtPlayer("遭到相位彈幕擊中！");
+        if (!(this.rules.onBulletHit && this.rules.onBulletHit(this, b))) {
+          this.hurtPlayer("遭到相位彈幕擊中！");
+        }
       }
     }
 

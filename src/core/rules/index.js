@@ -6,11 +6,13 @@
 import { ArcadeRuleModule } from "./arcade-mode.js";
 import { RhythmRuleModule } from "./rhythm-mode.js";
 import { RogueliteRuleModule } from "./roguelite-mode.js";
+import { HallucinationRuleModule } from "./hallucination-mode.js";
 
 export const RULE_MODULES = Object.freeze({
   arcade: ArcadeRuleModule,
   rhythm: RhythmRuleModule,
   roguelite: RogueliteRuleModule,
+  hallucination: HallucinationRuleModule,
 });
 
 export function getRuleModule(modeId) {
@@ -18,5 +20,10 @@ export function getRuleModule(modeId) {
 }
 
 export function listRuleModules() {
-  return [ArcadeRuleModule, RhythmRuleModule, RogueliteRuleModule];
+  return [
+    ArcadeRuleModule,
+    RhythmRuleModule,
+    RogueliteRuleModule,
+    HallucinationRuleModule,
+  ];
 }

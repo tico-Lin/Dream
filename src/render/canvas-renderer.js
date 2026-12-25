@@ -15,6 +15,15 @@ export class CanvasRenderer {
     this.width = 1280;
     this.height = 720;
     this.dpr = 1;
+    this._frameCount = 0;
+    this._lumaCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
+    if (this._lumaCanvas) {
+      this._lumaCanvas.width = 16;
+      this._lumaCanvas.height = 16;
+      this._lumaCtx = this._lumaCanvas.getContext("2d", { willReadFrequently: true });
+    } else {
+      this._lumaCtx = null;
+    }
   }
 
   resize(width, height, dpr = 1) {
@@ -73,12 +82,61 @@ export class CanvasRenderer {
       ctx.translate((Math.random() - 0.5) * sim.shake, (Math.random() - 0.5) * sim.shake);
     }
 
-    ctx.fillStyle = isP3
-      ? "rgba(22, 4, 6, 0.34)"
-      : isAct2
-      ? "rgba(6, 12, 16, 0.32)"
-      : "rgba(8, 8, 12, 0.3)";
-    ctx.fillRect(0, 0, W, H);
+    const h = sim.hallucination;
+    if (h && sim.isPlaying()) {
+      // #10 Recursive Abyss (draw previous canvas rotated/scaled onto itself, no clearRect)
+      this._frameCount++;
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      const twist = (h.jitterNorm - 0.15) * 0.014;
+      const scale = 0.986 - h.glassWave * 0.025;
+      ctx.rotate(twist);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = 0.86;
+      ctx.drawImage(this.canvas, 0, 0, this.canvas.width, this.canvas.height, -W * 0.5, -H * 0.5, W, H);
+      ctx.restore();
+      ctx.fillStyle = h.breakTimer > 0 ? "rgba(4, 18, 22, 0.24)" : "rgba(10, 4, 10, 0.22)";
+      ctx.fillRect(0, 0, W, H);
+
+      // #10 16x16 offscreen luma judgment every 4 frames (<0.1ms)
+      if (this._lumaCtx && this._frameCount % 4 === 0) {
+        this._lumaCtx.drawImage(this.canvas, 0, 0, 16, 16);
+        const data = this._lumaCtx.getImageData(0, 0, 16, 16).data;
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          sum += (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 255;
+        }
+        sim.setBrightnessSample(sum / 256);
+      }
+
+      // #1 Non-Euclidean fear-driven shear/fold transform
+      const k = Math.sin(bp.frac * 6.2831853) * h.jitterNorm * 0.14;
+      if (Math.abs(k) > 0.001) {
+        ctx.translate(W * 0.5, H * 0.5);
+        ctx.transform(1 - Math.abs(k), k, -k, 1 - Math.abs(k), 0, 0);
+        ctx.translate(-W * 0.5, -H * 0.5);
+      }
+
+      // #5 16x9 Spore Grid glow
+      const cw = W / h.sporeCols;
+      const ch = H / h.sporeRows;
+      for (let r = 0; r < h.sporeRows; r++) {
+        for (let c = 0; c < h.sporeCols; c++) {
+          const val = h.spores[r * h.sporeCols + c];
+          if (val > 0.06) {
+            ctx.fillStyle = `rgba(255, 42, 85, ${(val * 0.34).toFixed(3)})`;
+            ctx.fillRect(c * cw, r * ch, cw, ch);
+          }
+        }
+      }
+    } else {
+      ctx.fillStyle = isP3
+        ? "rgba(22, 4, 6, 0.34)"
+        : isAct2
+        ? "rgba(6, 12, 16, 0.32)"
+        : "rgba(8, 8, 12, 0.3)";
+      ctx.fillRect(0, 0, W, H);
+    }
 
     const cx = W * 0.5;
     const cy = H * 0.5;
@@ -303,10 +361,45 @@ export class CanvasRenderer {
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : "#F8FFFF";
+      ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : h && h.invertCore ? "#FF2A4A" : "#F8FFFF";
       ctx.beginPath();
-      ctx.arc(sim.mx, sim.my, 6, 0, Math.PI * 2);
+      ctx.arc(sim.mx, sim.my, h && h.deadParry ? 8 : 6, 0, Math.PI * 2);
       ctx.fill();
+
+      // #7 4-Beat Phantom Cursor + #4 Lissajous Phase Line (collapses to straight line in vacuum silence)
+      if (h) {
+        if (h.phantom.active) {
+          ctx.save();
+          ctx.strokeStyle = h.phantom.btn > 0 ? "rgba(192, 132, 252, 0.78)" : "rgba(0, 255, 209, 0.42)";
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(h.phantom.x, h.phantom.y, 18, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(192, 132, 252, 0.65)";
+          ctx.beginPath();
+          ctx.arc(h.phantom.x, h.phantom.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // #4 Lissajous phase indicator around cursor
+        ctx.save();
+        ctx.translate(sim.mx, sim.my);
+        ctx.strokeStyle = h.vacuumSilent ? "#FF2A4A" : "rgba(255, 209, 102, 0.55)";
+        ctx.lineWidth = h.vacuumSilent ? 2.4 : 1.2;
+        ctx.beginPath();
+        const phaseDelta = h.vacuumSilent ? 0 : Math.PI * 0.5 * (0.2 + h.jitterNorm);
+        for (let s = 0; s <= 32; s++) {
+          const t = (s / 32) * Math.PI * 2;
+          const lx = Math.sin(t * 2 + bp.frac * 6.28) * 34;
+          const ly = Math.sin(t * 2 + bp.frac * 6.28 + phaseDelta) * (h.vacuumSilent ? 0 : 34);
+          if (s === 0) ctx.moveTo(lx, ly);
+          else ctx.lineTo(lx, ly);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Floating Text Popups

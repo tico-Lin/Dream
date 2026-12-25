@@ -1,8 +1,9 @@
 /**
- * Headless Node.js ESM verification for GameSimulation and all 3 Pluggable Rule Modules:
+ * Headless Node.js ESM verification for GameSimulation and all 4 Pluggable Rule Modules:
  * 1. Arcade Mode (無練街機)
  * 2. Rhythm Master Mode (音遊大師 — zero relics, strict ±38ms window, accuracy telemetry)
  * 3. Endless Roguelite Mode (輪迴肉鴿 — boundary rewrites, drawbacks, multiplicative synergies, Endless Loop)
+ * 4. Hallucination Mode (夢魘幻覺 // HERESY-∞ — polygraph, 109-frame Ring Buffer phantom, dead parry, spores, time debt)
  */
 
 import assert from "node:assert/strict";
@@ -38,7 +39,7 @@ import { GameSimulation } from "../src/core/simulation.js";
   assert.equal(sim.state, "EXEC");
   for (let f = 0; f < 170; f++) sim.step(FIXED_DT);
   assert.equal(sim.state, "WIN");
-  console.log("[verify-sim] 1/3 ARCADE PASS");
+  console.log("[verify-sim] 1/4 ARCADE PASS");
 }
 
 // =========================================================================
@@ -61,7 +62,7 @@ import { GameSimulation } from "../src/core/simulation.js";
   sim.score = 320;
   for (let f = 0; f < 5; f++) sim.step(FIXED_DT);
   assert.equal(sim.state, "ACT2");
-  console.log("[verify-sim] 2/3 RHYTHM MASTER PASS");
+  console.log("[verify-sim] 2/4 RHYTHM MASTER PASS");
 }
 
 // =========================================================================
@@ -92,7 +93,70 @@ import { GameSimulation } from "../src/core/simulation.js";
   assert.equal(sim.loopCount, 2);
   assert.ok(sim.boss.maxHp > 4500, "Boss HP must scale on Loop 2");
   assert.equal(sim.state, "RELIC1");
-  console.log("[verify-sim] 3/3 ENDLESS ROGUELITE PASS");
+  console.log("[verify-sim] 3/4 ENDLESS ROGUELITE PASS");
 }
 
-console.log("[verify-sim] ALL 3 PLUGGABLE RULE MODULES VERIFIED HEADLESSLY!");
+// =========================================================================
+// 4. Hallucination Mode (HERESY-∞: Polygraph, Ring Buffer Phantom, Dead Parry, Time Debt)
+// =========================================================================
+{
+  const events = [];
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "hallucination", onEvent: (e) => events.push(e) });
+  sim.startRun("hallucination");
+  assert.ok(sim.hallucination, "Hallucination state must initialize");
+
+  // Move pointer for 115 frames to populate 109-frame Ring Buffer -> phantom becomes active
+  sim.setTether(true);
+  for (let f = 0; f < 115; f++) {
+    sim.setPointer(500 + f * 1.2, 360);
+    sim.step(FIXED_DT);
+  }
+  assert.equal(sim.hallucination.phantom.active, true, "109-frame phantom cursor should activate");
+
+  // Release tether & hold completely still for 30 frames -> Dead Parry & Vacuum Silence
+  sim.setTether(false);
+  for (let f = 0; f < 35; f++) {
+    sim.step(FIXED_DT);
+  }
+  assert.equal(sim.hallucination.deadParry, true, "27+ frames stillness must activate Dead Parry");
+  assert.equal(sim.hallucination.vacuumSilent, true, "Dead Parry must engage psychoacoustic vacuum silence");
+
+  // Bullet colliding during Dead Parry must be parried without hurting HP
+  const hpBefore = sim.hp;
+  sim.bullets.push({ x: sim.mx, y: sim.my, vx: 0, vy: 0, r: 8, color: "#FF2A2A" });
+  sim.step(FIXED_DT);
+  assert.equal(sim.hp, hpBefore, "Dead Parry must deflect bullet with 0 HP loss");
+
+  // Trigger ZERO polygraph at beat 16 and pass by staying motionless for 4 beats -> R×8 break!
+  for (let b = 1; b <= 20; b++) sim.onBeatTick(b);
+  assert.equal(sim.hallucination.polygraphActive, true);
+  assert.equal(sim.hallucination.polygraphCmd, "ZERO");
+  for (let b = 21; b <= 24; b++) {
+    for (let f = 0; f < 10; f++) sim.step(FIXED_DT);
+    sim.onBeatTick(b);
+  }
+  assert.equal(sim.hallucination.polygraphActive, false);
+  assert.equal(sim.hallucination.breaksLanded, 1);
+  assert.ok(sim.hallucination.breakTimer > 0, "Polygraph pass must grant breakTimer");
+  assert.ok(events.some((e) => e.type === "hallucination_popup" && e.action === "shatter"));
+
+  // Time Debt: borrow +4 beats, repay in 2 steady PERFECT blasts -> debt clears to 0
+  assert.equal(sim.triggerTimeDebt(), true);
+  assert.equal(sim.hallucination.debtBeats, 4);
+  sim.hitstop = 0;
+  sim.blastCd = 0;
+  sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+  assert.equal(sim.hallucination.debtBeats, 2);
+  sim.hitstop = 0;
+  sim.blastCd = 0;
+  sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+  assert.equal(sim.hallucination.debtBeats, 0);
+
+  // Luma judgment > 70% triggers invertCore
+  sim.setBrightnessSample(0.75);
+  assert.equal(sim.hallucination.invertCore, true);
+
+  console.log("[verify-sim] 4/4 HALLUCINATION (HERESY-∞) PASS");
+}
+
+console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES VERIFIED HEADLESSLY!");
