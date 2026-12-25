@@ -554,13 +554,26 @@ export class GameSimulation {
     this._pendingNextState = null;
     if (next === "ACT2") this.enterAct2();
     else this.enterBoss();
+    // v1.19 All-Ages Post-Relic Safe Resume Bridge (reuses 2-beat countdown + 1.2s invuln)
+    this.tetherDown = false;
+    this.blastCd = 0;
+    this.resumeCountdown = BEAT_S * 2;
+    this.invuln = Math.max(this.invuln, 1.2);
+    this.prevMx = this.mx;
+    this.prevMy = this.my;
+    this.handSpeed = 0;
   }
 
   enterAct2() {
     this.state = "ACT2";
     this.actTime = 0;
     this.K = 2.0;
-    this.nodes = [];
+    this.nodes.length = 0;
+    this.bullets.length = 0;
+    this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
+    this.blastCd = 0;
+    this.invuln = Math.max(this.invuln, 0.8);
     const dist = Math.min(this.width, this.height) * 0.25;
     const nodeHp = Math.round(260 * Math.pow(1.2, this.loopCount - 1));
     for (let i = 0; i < 3; i++) {
@@ -583,8 +596,12 @@ export class GameSimulation {
   enterBoss() {
     this.state = "BOSS";
     this.actTime = 0;
-    this.nodes = [];
-    this.bullets = [];
+    this.nodes.length = 0;
+    this.bullets.length = 0;
+    this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
+    this.blastCd = 0;
+    this.invuln = Math.max(this.invuln, 0.8);
     this.boss.active = true;
     this.boss.x = this.width * 0.5;
     this.boss.y = this.height * 0.5;
