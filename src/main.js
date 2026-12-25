@@ -130,8 +130,13 @@ hud = new HudController({
   onCalibrationToggle(open) {
     if (open) {
       input?.resetPointerState();
+      if (sim.isPlaying() && !sim.paused) {
+        sim.setPaused(true);
+      }
       sound.unlock();
-      sound.resetOrigin();
+      if (!sim.isPlaying()) {
+        sound.resetOrigin();
+      }
       lastCalibBeatIndex = -1;
     } else if (sim.paused) {
       sound.pause();
@@ -151,6 +156,7 @@ hud = new HudController({
   },
   onTogglePause() {
     if (hud?.isCalibrating || !sim.isPlaying()) return;
+    if (!sim.paused && hud?.hasOpenModal()) return;
     sim.setPaused(!sim.paused);
   },
   onResume() {
@@ -193,6 +199,7 @@ input = new InputController({
   },
   onTogglePause() {
     if (hud?.isCalibrating || !sim.isPlaying()) return;
+    if (!sim.paused && hud?.hasOpenModal()) return;
     sim.setPaused(!sim.paused);
   },
   onEscape() {
@@ -278,7 +285,7 @@ function loop(ts) {
   if (sim.paused) {
     acc = 0;
   } else {
-    if (!hud?.isCalibrating && bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
+    if (!hud?.isCalibrating && bp.index >= 0 && bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
       sound.lastBeatIndex = bp.index;
       sim.onBeatTick(bp.index);
     }

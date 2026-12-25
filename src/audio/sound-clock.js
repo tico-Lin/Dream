@@ -238,14 +238,14 @@ export class SoundClock {
    */
   beatPhase(ignoreOffset = false) {
     const off = ignoreOffset ? 0 : this.avOffsetSec;
-    const elapsed = Math.max(0, this.now() - this.t0 - off);
-    const raw = elapsed / BEAT_S;
+    const rawElapsed = this.now() - this.t0 - off;
+    const raw = rawElapsed / BEAT_S;
     const index = Math.floor(raw);
     const frac = raw - index;
     const signedFrac = frac <= 0.5 ? frac : frac - 1; // [-0.5, +0.5]
     const out = ignoreOffset ? this._calibBeatPhaseOut : this._beatPhaseOut;
     out.index = index;
-    out.beatInBar = index & 3;
+    out.beatInBar = ((index % 4) + 4) % 4;
     out.isDownbeat = out.beatInBar === 0;
     out.frac = frac;
     out.distSec = Math.abs(signedFrac) * BEAT_S;

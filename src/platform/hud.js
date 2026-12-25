@@ -5,6 +5,33 @@
 import { listRuleModules } from "../core/rules/index.js";
 
 export const PB_STORAGE_KEY = "dream_pb_v1";
+export const CALIB_MIN_SAMPLES = 4;
+const CALIB_DEFAULT_HINT = "跟著 132 BPM 連點 6 下自動計算偏移量";
+
+/**
+ * Outlier-resistant A/V latency estimator (pure, zero-dependency):
+ * drops extreme accidental taps (|ms| > 180), uses median for <4 samples
+ * and trimmed mean (dropping min & max) for >=4 samples.
+ */
+export function calcRobustOffsetMs(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return 0;
+  const valid = [];
+  for (let i = 0; i < samples.length; i++) {
+    const v = Number(samples[i]);
+    if (Number.isFinite(v) && Math.abs(v) <= 180) valid.push(v);
+  }
+  const pool = valid.length > 0 ? valid : samples.filter((v) => Number.isFinite(Number(v))).map(Number);
+  const n = pool.length;
+  if (n === 0) return 0;
+  pool.sort((a, b) => a - b);
+  if (n < 4) {
+    const mid = n >> 1;
+    return Math.round(n & 1 ? pool[mid] : (pool[mid - 1] + pool[mid]) * 0.5);
+  }
+  let sum = 0;
+  for (let i = 1; i < n - 1; i++) sum += pool[i];
+  return Math.round(sum / (n - 2));
+}
 
 function getValidModeIds() {
   return new Set(listRuleModules().map((m) => m.id));
@@ -144,6 +171,7 @@ export class HudController {
     this._lastMult = "";
     this._lastSummary = "";
     this._calibSamples = [];
+    this._focusStack = [];
     this.isCalibrating = false;
 
     this._renderModePills();
@@ -254,16 +282,37 @@ export class HudController {
       this.updateOffsetDisplay(val);
       if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 連點 6 下自動校準";
     });
-    this.el.calibPulse?.addEventListener("click", () => {
+    const handleCalibTap = () => {
       const rawMs = this.onCalibrationTap?.();
-      if (typeof rawMs !== "number") return;
+      if (typeof rawMs !== "number" || !Number.isFinite(rawMs)) return;
+      if (Math.abs(rawMs) > 180) {
+        if (this.el.calibTapStatus) {
+          this.el.calibTapStatus.textContent = `此拍偏差過大（${rawMs > 0 ? "+" : ""}${rawMs}ms），已忽略 · 目前已取樣 ${this._calibSamples.length} 次`;
+        }
+        return;
+      }
       this._calibSamples.push(rawMs);
       if (this._calibSamples.length > 8) this._calibSamples.shift();
-      const avg = Math.round(this._calibSamples.reduce((a, b) => a + b, 0) / this._calibSamples.length);
-      const saved = this.onSetAvOffset(avg);
-      this.updateOffsetDisplay(saved);
-      if (this.el.calibTapStatus) {
-        this.el.calibTapStatus.textContent = `已取樣 ${this._calibSamples.length} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms → 建議偏移 ${saved > 0 ? "+" : ""}${saved}ms`;
+      const est = calcRobustOffsetMs(this._calibSamples);
+      if (this._calibSamples.length >= CALIB_MIN_SAMPLES) {
+        const saved = this.onSetAvOffset(est);
+        this.updateOffsetDisplay(saved);
+        if (this.el.calibTapStatus) {
+          this.el.calibTapStatus.textContent = `已取樣 ${this._calibSamples.length} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms → 已套用偏移 ${saved > 0 ? "+" : ""}${saved}ms`;
+        }
+      } else if (this.el.calibTapStatus) {
+        this.el.calibTapStatus.textContent = `取樣中 ${this._calibSamples.length}/${CALIB_MIN_SAMPLES} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms（滿 ${CALIB_MIN_SAMPLES} 次自動寫入）`;
+      }
+    };
+    this.el.calibPulse?.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (e.pointerType === "touch") e.preventDefault();
+      handleCalibTap();
+    });
+    this.el.calibPulse?.addEventListener("keydown", (e) => {
+      if ((e.code === "Space" || e.code === "Enter") && !e.repeat) {
+        e.preventDefault();
+        handleCalibTap();
       }
     });
   }
@@ -274,12 +323,14 @@ export class HudController {
     this._calibSamples = [];
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {
-      if (!wasOpen) this._lastFocusEl = document.activeElement;
+      if (!wasOpen && document.activeElement) this._focusStack.push(document.activeElement);
+      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = CALIB_DEFAULT_HINT;
       document.body.classList.add("show-cursor");
       this.el.calibPulse?.focus?.();
     } else {
+      if (this.el.calibPulse) this.el.calibPulse.style.transform = "scale(1)";
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
-      if (wasOpen) this._lastFocusEl?.focus?.();
+      if (wasOpen) this._focusStack.pop()?.focus?.();
     }
     this.onCalibrationToggle?.(this.isCalibrating);
   }
@@ -332,12 +383,12 @@ export class HudController {
       this.el.pauseBtn.setAttribute("aria-pressed", String(isPaused));
     }
     if (isPaused) {
-      if (!wasOpen) this._lastFocusEl = document.activeElement;
+      if (!wasOpen && document.activeElement) this._focusStack.push(document.activeElement);
       document.body.classList.add("show-cursor");
       document.getElementById("pauseResumeBtn")?.focus?.();
     } else {
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
-      if (wasOpen && !this.hasOpenModal()) this._lastFocusEl?.focus?.();
+      if (wasOpen) this._focusStack.pop()?.focus?.();
     }
   }
 
@@ -390,7 +441,7 @@ export class HudController {
   }
 
   showHallucinationOracle({ text, mode, title }) {
-    if (title) document.title = title;
+    if (title && !this.comfortMode) document.title = title;
     if (!this.el.hallucinationOracle) return;
     this.el.hallucinationOracle.textContent = text || "";
     this.el.hallucinationOracle.className = `hallucination-oracle show mode-${mode || "idle"}`;

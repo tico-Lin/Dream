@@ -63,11 +63,13 @@ export class InputController {
 
     this._bound.pointerdown = (e) => {
       this.onPointerMode?.(e.pointerType === "touch");
-      if (this._isUiTarget(e.target)) return;
+      if (this.isModalOpen?.() || this._isUiTarget(e.target)) return;
       // v1.10 Ignore secondary stray fingers so multi-touch never teleports the player core
       if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
         return;
       }
+      // v1.14 Ignore mouse middle/side buttons before moving player core
+      if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2) return;
       this._dispatchMove(e);
 
       // Right-click power-user shortcut on mouse
@@ -77,7 +79,6 @@ export class InputController {
       }
 
       // Unified Primary Press (Mouse Left / Touch / Pen) -> Tether & Charge R
-      if (e.pointerType === "mouse" && e.button !== 0) return;
       if (this.activePointerId === null) {
         this.activePointerId = e.pointerId;
         this.primaryHeld = true;
@@ -102,7 +103,7 @@ export class InputController {
     };
 
     this._bound.pointercancel = (e) => {
-      if (e.pointerId === this.activePointerId || e.pointerType === "mouse") {
+      if (this.activePointerId !== null && e.pointerId === this.activePointerId) {
         this.activePointerId = null;
         this.primaryHeld = false;
         this.onTether(false);
@@ -127,7 +128,6 @@ export class InputController {
         return;
       }
       if (e.code === "KeyP" && !e.repeat) {
-        if (this.isModalOpen?.()) return;
         e.preventDefault();
         this.onTogglePause?.();
         return;
