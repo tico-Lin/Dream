@@ -72,7 +72,7 @@ export const RhythmRuleModule = {
       st.perfect++;
       const tag = Math.abs(signedMs) <= 8 ? "EXACT" : signedMs < 0 ? `EARLY ${signedMs}ms` : `LATE +${signedMs}ms`;
       sim.addFloat(sim.mx, sim.my - 46, tag, "#9BF6FF", 12);
-      if (sim.streak > 0 && sim.streak % 4 === 0 && sim.hp < sim.maxHp) {
+      if (sim.perfectStreak > 0 && sim.perfectStreak % 4 === 0 && sim.hp < sim.maxHp) {
         sim.hp++;
         sim.addFloat(sim.mx, sim.my - 64, "♥ 節奏回復 +1", "#FF6B8A", 13);
       }
@@ -102,7 +102,7 @@ export const RhythmRuleModule = {
 
   getAccuracyPct(sim) {
     const st = sim.rhythmStats;
-    if (!st || st.judged === 0) return 100.0;
+    if (!st || st.judged === 0) return 0.0;
     const pts = st.perfect * 100 + st.good * 60;
     return pts / st.judged;
   },

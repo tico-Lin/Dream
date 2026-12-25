@@ -8,6 +8,8 @@ import { getComfortScales } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
 const TARGET_DASH = [4, 4];
+const DEVOUR_DASH = [8, 6];
+const SHARD_DASH = [6, 5];
 const EMPTY_DASH = [];
 
 export class CanvasRenderer {
@@ -267,7 +269,8 @@ export class CanvasRenderer {
       if (sim.bossParry && sim.bossParry.active && sim.bossParry.pipsRemaining > 0) {
         const prog = 1 - Math.max(0, Math.min(1, sim.bossParry.timer / Math.max(0.01, sim.bossParry.duration)));
         const pipDist = 118 - prog * 54;
-        const pipCol = bp.distSec <= 0.08 ? (c.softBossFlash ? "#FFE8A3" : "#FFFFFF") : "#00FFD1";
+        const bossPerfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
+        const pipCol = bp.distSec <= bossPerfectWin ? (c.softBossFlash ? "#FFE8A3" : "#FFFFFF") : "#00FFD1";
         ctx.strokeStyle = sim.aiWarnType === "pull" ? "rgba(255, 42, 42, 0.75)" : "rgba(255, 209, 102, 0.75)";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
@@ -338,7 +341,9 @@ export class CanvasRenderer {
         ctx.stroke();
       }
       if (sim.boss.vulnerable) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + beatFlash * 0.5})`;
+        ctx.fillStyle = c.softBossFlash
+          ? `rgba(255, 232, 163, ${0.32 + beatFlash * 0.3})`
+          : `rgba(255, 255, 255, ${0.4 + beatFlash * 0.5})`;
         ctx.beginPath();
         ctx.arc(0, 0, 22, 0, Math.PI * 2);
         ctx.fill();
@@ -357,7 +362,7 @@ export class CanvasRenderer {
         ctx.save();
         ctx.strokeStyle = `rgba(255, 42, 74, ${(0.35 + pullProg * 0.6).toFixed(2)})`;
         ctx.lineWidth = 2 + pullProg * 3;
-        ctx.setLineDash([8, 6]);
+        ctx.setLineDash(DEVOUR_DASH);
         anchors.forEach((a) => {
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -376,7 +381,7 @@ export class CanvasRenderer {
         if (d < 240) {
           ctx.save();
           ctx.strokeStyle = "rgba(255, 232, 163, 0.72)";
-          ctx.setLineDash([6, 5]);
+          ctx.setLineDash(SHARD_DASH);
           ctx.lineWidth = sim.tetherDown ? 2.5 : 1.5;
           ctx.beginPath();
           ctx.moveTo(sim.mx, sim.my);
@@ -481,13 +486,25 @@ export class CanvasRenderer {
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // v1.5/v1.7 R-as-Ammo arc gauge around cursor
+      // v1.5/v1.7/v1.11 R-as-Ammo arc gauge + color-blind/all-ages over-sync release cue
       const rArcRadius = this.touchInput ? 24 : 15;
-      ctx.strokeStyle = sim.overSyncWarning ? "#FF2A4A" : sim.R > 0.55 ? "#FFD166" : "rgba(0, 255, 209, 0.5)";
+      ctx.save();
+      if (sim.overSyncWarning) ctx.setLineDash(TARGET_DASH);
+      ctx.strokeStyle = sim.overSyncWarning ? (c.softBossFlash ? "#FF8A65" : "#FF2A4A") : sim.R > 0.55 ? "#FFD166" : "rgba(0, 255, 209, 0.5)";
       ctx.lineWidth = sim.overSyncWarning ? 3 : 2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, rArcRadius, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+      if (sim.overSyncWarning) {
+        ctx.font = "bold 12px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = c.softBossFlash ? "#FFE8A3" : "#FF8FA3";
+        const cueX = Math.max(48, Math.min(W - 48, sim.mx));
+        const cueY = Math.max(64, sim.my - ringMin - 16);
+        ctx.fillText("放開洩壓！", cueX, cueY);
+      }
+      ctx.restore();
 
       ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : h && h.invertCore ? "#FF2A4A" : "#F8FFFF";
       ctx.beginPath();

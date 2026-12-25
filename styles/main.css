@@ -275,6 +275,7 @@ body.show-cursor #game {
 .overlay.hidden {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
 }
 
 .title-logo {
@@ -559,7 +560,7 @@ body.show-cursor #game {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 20px;
+  padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left));
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.35s ease;
@@ -765,7 +766,9 @@ body.comfort-mode .fake-tremor-pill,
 body.comfort-mode .boss-fill,
 body.comfort-mode .relic-card,
 body.comfort-mode .start-orb,
-body.comfort-mode .mode-pill {
+body.comfort-mode .mode-pill,
+body.comfort-mode .hallucination-oracle,
+body.comfort-mode .heart {
   transition: none !important;
 }
 
@@ -781,7 +784,9 @@ body.comfort-mode .mode-pill {
   .boss-fill,
   .relic-card,
   .start-orb,
-  .mode-pill {
+  .mode-pill,
+  .hallucination-oracle,
+  .heart {
     transition: none !important;
   }
 }

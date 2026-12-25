@@ -32,6 +32,7 @@ export class SoundClock {
 
     // Pre-allocated zero-GC beatPhase output objects (v1.9)
     this._lastVacuumSilent = null;
+    this._iosPrimed = false;
     this._beatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
     this._calibBeatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
   }
@@ -94,8 +95,21 @@ export class SoundClock {
       this.limiter.connect(this.master);
       this.master.connect(this.ctx.destination);
     }
-    if (this.ctx.state === "suspended") {
-      this.ctx.resume();
+    if (this.ctx.state === "suspended" || this.ctx.state === "interrupted") {
+      this.ctx.resume().catch(() => {});
+    }
+    if (!this._iosPrimed && this.ctx) {
+      try {
+        const buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.ctx.destination);
+        src.start(0);
+        src.onended = () => src.disconnect();
+        this._iosPrimed = true;
+      } catch {
+        // Ignore restricted WebAudio environments
+      }
     }
   }
 
@@ -149,7 +163,7 @@ export class SoundClock {
     this.paused = true;
     if (this.ctx && this.ctx.state === "running") {
       try {
-        this.ctx.suspend();
+        this.ctx.suspend()?.catch?.(() => {});
       } catch {
         // Fallback to scalar freeze if suspend is unavailable
       }
@@ -242,6 +256,9 @@ export class SoundClock {
         break;
       case "offBeat":
         this.playOffBeat();
+        break;
+      case "overSyncWarn":
+        this.playOverSyncWarn();
         break;
       case "damage":
         this.playDamage();
@@ -363,6 +380,30 @@ export class SoundClock {
     osc.start(now);
     osc.stop(now + 0.1);
     osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playOverSyncWarn() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(528, now + 0.08);
+    g.gain.setValueAtTime(0.085, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.1);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     };
   }

@@ -11,6 +11,7 @@
   <title>Dream // HERESY-132</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body class="show-cursor">
@@ -39,7 +40,7 @@
       <span id="bossName">《第132號偽神》 PHASE I</span>
       <span id="bossHpText">4500 / 4500</span>
     </div>
-    <div class="boss-track"><div class="boss-fill" id="bossFill"></div></div>
+    <div class="boss-track" id="bossTrack" role="progressbar" aria-label="頭目血量" aria-valuemin="0" aria-valuemax="4500" aria-valuenow="4500"><div class="boss-fill" id="bossFill"></div></div>
   </div>
 
   <!-- Minimal Bottom Strip -->
@@ -93,13 +94,13 @@
       <button class="calib-pulse" id="calibPulse" type="button">
         <span id="calibTapBtn">跟著節拍點擊</span>
       </button>
-      <div class="calib-tap-status" id="calibTapStatus">跟著 132 BPM 連點 6 下自動計算偏移量</div>
+      <div class="calib-tap-status" id="calibTapStatus" aria-live="polite">跟著 132 BPM 連點 6 下自動計算偏移量</div>
       <div class="calib-slider-row">
         <button class="safe-btn" id="calibMinusBtn" type="button">-5ms</button>
         <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" aria-label="影音延遲毫秒微調" />
         <button class="safe-btn" id="calibPlusBtn" type="button">+5ms</button>
       </div>
-      <div class="calib-readout">目前偏移：<strong id="calibValue">0 ms</strong></div>
+      <div class="calib-readout">目前偏移：<strong id="calibValue" aria-live="polite">0 ms</strong></div>
       <div class="end-actions">
         <button class="end-btn" id="calibResetBtn" type="button">歸零 (0ms)</button>
         <button class="end-btn" id="calibCloseBtn" type="button">完成並儲存</button>

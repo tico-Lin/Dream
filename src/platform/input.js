@@ -25,16 +25,20 @@ export class InputController {
     this.isModalOpen = isModalOpen;
     this.activePointerId = null;
     this.primaryHeld = false;
+    this._rect = { left: 0, top: 0 };
     this._bound = {};
     this.attach();
   }
 
-  _toArenaCoords(e) {
+  updateBounds() {
+    if (!this.canvas?.getBoundingClientRect) return;
     const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
+    this._rect.left = rect.left;
+    this._rect.top = rect.top;
+  }
+
+  _dispatchMove(e) {
+    this.onMove(e.clientX - this._rect.left, e.clientY - this._rect.top);
   }
 
   _isUiTarget(target) {
@@ -53,8 +57,7 @@ export class InputController {
         return;
       }
       this.onPointerMode?.(e.pointerType === "touch");
-      const { x, y } = this._toArenaCoords(e);
-      this.onMove(x, y);
+      this._dispatchMove(e);
     };
 
     this._bound.pointerdown = (e) => {
@@ -64,8 +67,7 @@ export class InputController {
       if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
         return;
       }
-      const { x, y } = this._toArenaCoords(e);
-      this.onMove(x, y);
+      this._dispatchMove(e);
 
       // Right-click power-user shortcut on mouse
       if (e.pointerType === "mouse" && e.button === 2) {
@@ -90,8 +92,7 @@ export class InputController {
     this._bound.pointerup = (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (e.pointerId === this.activePointerId && this.primaryHeld) {
-        const { x, y } = this._toArenaCoords(e);
-        this.onMove(x, y);
+        this._dispatchMove(e);
         this.activePointerId = null;
         this.primaryHeld = false;
         this.onTether(false);
@@ -137,10 +138,14 @@ export class InputController {
       }
     };
 
+    this._bound.updateBounds = () => this.updateBounds();
+    this.updateBounds();
     window.addEventListener("pointermove", this._bound.pointermove, { passive: true });
     window.addEventListener("pointerdown", this._bound.pointerdown);
     window.addEventListener("pointerup", this._bound.pointerup);
     window.addEventListener("pointercancel", this._bound.pointercancel);
+    this.canvas?.addEventListener?.("lostpointercapture", this._bound.pointercancel);
+    window.addEventListener("scroll", this._bound.updateBounds, { passive: true });
     window.addEventListener("blur", this._bound.blur);
     window.addEventListener("contextmenu", this._bound.contextmenu);
     window.addEventListener("keydown", this._bound.keydown);
@@ -159,6 +164,8 @@ export class InputController {
     window.removeEventListener("pointerdown", this._bound.pointerdown);
     window.removeEventListener("pointerup", this._bound.pointerup);
     window.removeEventListener("pointercancel", this._bound.pointercancel);
+    this.canvas?.removeEventListener?.("lostpointercapture", this._bound.pointercancel);
+    window.removeEventListener("scroll", this._bound.updateBounds);
     window.removeEventListener("blur", this._bound.blur);
     window.removeEventListener("contextmenu", this._bound.contextmenu);
     window.removeEventListener("keydown", this._bound.keydown);

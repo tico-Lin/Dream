@@ -46,6 +46,7 @@ export class HudController {
       bossBarWrap: document.getElementById("bossBarWrap"),
       bossName: document.getElementById("bossName"),
       bossHpText: document.getElementById("bossHpText"),
+      bossTrack: document.getElementById("bossTrack"),
       bossFill: document.getElementById("bossFill"),
       hudBottom: document.getElementById("hudBottom"),
       stageLabel: document.getElementById("stageLabel"),
@@ -114,8 +115,10 @@ export class HudController {
     modes.forEach((m) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "mode-pill" + (m.id === this.selectedModeId ? " active" : "");
+      const isActive = m.id === this.selectedModeId;
+      btn.className = "mode-pill" + (isActive ? " active" : "");
       btn.dataset.mode = m.id;
+      btn.setAttribute("aria-pressed", String(isActive));
       btn.textContent = m.name;
       btn.addEventListener("click", () => {
         this.selectedModeId = m.id;
@@ -131,7 +134,9 @@ export class HudController {
 
   _syncModePills(mode) {
     this.el.modePills.querySelectorAll(".mode-pill").forEach((el) => {
-      el.classList.toggle("active", el.dataset.mode === mode.id);
+      const isActive = el.dataset.mode === mode.id;
+      el.classList.toggle("active", isActive);
+      el.setAttribute("aria-pressed", String(isActive));
     });
     if (this.el.modeDesc) {
       this.el.modeDesc.textContent = mode.subtitle;
@@ -212,13 +217,17 @@ export class HudController {
   }
 
   setCalibrationOpen(open) {
+    const wasOpen = this.isCalibrating;
     this.isCalibrating = Boolean(open);
     this._calibSamples = [];
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {
+      if (!wasOpen) this._lastFocusEl = document.activeElement;
       document.body.classList.add("show-cursor");
-    } else if (!this.hasOpenModal()) {
-      document.body.classList.remove("show-cursor");
+      this.el.calibPulse?.focus?.();
+    } else {
+      if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
+      if (wasOpen) this._lastFocusEl?.focus?.();
     }
     this.onCalibrationToggle?.(this.isCalibrating);
   }
@@ -263,6 +272,7 @@ export class HudController {
   }
 
   setPauseOpen(paused) {
+    const wasOpen = this.el.pauseModal?.classList.contains("open");
     const isPaused = Boolean(paused);
     this.el.pauseModal?.classList.toggle("open", isPaused);
     if (this.el.pauseBtn) {
@@ -270,9 +280,12 @@ export class HudController {
       this.el.pauseBtn.setAttribute("aria-pressed", String(isPaused));
     }
     if (isPaused) {
+      if (!wasOpen) this._lastFocusEl = document.activeElement;
       document.body.classList.add("show-cursor");
-    } else if (!this.hasOpenModal()) {
-      document.body.classList.remove("show-cursor");
+      document.getElementById("pauseResumeBtn")?.focus?.();
+    } else {
+      if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
+      if (wasOpen && !this.hasOpenModal()) this._lastFocusEl?.focus?.();
     }
   }
 
@@ -414,6 +427,7 @@ export class HudController {
       this.el.relicGrid.appendChild(card);
     });
     this.el.relicModal.classList.add("open");
+    this.el.relicGrid.querySelector(".relic-card")?.focus?.();
   }
 
   showEndScreen({ won, modeId, modeName, loopCount, accuracyPct, score, perfects, runTime, seed }) {
@@ -436,6 +450,7 @@ export class HudController {
     this.setPauseOpen(false);
     this.clearHallucinationUI();
     this.el.endModal.classList.add("open");
+    document.getElementById("playAgainBtn")?.focus?.();
   }
 
   updateLiveScore(sim) {
@@ -463,7 +478,7 @@ export class HudController {
       const sp = document.createElement("span");
       sp.className = "heart" + (i >= sim.hp ? " empty" : "");
       sp.setAttribute("aria-hidden", "true");
-      sp.textContent = "♥";
+      sp.textContent = i >= sim.hp ? "♡" : "♥";
       this.el.heartsWrap.appendChild(sp);
     }
 
@@ -491,8 +506,13 @@ export class HudController {
           : "III 赤紅奇點";
       const loopSuffix = sim.loopCount > 1 ? ` [LOOP ${sim.loopCount}]` : "";
       this.el.bossName.textContent = `《第132號偽神》 PHASE ${pRoman}${loopSuffix}`;
-      this.el.bossHpText.textContent = `${Math.max(0, Math.ceil(sim.boss.hp))} / ${sim.boss.maxHp}`;
+      const curHp = Math.max(0, Math.ceil(sim.boss.hp));
+      this.el.bossHpText.textContent = `${curHp} / ${sim.boss.maxHp}`;
       this.el.bossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
+      if (this.el.bossTrack) {
+        this.el.bossTrack.setAttribute("aria-valuemax", String(sim.boss.maxHp));
+        this.el.bossTrack.setAttribute("aria-valuenow", String(curHp));
+      }
     } else {
       this.el.bossBarWrap.classList.remove("show");
     }

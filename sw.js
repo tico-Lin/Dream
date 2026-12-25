@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-heresy132-v1.10.0";
+const CACHE_NAME = "dream-heresy132-v1.11.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -6,6 +6,8 @@ const PRECACHE_ASSETS = [
   "./manifest.webmanifest",
   "./styles/main.css",
   "./assets/icon.svg",
+  "./assets/icon-192.png",
+  "./assets/icon-512.png",
   "./src/main.js",
   "./src/core/constants.js",
   "./src/core/simulation.js",

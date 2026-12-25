@@ -38,10 +38,10 @@ import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
   assert.ok(rHigh > 0.85, `Expected high R before blast, got ${rHigh}`);
   assert.equal(sim.overSyncWarning, true, "High R must trigger overSyncWarning");
 
-  // OFF-BEAT MISS must NOT vent R
+  // v1.11 All-Ages Safety Vent: OFF-BEAT vents minimal 0.08 (< GOOD 0.16 < PERFECT 0.32)
   sim.blastCd = 0;
   assert.equal(sim.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
-  assert.equal(sim.lastVentAmount, 0, "MISS must not vent R");
+  assert.equal(sim.lastVentAmount, 0.08, "OFF-BEAT must provide minimal 0.08 safety vent");
 
   // PERFECT blast MUST vent R and scatter phase pressure
   sim.blastCd = 0;
@@ -73,7 +73,7 @@ import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
   // Boss Phase 2 -> Phase 3 with 0.5s HUD Devour Telegraph
   sim.damageBoss(1700);
   assert.equal(sim.boss.phase, 2);
-  sim.damageBoss(1600);
+  sim.damageBoss(Math.max(100, sim.boss.hp - 1200));
   assert.equal(sim.boss.phase, 3);
   assert.ok(sim.boss.devourTelegraphTimer > 0.4, "Phase 3 must start 0.5s HUD devour telegraph");
   assert.ok(events.some((e) => e.type === "devour_telegraph" && e.active === true));
@@ -541,4 +541,102 @@ import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
   console.log("[verify-sim] 9/9 v1.10 ZERO-TELEPORT RING, MULTI-TOUCH SAFETY & STATE HARDENING PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.10 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 10. v1.11 All-Ages Core Loop Forgiveness, State Hygiene, iOS Audio & Deep A11y
+// =========================================================================
+{
+  // 10a. GOOD preserves streak while resetting strict perfectStreak; overSyncWarn fires once on edge
+  const events10 = [];
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade", onEvent: (e) => events10.push(e) });
+  sim.startRun("arcade");
+  sim.blastCd = 0;
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 }), "PERFECT");
+  assert.equal(sim.streak, 1);
+  assert.equal(sim.perfectStreak, 1);
+  sim.blastCd = 0;
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.09, signedSec: 0.09 }), "GOOD");
+  assert.equal(sim.streak, 1, "GOOD must preserve all-ages streak");
+  assert.equal(sim.perfectStreak, 0, "GOOD must reset strict perfectStreak");
+  sim.blastCd = 0;
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+  assert.equal(sim.streak, 0, "MISS must reset streak");
+  assert.equal(sim.lastVentAmount, 0.08, "MISS must still apply minimal 0.08 safety vent");
+
+  for (let i = 0; i < N; i++) sim.pth[i] = 0.2;
+  sim.hitstop = 0;
+  sim.invuln = 1.0;
+  sim.step(FIXED_DT);
+  sim.step(FIXED_DT);
+  const warnCount = events10.filter((e) => e.type === "sound" && e.name === "overSyncWarn").length;
+  assert.equal(warnCount, 1, "overSyncWarn sound must edge-trigger once when entering warning zone");
+
+  // 10b. Roguelite Loop 2+ onBossDefeated full cleanup (including all-relics-owned enterAct2 path)
+  const rgEvents = [];
+  const simRg = new GameSimulation({ width: 1280, height: 720, modeId: "roguelite", onEvent: (e) => rgEvents.push(e) });
+  simRg.startRun("roguelite");
+  simRg.enterBoss();
+  simRg.triggerBossPhase3Devour();
+  simRg.bossParry.active = true;
+  simRg.bossParry.pipsRemaining = 2;
+  simRg.bullets.push({ x: 640, y: 360, vx: 0, vy: 0, r: 6, color: "#FF2A2A" });
+  simRg.uiShards.push({ x: 100, y: 100, vx: 0, vy: 0, w: 96, h: 34, word: "護盾", counter: "碎裂", label: "HUD", alive: true });
+  simRg.relics = simRg.rules.getRelicPool(simRg).slice();
+  simRg.damageBoss(simRg.boss.hp + 100);
+  assert.equal(simRg.loopCount, 2);
+  assert.equal(simRg.boss.devourPending, false, "onBossDefeated must reset devourPending");
+  assert.equal(simRg.boss.devourTelegraphTimer, 0, "onBossDefeated must reset devourTelegraphTimer");
+  assert.equal(simRg.bossParry.active, false, "onBossDefeated must reset bossParry");
+  assert.equal(simRg.uiShards.length, 0, "onBossDefeated must clear uiShards");
+  assert.equal(simRg.bullets.length, 0, "Loop escalation without relic draft must still clear bullets");
+  assert.ok(rgEvents.some((e) => e.type === "devour_telegraph" && e.active === false), "Must emit devour_telegraph=false");
+
+  // 10c. Hallucination _resolvePolygraph respects invuln; gyroJitter resets; phases stay in [0, 2pi)
+  const simH = new GameSimulation({ width: 1280, height: 720, modeId: "hallucination" });
+  simH.startRun("hallucination");
+  simH.invuln = 2.0;
+  simH.hp = 4;
+  simH.hallucination.polygraphActive = true;
+  simH.hallucination.polygraphCmd = "ZERO";
+  simH.hallucination.polygraphTotalFrames = 100;
+  simH.hallucination.polygraphPassFrames = 0;
+  simH.rules._resolvePolygraph(simH);
+  assert.equal(simH.hp, 4, "Polygraph fail must not bypass invuln to subtract HP");
+
+  simH.setGyroJitter(12.5);
+  simH.startRun("arcade");
+  assert.equal(simH.gyroJitter, 0, "startRun must reset gyroJitter");
+  for (let i = 0; i < N; i++) simH.pom[i] = -5.0;
+  simH.step(FIXED_DT);
+  assert.ok(Array.from(simH.pth).every((th) => th >= 0 && th < Math.PI * 2), "All particle phases must stay in [0, 2pi)");
+
+  // 10d. Rhythm zero-input accuracy must return 0.0%
+  const simR = new GameSimulation({ width: 1280, height: 720, modeId: "rhythm" });
+  simR.startRun("rhythm");
+  assert.equal(simR.rules.getAccuracyPct(simR), 0.0, "Zero-input accuracy must be 0.0%");
+
+  // 10e. Static A11y, iOS audio, zero-reflow input & over-sync cue contracts
+  const html10 = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const css10 = fs.readFileSync(new URL("../styles/main.css", import.meta.url), "utf8");
+  const hud10 = fs.readFileSync(new URL("../src/platform/hud.js", import.meta.url), "utf8");
+  const input10 = fs.readFileSync(new URL("../src/platform/input.js", import.meta.url), "utf8");
+  const sound10 = fs.readFileSync(new URL("../src/audio/sound-clock.js", import.meta.url), "utf8");
+  const render10 = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+  const sw10 = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+
+  assert.ok(/overlay\.hidden\s*\{[^}]*visibility:\s*hidden/.test(css10), "Hidden title overlay must use visibility: hidden");
+  assert.ok(css10.includes("body.comfort-mode .hallucination-oracle"), "Comfort mode must disable transitions on .hallucination-oracle");
+  assert.ok(/\.act-banner\s*\{[^}]*--safe-/.test(css10), ".act-banner must respect safe-area insets");
+  assert.ok(html10.includes('role="progressbar"') && html10.includes('id="bossTrack"'), "Boss track must expose role=progressbar");
+  assert.ok(html10.includes('id="calibValue" aria-live="polite"'), "calibValue must expose aria-live=polite");
+  assert.ok(html10.includes('rel="apple-touch-icon"'), "index.html must include apple-touch-icon");
+  assert.ok(hud10.includes('setAttribute("aria-pressed"') && hud10.includes("♡"), "HUD must expose mode-pill aria-pressed and hollow hearts");
+  assert.ok(hud10.includes(".focus?.()"), "Modals must manage keyboard focus");
+  assert.ok(input10.includes("updateBounds()") && input10.includes("lostpointercapture"), "InputController must cache bounds and listen to lostpointercapture");
+  assert.ok(sound10.includes('"interrupted"') && sound10.includes("playOverSyncWarn"), "SoundClock must handle iOS interrupted state and playOverSyncWarn");
+  assert.ok(render10.includes("放開洩壓！") && render10.includes("DEVOUR_DASH"), "CanvasRenderer must draw over-sync release cue and reuse dash arrays");
+  assert.ok(sw10.includes("./assets/icon-192.png") && sw10.includes("./assets/icon-512.png"), "sw.js must precache PNG icons");
+
+  console.log("[verify-sim] 10/10 v1.11 ALL-AGES SAFETY VENT, GOOD STREAK, IOS AUDIO & DEEP A11Y PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.11 FULL SUITE VERIFIED HEADLESSLY!");

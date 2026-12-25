@@ -346,8 +346,9 @@ export const HallucinationRuleModule = {
         mode: "fail",
         title: `抖了 ${h.jitter.toFixed(1)}px — 抓到你在呼吸`,
       });
+      const hpBefore = sim.hp;
       sim.hurtPlayer(oracle);
-      if (sim.hp > 1) {
+      if (sim.hp < hpBefore && sim.hp > 1) {
         sim.hp--;
         sim.emit("hud_dirty");
       }

@@ -141,6 +141,7 @@ export const RogueliteRuleModule = {
   },
 
   onBeatBlast(sim, grade) {
+    // blood_tempo disables streak healing as its drawback
     if (
       !sim.hasRelic("blood_tempo") &&
       grade === "PERFECT" &&
@@ -154,6 +155,7 @@ export const RogueliteRuleModule = {
   },
 
   onWallBounce(sim, particleIdx, speed) {
+    // Synergy: 深淵彈射 (anti_grav + zero_damp) adds tangential kick on wall impact
     if (this.hasSynergy(sim, "abyss_pinball") && speed > 180) {
       const tx = -sim.pvy[particleIdx];
       const ty = sim.pvx[particleIdx];
@@ -162,6 +164,7 @@ export const RogueliteRuleModule = {
       sim.pvy[particleIdx] += (ty / len) * 120;
     }
 
+    // Relic: ⛓連鎖響 triggers wall echo shockwave
     if (!sim.hasRelic("echo_chain") || speed < 360 || sim._wallEchoCd > 0) return;
     sim._wallEchoCd = 0.25;
     const x = sim.px[particleIdx];
@@ -196,10 +199,20 @@ export const RogueliteRuleModule = {
   },
 
   onBossDefeated(sim) {
+    // Endless Loop escalation!
     sim.loopCount++;
     sim.score += 600 * sim.loopCount;
     sim.boss.maxHp = Math.round(4500 * Math.pow(1.35, sim.loopCount - 1));
+    sim.boss.active = false;
+    sim.boss.devourPending = false;
+    sim.boss.devourTelegraphTimer = 0;
+    sim.bossParry.active = false;
+    sim.bossParry.timer = 0;
+    sim.bossParry.pipsRemaining = 0;
+    sim.uiShards = [];
+    sim.bullets = [];
     if (sim.hp < sim.maxHp) sim.hp++;
+    sim.emit("devour_telegraph", { active: false });
     sim.emit("devour_ui", { devoured: false });
     sim.emit("banner", {
       tag: `LOOP ${sim.loopCount} // 輪迴升階`,

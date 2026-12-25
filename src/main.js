@@ -172,6 +172,7 @@ comfort.subscribe((enabled) => {
 bindViewportResize(({ width, height, dpr }) => {
   renderer.resize(width, height, dpr);
   sim.resize(width, height);
+  input?.updateBounds();
 });
 
 input = new InputController({

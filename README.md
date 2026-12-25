@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.11.0 — 全齡核心循環防挫敗（R 過載安全洩壓＋GOOD 連拍保護）、iOS 音訊零卡死與深層無障礙加固
+- **消除 $R$ 過載沉默死亡陷阱（Safety Vent + 視聽引導）**：為 `OFF-BEAT` 補上最小安全洩壓（`0.08`，維持 `PERFECT 0.32 > GOOD 0.16 > OFF-BEAT 0.08` 技術梯度），確保小朋友與長輩只要放手即可安全洩壓；進入過載紅區邊緣時邊緣觸發柔和警示音（`playOverSyncWarn`）並於畫布游標上方顯示高對比虛線弧與「`放開洩壓！`」提示（色弱友善、零新增 HUD 按鈕）。
+- **全齡 `GOOD` 連拍保護與雙軌判定**：`GOOD` 不再粗暴歸零 `streak`（僅 `OFF-BEAT` 與受傷歸零），同時獨立維護 `perfectStreak` 供音遊大師純技術 4 連回復使用；同步讓 Boss 雙點彈反菱形改讀當前模式實際 `perfectSec`。
+- **iOS Safari 音訊喚醒、零 Reflow 座標快取與狀態機漏洞修復**：`SoundClock.unlock()` 補齊 iOS `interrupted` 狀態恢復、1-sample 靜音緩衝暖機與 `onended` 節點斷開；`InputController` 快取畫布邊界消除 60–240Hz `getBoundingClientRect()` 強制重排並監聽 `lostpointercapture`；修復輪迴肉鴿 `LOOP 2+` 頭目擊殺狀態殘留、夢魘測謊失敗無視 `invuln`、跨局 `gyroJitter` 未歸零、粒子相位負值取模與音遊零輸入 100% 準度漏洞。
+- **鍵盤焦點管理與深層無障礙**：隱藏標題頁加上 `visibility: hidden` 杜絕背景 Tab 穿透；暫停／校準／遺物／結算彈窗自動移入與歸還鍵盤焦點；補齊 `.mode-pill` `aria-pressed`、頭目血條 `role="progressbar"`、校準數值 `aria-live="polite"`、空心聖心 `♡`、`apple-touch-icon`、`sw.js` 圖示預快取與 `.act-banner` 安全區留白，並同步版本至 `1.11.0`（10/10 無頭驗證通過）。
+
 ### v1.10.0 — 全齡拍點防瞬移、多指觸控保護與無障礙輸入加固
 - **拍點後半窗零瞬移鎖定**：修正 `canvas-renderer.js` 在剛過拍點（`0 <= frac <= perfectWin / BEAT_S`）時縮圈直接跳回最大半徑的視覺斷裂；現於整個 Perfect 後半窗穩穩釘住靶環再平滑重收，並以 `BEAT_S` 常數取代硬編碼倒數魔數。
 - **兒童多指防誤觸與狀態殘留清理**：`input.js` 忽略主手指按住期間的第二指誤觸座標，避免核心被瞬移進彈幕；新增 `resetPointerState()` 並於遺物／結算／暫停／校準／返回主選單切換時自動重置，杜絕放手殘留爆破。

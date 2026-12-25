@@ -58,12 +58,14 @@ export class GameSimulation {
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
+    this.perfectStreak = 0;
     this.relics = [];
     this.rhythmStats = null;
     this.hallucination = null;
     this.gyroJitter = 0;
     this.R = 0.3;
     this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
     this.psi = 0;
     this.K = 1.6;
@@ -332,11 +334,14 @@ export class GameSimulation {
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
+    this.perfectStreak = 0;
     this.relics = [];
     this.rhythmStats = null;
     this.hallucination = null;
+    this.gyroJitter = 0;
     this.R = 0.35;
     this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
     this.K = 1.6;
     this.T = 0.25;
@@ -396,7 +401,10 @@ export class GameSimulation {
     this.resumeCountdown = 0;
     this.tetherDown = false;
     this.warmupBeats = 0;
+    this.perfectStreak = 0;
+    this.gyroJitter = 0;
     this.overSyncWarning = false;
+    this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
     this.hitstop = 0;
     this.shake = 0;
@@ -655,6 +663,7 @@ export class GameSimulation {
       radius = this.hasRelic("invert") ? 240 : 195;
       this.perfects++;
       this.streak++;
+      this.perfectStreak++;
       this.hitstop = 0.045;
       this.invuln = Math.max(this.invuln, 0.14);
       this.shake = Math.max(this.shake, 7);
@@ -664,11 +673,13 @@ export class GameSimulation {
       grade = "GOOD";
       basePower = 1.3;
       radius = 165;
-      this.streak = 0;
+      // v1.11 All-Ages Flow: GOOD preserves streak while resetting strict perfectStreak
+      this.perfectStreak = 0;
       this.emit("sound", { name: "goodBlast" });
       this.addFloat(this.mx, this.my - 22, "GOOD", "#FFD166", 13);
     } else {
       this.streak = 0;
+      this.perfectStreak = 0;
       this.emit("sound", { name: "offBeat" });
       const dirHint =
         typeof beatPhase.signedSec === "number" && Math.abs(beatPhase.signedSec) > 0.005
@@ -682,7 +693,8 @@ export class GameSimulation {
     // v1.5 R-as-Ammo: Blast power scales with live Kuramoto R, and on-beat blasts vent phase pressure
     const ammoMult = 0.7 + this.R * 1.35;
     const power = this.rules.computeBlastPower(this, grade, basePower) * ammoMult;
-    this.lastVentAmount = grade === "PERFECT" ? 0.32 : grade === "GOOD" ? 0.16 : 0;
+    // v1.11 All-Ages Safety Vent: OFF-BEAT still vents 0.08 so releasing never traps players in silent R-overload
+    this.lastVentAmount = grade === "PERFECT" ? 0.32 : grade === "GOOD" ? 0.16 : 0.08;
     if (this.lastVentAmount > 0) {
       const scatterCount = Math.floor(N * this.lastVentAmount);
       for (let i = 0; i < scatterCount; i++) {
@@ -856,6 +868,7 @@ export class GameSimulation {
     this.hp--;
     this.invuln = 1.05;
     this.streak = 0;
+    this.perfectStreak = 0;
     this.shake = 12;
     this.chroma = 0.7;
     this.emit("sound", { name: "damage" });
@@ -1054,7 +1067,8 @@ export class GameSimulation {
         this.pom[i] +
         this.K * this.R * Math.sin(this.psi - this.pth[i]) +
         (Math.random() - 0.5) * this.T * 0.8;
-      this.pth[i] = (this.pth[i] + dTheta * dt) % (Math.PI * 2);
+      const tau = Math.PI * 2;
+      this.pth[i] = (((this.pth[i] + dTheta * dt) % tau) + tau) % tau;
 
       const dcx = cx - this.px[i];
       const dcy = cy - this.py[i];
@@ -1153,7 +1167,12 @@ export class GameSimulation {
       this.score += dt * 12 * this.getMultiplier();
     }
 
-    this.overSyncWarning = this.R >= phys.overSyncThreshold - 0.10;
+    const nextOverSync = this.R >= phys.overSyncThreshold - 0.10;
+    if (nextOverSync && !this._wasOverSyncWarning) {
+      this.emit("sound", { name: "overSyncWarn" });
+    }
+    this._wasOverSyncWarning = nextOverSync;
+    this.overSyncWarning = nextOverSync;
     if (this.R >= phys.overSyncThreshold && this.invuln <= 0) {
       this.hurtPlayer("同調歸一衝擊！");
       for (let i = 0; i < N; i++) this.pth[i] = Math.random() * Math.PI * 2;
