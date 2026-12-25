@@ -31,7 +31,8 @@ Dream/
 │   └── platform/
 │       ├── viewport.js         # visualViewport 與 DPR 響應式視口管理
 │       ├── input.js            # 統一單鍵 PointerEvent（按住牽引聚氣／放開踩拍洩壓）
-│       └── hud.js              # DOM HUD、模式切換、延遲校準與吞噬前兆控制
+│       ├── hud.js              # DOM HUD、模式切換、延遲校準與吞噬前兆控制
+│       └── comfort.js          # 全齡護眼減動偏好控制器（自動接通 prefers-reduced-motion）
 ├── scripts/
 │   ├── build-dist.mjs          # 零依賴靜態資源同步腳本（供 Tauri v2 打包）
 │   └── verify-sim.mjs          # Node.js 無頭 ESM 4/4 模式與 v1.5 核心手感自動化驗證
@@ -65,6 +66,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 - **桌機快捷鍵**：右鍵或 `Space` 可在不中斷牽引下直接踩拍爆破；按 `Esc`／`P`（或點擊頂部 `⏸ 暫停`）可隨時凍結節拍與物理；夢魘幻覺模式可按 `T`（行動端點擊頂部 `⏳ 借拍`）預支 4 拍時間欠條。
 
 ## 版本更新日誌
+
+### v1.7.0 — 真・全齡護眼減動引擎與觸控／鍵盤無障礙補完
+- **Canvas2D 護眼減動引擎（`src/platform/comfort.js`）**：真正將系統 `prefers-reduced-motion: reduce` 偏好接通至 Canvas2D 渲染層（並於標題頁與暫停視窗提供單一「👁 護眼減動」開關，零新增頂部 HUD 按鈕）；開啟後將畫面震動壓低至 15% 微回饋（保留頓幀打擊感）、柔化高頻閃光與頭目純白受擊閃屏、並停用夢魘幻覺模式的遞迴旋轉與斜切變形。
+- **行動端防指腹遮擋外擴環**：偵測觸控輸入（`pointerType === "touch"`）時，維持物理判定座標誠實不動，僅將游標拍點收縮環與 $R$ 充能弧外擴至手指指腹之外（24–76px），零座標錯位即可看清踩拍時機。
+- **鍵盤／讀屏與觸控細節補完**：修復 `Space` 誤攔截 Modal 按鈕與 `Esc` 未優先關閉校準彈窗問題，補齊 `aria-pressed`／`aria-label`／`aria-live` 語意、`.mode-pill` 與 `.end-btn` 44px 熱區、修正幻覺神諭與頭目血條重疊間距，並將 `package.json` 版本號同步至 `1.7.0`。
 
 ### v1.6.0 — 全齡無痛暫停、斷點保護與防誤觸安全區
 - **無漂移暫停與分頁自動凍結**：新增 `⏸ 暫停` 按鈕、`Esc`／`P` 快捷鍵，以及切換分頁／來電／失焦（`visibilitychange`／`blur`）自動暫停；`SoundClock` 採時間錨點凍結確保 132 BPM 零漂移，物理與彈幕完全停格。

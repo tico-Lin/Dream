@@ -16,8 +16,10 @@ export class HudController {
     onCalibrationToggle,
     onCalibrationTap,
     onTriggerTimeDebt,
+    initialComfortMode = false,
     onTogglePause,
     onResume,
+    onToggleComfort,
   }) {
     this.selectedModeId = initialModeId;
     this.onSelectMode = onSelectMode;
@@ -30,6 +32,8 @@ export class HudController {
     this.onTriggerTimeDebt = onTriggerTimeDebt;
     this.onTogglePause = onTogglePause;
     this.onResume = onResume;
+    this.onToggleComfort = onToggleComfort;
+    this.comfortMode = Boolean(initialComfortMode);
 
     this.el = {
       heartsWrap: document.getElementById("heartsWrap"),
@@ -65,6 +69,8 @@ export class HudController {
       debtBtn: document.getElementById("debtBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
       pauseModal: document.getElementById("pauseModal"),
+      titleComfortBtn: document.getElementById("titleComfortBtn"),
+      pauseComfortBtn: document.getElementById("pauseComfortBtn"),
       calibBtn: document.getElementById("calibBtn"),
       calibModal: document.getElementById("calibModal"),
       calibSlider: document.getElementById("calibSlider"),
@@ -83,6 +89,7 @@ export class HudController {
     this._renderModePills();
     this._bindButtons();
     this.updateOffsetDisplay(initialOffsetMs);
+    this.setComfortMode(this.comfortMode);
   }
 
   _renderModePills() {
@@ -129,7 +136,15 @@ export class HudController {
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
       this.el.muteBtn.textContent = muted ? "🔇 靜音" : "🔊 132 BPM";
+      this.el.muteBtn.setAttribute("aria-pressed", String(Boolean(muted)));
     });
+
+    const toggleComfort = () => {
+      const next = this.onToggleComfort?.();
+      if (typeof next === "boolean") this.setComfortMode(next);
+    };
+    this.el.titleComfortBtn?.addEventListener("click", toggleComfort);
+    this.el.pauseComfortBtn?.addEventListener("click", toggleComfort);
 
     this.el.debtBtn?.addEventListener("click", () => {
       this.onTriggerTimeDebt?.();
@@ -188,8 +203,34 @@ export class HudController {
     this.onCalibrationToggle?.(this.isCalibrating);
   }
 
+  setComfortMode(enabled) {
+    this.comfortMode = Boolean(enabled);
+    document.body.classList.toggle("comfort-mode", this.comfortMode);
+    const label = this.comfortMode ? "👁 護眼減動：開" : "👁 護眼減動：關";
+    [this.el.titleComfortBtn, this.el.pauseComfortBtn].forEach((btn) => {
+      if (!btn) return;
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", String(this.comfortMode));
+      btn.classList.toggle("comfort-active", this.comfortMode);
+    });
+  }
+
+  hasOpenModal() {
+    return Boolean(
+      this.isCalibrating ||
+      this.el.pauseModal?.classList.contains("open") ||
+      this.el.relicModal?.classList.contains("open") ||
+      this.el.endModal?.classList.contains("open") ||
+      !this.el.titleOverlay?.classList.contains("hidden")
+    );
+  }
+
   updateCalibrationPulse(beatFrac) {
     if (!this.isCalibrating || !this.el.calibPulse) return;
+    if (this.comfortMode) {
+      this.el.calibPulse.style.transform = "scale(1)";
+      return;
+    }
     const scale = 1 + Math.pow(1 - beatFrac, 3) * 0.32;
     this.el.calibPulse.style.transform = `scale(${scale.toFixed(3)})`;
   }
@@ -206,6 +247,7 @@ export class HudController {
     this.el.pauseModal?.classList.toggle("open", isPaused);
     if (this.el.pauseBtn) {
       this.el.pauseBtn.textContent = isPaused ? "▶ 繼續" : "⏸ 暫停";
+      this.el.pauseBtn.setAttribute("aria-pressed", String(isPaused));
     }
     if (isPaused) {
       document.body.classList.add("show-cursor");
@@ -363,6 +405,7 @@ export class HudController {
 
   renderFull(sim) {
     this.el.heartsWrap.innerHTML = "";
+    this.el.heartsWrap.setAttribute("aria-label", `剩餘聖心 ${sim.hp} / ${sim.maxHp}`);
     for (let i = 0; i < sim.maxHp; i++) {
       const sp = document.createElement("span");
       sp.className = "heart" + (i >= sim.hp ? " empty" : "");

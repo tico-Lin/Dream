@@ -4,6 +4,7 @@
  */
 
 import { N, MAX_EMBERS } from "../core/constants.js";
+import { getComfortScales } from "../platform/comfort.js";
 
 export class CanvasRenderer {
   /**
@@ -16,6 +17,9 @@ export class CanvasRenderer {
     this.height = 720;
     this.dpr = 1;
     this._frameCount = 0;
+    this.comfortMode = false;
+    this._comfort = getComfortScales(false);
+    this.touchInput = false;
     this._lumaCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
     if (this._lumaCanvas) {
       this._lumaCanvas.width = 16;
@@ -24,6 +28,15 @@ export class CanvasRenderer {
     } else {
       this._lumaCtx = null;
     }
+  }
+
+  setComfortMode(enabled) {
+    this.comfortMode = Boolean(enabled);
+    this._comfort = getComfortScales(this.comfortMode);
+  }
+
+  setTouchMode(isTouch) {
+    this.touchInput = Boolean(isTouch);
   }
 
   resize(width, height, dpr = 1) {
@@ -73,30 +86,37 @@ export class CanvasRenderer {
     const ctx = this.ctx;
     const W = sim.width;
     const H = sim.height;
-    const beatFlash = Math.pow(1 - bp.frac, 3);
+    const c = this._comfort;
+    const beatFlash = Math.pow(1 - bp.frac, 3) * c.flash;
     const isP3 = sim.boss.active && sim.boss.phase === 3;
     const isAct2 = sim.state === "ACT2" || (sim.boss.active && sim.boss.phase === 2);
 
     ctx.save();
-    if (sim.shake > 0.3) {
-      ctx.translate((Math.random() - 0.5) * sim.shake, (Math.random() - 0.5) * sim.shake);
+    const effShake = sim.shake * c.shake;
+    if (effShake > 0.3) {
+      ctx.translate((Math.random() - 0.5) * effShake, (Math.random() - 0.5) * effShake);
     }
 
     const h = sim.hallucination;
     if (h && sim.isPlaying()) {
-      // #10 Recursive Abyss (draw previous canvas rotated/scaled onto itself, no clearRect)
+      // #10 Recursive Abyss (disabled in eye-safe comfort mode to prevent motion nausea)
       this._frameCount++;
-      ctx.save();
-      ctx.translate(W * 0.5, H * 0.5);
-      const twist = (h.jitterNorm - 0.15) * 0.014;
-      const scale = 0.986 - h.glassWave * 0.025;
-      ctx.rotate(twist);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = 0.86;
-      ctx.drawImage(this.canvas, 0, 0, this.canvas.width, this.canvas.height, -W * 0.5, -H * 0.5, W, H);
-      ctx.restore();
-      ctx.fillStyle = h.breakTimer > 0 ? "rgba(4, 18, 22, 0.24)" : "rgba(10, 4, 10, 0.22)";
-      ctx.fillRect(0, 0, W, H);
+      if (c.distort > 0) {
+        ctx.save();
+        ctx.translate(W * 0.5, H * 0.5);
+        const twist = (h.jitterNorm - 0.15) * 0.014 * c.distort;
+        const scale = 0.986 - h.glassWave * 0.025 * c.distort;
+        ctx.rotate(twist);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = 0.86;
+        ctx.drawImage(this.canvas, 0, 0, this.canvas.width, this.canvas.height, -W * 0.5, -H * 0.5, W, H);
+        ctx.restore();
+        ctx.fillStyle = h.breakTimer > 0 ? "rgba(4, 18, 22, 0.24)" : "rgba(10, 4, 10, 0.22)";
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        ctx.fillStyle = h.breakTimer > 0 ? "rgba(6, 16, 20, 0.36)" : "rgba(10, 6, 12, 0.34)";
+        ctx.fillRect(0, 0, W, H);
+      }
 
       // #10 16x16 offscreen luma judgment every 4 frames (<0.1ms)
       if (this._lumaCtx && this._frameCount % 4 === 0) {
@@ -109,8 +129,8 @@ export class CanvasRenderer {
         sim.setBrightnessSample(sum / 256);
       }
 
-      // #1 Non-Euclidean fear-driven shear/fold transform
-      const k = Math.sin(bp.frac * 6.2831853) * h.jitterNorm * 0.14;
+      // #1 Non-Euclidean fear-driven shear/fold transform (suppressed in comfort mode)
+      const k = Math.sin(bp.frac * 6.2831853) * h.jitterNorm * 0.14 * c.distort;
       if (Math.abs(k) > 0.001) {
         ctx.translate(W * 0.5, H * 0.5);
         ctx.transform(1 - Math.abs(k), k, -k, 1 - Math.abs(k), 0, 0);
@@ -253,7 +273,7 @@ export class CanvasRenderer {
       ctx.rotate(sim.boss.angle);
       const col =
         sim.boss.flash > 0
-          ? "#FFFFFF"
+          ? c.softBossFlash ? "#FFE8A3" : "#FFFFFF"
           : sim.boss.phase === 1
           ? "#D4AF37"
           : sim.boss.phase === 2
@@ -271,7 +291,7 @@ export class CanvasRenderer {
         else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
       ctx.closePath();
-      ctx.fillStyle = sim.boss.flash > 0 ? "rgba(255,255,255,0.45)" : "rgba(12, 6, 8, 0.86)";
+      ctx.fillStyle = sim.boss.flash > 0 ? (c.softBossFlash ? "rgba(255,232,163,0.22)" : "rgba(255,255,255,0.45)") : "rgba(12, 6, 8, 0.86)";
       ctx.fill();
       ctx.stroke();
 
@@ -405,18 +425,22 @@ export class CanvasRenderer {
       ctx.arc(sim.mx, sim.my, haloR, 0, Math.PI * 2);
       ctx.stroke();
 
-      const ringR = 10 + (1 - bp.frac) * 44;
+      // v1.7 Expand beat ring & R-gauge outside fingertip on touch without altering honest physics coords
+      const ringMin = this.touchInput ? 24 : 10;
+      const ringSpan = this.touchInput ? 52 : 44;
+      const ringR = ringMin + (1 - bp.frac) * ringSpan;
       ctx.strokeStyle = bp.distSec <= 0.06 ? "#FFFFFF" : "#00FFD1";
       ctx.lineWidth = bp.distSec <= 0.06 ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // v1.5 R-as-Ammo inner arc gauge around cursor
+      // v1.5/v1.7 R-as-Ammo arc gauge around cursor
+      const rArcRadius = this.touchInput ? 24 : 15;
       ctx.strokeStyle = sim.overSyncWarning ? "#FF2A4A" : sim.R > 0.55 ? "#FFD166" : "rgba(0, 255, 209, 0.5)";
       ctx.lineWidth = sim.overSyncWarning ? 3 : 2;
       ctx.beginPath();
-      ctx.arc(sim.mx, sim.my, 15, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
+      ctx.arc(sim.mx, sim.my, rArcRadius, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : h && h.invertCore ? "#FF2A4A" : "#F8FFFF";

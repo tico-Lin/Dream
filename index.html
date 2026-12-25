@@ -28,8 +28,8 @@
     <div class="safe-controls">
       <button class="safe-btn" id="debtBtn" type="button" style="display:none; border-color:#FFD166; color:#FFD166;">⏳ 借拍</button>
       <button class="safe-btn" id="calibBtn" type="button">🎛 校準</button>
-      <button class="safe-btn" id="muteBtn" type="button">🔊 132 BPM</button>
-      <button class="safe-btn" id="pauseBtn" type="button" style="display:none;">⏸ 暫停</button>
+      <button class="safe-btn" id="muteBtn" type="button" aria-pressed="false">🔊 132 BPM</button>
+      <button class="safe-btn" id="pauseBtn" type="button" aria-pressed="false" style="display:none;">⏸ 暫停</button>
     </div>
   </header>
 
@@ -63,7 +63,8 @@
     <button class="start-orb" id="startBtn" type="button">點擊開拍</button>
 
     <div class="title-actions">
-      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準（藍牙耳機適用）</button>
+      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準</button>
+      <button class="safe-btn" id="titleComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
     </div>
     <div class="title-hint">統一單鍵手感：按住牽引聚氣 (R)、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
   </div>
@@ -76,6 +77,7 @@
       <p class="calib-sub">點擊「繼續遊戲」後將有 2 拍節奏倒數與保護時間，安心接回節拍。</p>
       <div class="end-actions">
         <button class="end-btn pause-primary" id="pauseResumeBtn" type="button">▶ 繼續遊戲</button>
+        <button class="end-btn" id="pauseComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
         <button class="end-btn" id="pauseRestartBtn" type="button">↺ 重新開始</button>
       </div>
     </div>
@@ -109,7 +111,7 @@
   <div class="fake-popup-layer" id="fakePopupLayer" aria-hidden="true"></div>
 
   <!-- 3-Second Transition Quote Banner -->
-  <div class="act-banner" id="actBanner">
+  <div class="act-banner" id="actBanner" role="status" aria-live="polite">
     <div class="tag" id="bannerTag">ACT I</div>
     <div class="quote" id="bannerQuote">主在喘息，眾生數錯字。</div>
   </div>

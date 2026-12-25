@@ -10,10 +10,13 @@ import { CanvasRenderer } from "./render/canvas-renderer.js";
 import { InputController } from "./platform/input.js";
 import { HudController } from "./platform/hud.js";
 import { bindViewportResize, getViewportMetrics } from "./platform/viewport.js";
+import { ComfortController } from "./platform/comfort.js";
 
 const canvas = document.getElementById("game");
 const sound = new SoundClock();
 const renderer = new CanvasRenderer(canvas);
+const comfort = new ComfortController();
+renderer.setComfortMode(comfort.enabled);
 const initialViewport = getViewportMetrics();
 
 let hud = null;
@@ -84,6 +87,7 @@ const sim = new GameSimulation({
 hud = new HudController({
   initialModeId: "arcade",
   initialOffsetMs: sound.getAvOffsetMs(),
+  initialComfortMode: comfort.enabled,
   onSelectMode(modeId) {
     sim.setMode(modeId);
   },
@@ -125,6 +129,14 @@ hud = new HudController({
     if (!sim.isPlaying() || !sim.paused) return;
     sim.setPaused(false);
   },
+  onToggleComfort() {
+    return comfort.toggle();
+  },
+});
+
+comfort.subscribe((enabled) => {
+  renderer.setComfortMode(enabled);
+  hud?.setComfortMode(enabled);
 });
 
 bindViewportResize(({ width, height, dpr }) => {
@@ -149,6 +161,19 @@ new InputController({
   onTogglePause() {
     if (hud?.isCalibrating || !sim.isPlaying()) return;
     sim.setPaused(!sim.paused);
+  },
+  onEscape() {
+    if (hud?.isCalibrating) {
+      hud.setCalibrationOpen(false);
+      return;
+    }
+    if (sim.isPlaying()) sim.setPaused(!sim.paused);
+  },
+  onPointerMode(isTouch) {
+    renderer.setTouchMode(isTouch);
+  },
+  isModalOpen() {
+    return Boolean(hud?.hasOpenModal());
   },
 });
 

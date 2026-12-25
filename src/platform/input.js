@@ -14,12 +14,15 @@ export class InputController {
    * @param {(down: boolean) => void} options.onTether
    * @param {() => void} options.onBlast
    */
-  constructor({ canvas, onMove, onTether, onBlast, onTogglePause }) {
+  constructor({ canvas, onMove, onTether, onBlast, onTogglePause, onEscape, onPointerMode, isModalOpen }) {
     this.canvas = canvas;
     this.onMove = onMove;
     this.onTether = onTether;
     this.onBlast = onBlast;
     this.onTogglePause = onTogglePause;
+    this.onEscape = onEscape;
+    this.onPointerMode = onPointerMode;
+    this.isModalOpen = isModalOpen;
     this.activePointerId = null;
     this.primaryHeld = false;
     this._bound = {};
@@ -49,11 +52,13 @@ export class InputController {
       if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
         return;
       }
+      this.onPointerMode?.(e.pointerType === "touch");
       const { x, y } = this._toArenaCoords(e);
       this.onMove(x, y);
     };
 
     this._bound.pointerdown = (e) => {
+      this.onPointerMode?.(e.pointerType === "touch");
       if (this._isUiTarget(e.target)) return;
       const { x, y } = this._toArenaCoords(e);
       this.onMove(x, y);
@@ -109,12 +114,20 @@ export class InputController {
     this._bound.contextmenu = (e) => e.preventDefault();
 
     this._bound.keydown = (e) => {
-      if ((e.code === "Escape" || e.code === "KeyP") && !e.repeat) {
+      if (e.code === "Escape" && !e.repeat) {
+        e.preventDefault();
+        if (this.onEscape) this.onEscape();
+        else this.onTogglePause?.();
+        return;
+      }
+      if (e.code === "KeyP" && !e.repeat) {
+        if (this.isModalOpen?.()) return;
         e.preventDefault();
         this.onTogglePause?.();
         return;
       }
       if (e.code === "Space" && !e.repeat) {
+        if (this.isModalOpen?.() || this._isUiTarget(e.target)) return;
         e.preventDefault();
         this.onBlast();
       }

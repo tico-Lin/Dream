@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
+import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 
 // =========================================================================
 // 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo, Dual-Pip Parry, 0.5s Devour Telegraph)
@@ -274,4 +275,68 @@ import { GameSimulation } from "../src/core/simulation.js";
   console.log("[verify-sim] 5/5 ALL-AGES PAUSE, AUTO-PAUSE & RESUME PROTECTION PASS");
 }
 
-console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES + v1.5 CORE FEEL + v1.6 ALL-AGES PAUSE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 6. v1.7 All-Ages Eye-Safe Comfort Engine & Private Storage Resilience
+// =========================================================================
+{
+  const normalScales = getComfortScales(false);
+  const comfortScales = getComfortScales(true);
+  assert.equal(normalScales.shake, 1.0);
+  assert.equal(comfortScales.shake, 0.15, "Comfort mode must damp shake to 0.15 while keeping micro-feedback");
+  assert.equal(comfortScales.flash, 0.25, "Comfort mode must soften beat flash");
+  assert.equal(comfortScales.distort, 0.0, "Comfort mode must disable nauseating canvas distortion");
+  assert.equal(comfortScales.softBossFlash, true, "Comfort mode must soften pure-white boss flash");
+  assert.equal(getComfortScales(true), comfortScales, "getComfortScales must return frozen zero-GC singleton");
+
+  const origStorage = globalThis.localStorage;
+  const origMatchMedia = globalThis.matchMedia;
+  try {
+    // 6a. System prefers-reduced-motion: reduce auto-enables comfort mode when no explicit pref exists
+    globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
+    globalThis.localStorage = { getItem: () => null, setItem() {} };
+    const sysCtrl = new ComfortController();
+    assert.equal(sysCtrl.enabled, true, "System prefers-reduced-motion must auto-enable comfort mode");
+
+    // 6b. Private/Incognito SecurityError + QuotaExceededError resilience (zero crash, memory fallback works)
+    globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+    globalThis.localStorage = {
+      getItem() {
+        const err = new Error("Denied");
+        err.name = "SecurityError";
+        throw err;
+      },
+      setItem() {
+        const err = new Error("Quota");
+        err.name = "QuotaExceededError";
+        throw err;
+      },
+    };
+    const privCtrl = new ComfortController();
+    assert.equal(privCtrl.enabled, false);
+    assert.doesNotThrow(() => privCtrl.toggle());
+    assert.equal(privCtrl.enabled, true, "Memory fallback must still toggle comfort mode cleanly");
+
+    // 6c. Explicit localStorage persistence & invalid-value resilience
+    const mem = new Map([[COMFORT_STORAGE_KEY, "corrupted_value"]]);
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, v),
+    };
+    const ctrl = new ComfortController();
+    assert.equal(ctrl.enabled, false, "Corrupted storage value must safely fall back to system default");
+    let observed = null;
+    ctrl.subscribe((v) => { observed = v; });
+    ctrl.toggle();
+    assert.equal(ctrl.enabled, true);
+    assert.equal(observed, true);
+    assert.equal(mem.get(COMFORT_STORAGE_KEY), "1");
+  } finally {
+    if (origStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = origStorage;
+    if (origMatchMedia === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = origMatchMedia;
+  }
+  console.log("[verify-sim] 6/6 v1.7 EYE-SAFE COMFORT ENGINE & PRIVATE STORAGE RESILIENCE PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5 CORE FEEL + v1.6 PAUSE + v1.7 EYE-SAFE COMFORT VERIFIED HEADLESSLY!");

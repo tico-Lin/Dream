@@ -315,6 +315,7 @@ body.show-cursor #game {
 
 .mode-pill {
   padding: 8px 16px;
+  min-height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(14, 16, 22, 0.78);
@@ -369,6 +370,10 @@ body.show-cursor #game {
 
 .title-actions {
   margin-top: 18px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .title-hint {
@@ -650,6 +655,7 @@ body.show-cursor #game {
 
 .end-btn {
   padding: 10px 20px;
+  min-height: 44px;
   border-radius: 10px;
   border: 1px solid var(--gold);
   background: rgba(212, 175, 55, 0.16);
@@ -735,6 +741,28 @@ body.show-cursor #game {
   }
 }
 
+.comfort-active {
+  border-color: #00FFD1 !important;
+  color: #00FFD1 !important;
+  background: rgba(0, 255, 209, 0.14) !important;
+}
+
+body.comfort-mode .title-logo,
+body.comfort-mode .devour-telegraph {
+  animation: none !important;
+}
+
+body.comfort-mode .overlay,
+body.comfort-mode .act-banner,
+body.comfort-mode .hud-chip,
+body.comfort-mode .fake-tremor-pill,
+body.comfort-mode .boss-fill,
+body.comfort-mode .relic-card,
+body.comfort-mode .start-orb,
+body.comfort-mode .mode-pill {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .title-logo,
   .devour-telegraph {
@@ -743,7 +771,11 @@ body.show-cursor #game {
   .overlay,
   .act-banner,
   .hud-chip,
-  .fake-tremor-pill {
+  .fake-tremor-pill,
+  .boss-fill,
+  .relic-card,
+  .start-orb,
+  .mode-pill {
     transition: none !important;
   }
 }
@@ -751,7 +783,7 @@ body.show-cursor #game {
 /* Hallucination Mode (HERESY-∞) Eye-Safe Oracle & Zero-Permission Shatter Popups */
 .hallucination-oracle {
   position: fixed;
-  top: calc(74px + var(--safe-top));
+  top: calc(96px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
