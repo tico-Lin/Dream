@@ -291,7 +291,8 @@ export class GameSimulation {
   }
 
   addFloat(x, y, text, color = "#00FFD1", size = 15) {
-    this.floats.push({ x, y, text, color, size, life: 1.0, vy: -42 });
+    const safeY = Math.max(56, Math.min(this.height - 28, y));
+    this.floats.push({ x, y: safeY, text, color, size, life: 1.0, vy: -42 });
   }
 
   // =========================================================================
@@ -650,8 +651,14 @@ export class GameSimulation {
       this.addFloat(this.mx, this.my - 22, "GOOD", "#FFD166", 13);
     } else {
       this.streak = 0;
-      this.emit("sound", { name: "goodBlast" });
-      this.addFloat(this.mx, this.my - 20, "OFF-BEAT", "rgba(255,160,160,0.7)", 11);
+      this.emit("sound", { name: "offBeat" });
+      const dirHint =
+        typeof beatPhase.signedSec === "number" && Math.abs(beatPhase.signedSec) > 0.005
+          ? beatPhase.signedSec < 0
+            ? "◀ 太早"
+            : "太晚 ▶"
+          : "OFF-BEAT";
+      this.addFloat(this.mx, this.my - 20, dirHint, "rgba(255,160,160,0.82)", 12);
     }
 
     // v1.5 R-as-Ammo: Blast power scales with live Kuramoto R, and on-beat blasts vent phase pressure
@@ -850,6 +857,7 @@ export class GameSimulation {
       name: "beat",
       act: this.state === "ACT2" ? 2 : 1,
       bossPhase: this.boss.active ? this.boss.phase : 0,
+      beatIdx,
     });
 
     const W = this.width;

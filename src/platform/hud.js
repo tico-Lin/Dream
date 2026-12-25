@@ -17,6 +17,7 @@ export class HudController {
     onCalibrationTap,
     onTriggerTimeDebt,
     initialComfortMode = false,
+    initialMuted = false,
     onTogglePause,
     onResume,
     onToggleComfort,
@@ -85,6 +86,7 @@ export class HudController {
     };
 
     this._bannerTimer = null;
+    this._shatterTimer = null;
     this._calibSamples = [];
     this.isCalibrating = false;
 
@@ -92,6 +94,14 @@ export class HudController {
     this._bindButtons();
     this.updateOffsetDisplay(initialOffsetMs);
     this.setComfortMode(this.comfortMode);
+    this._syncMuteButton(initialMuted);
+  }
+
+  _syncMuteButton(muted) {
+    if (!this.el.muteBtn) return;
+    const isMuted = Boolean(muted);
+    this.el.muteBtn.textContent = isMuted ? "🔇 靜音" : "🔊 132 BPM";
+    this.el.muteBtn.setAttribute("aria-pressed", String(isMuted));
   }
 
   _renderModePills() {
@@ -139,8 +149,7 @@ export class HudController {
 
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
-      this.el.muteBtn.textContent = muted ? "🔇 靜音" : "🔊 132 BPM";
-      this.el.muteBtn.setAttribute("aria-pressed", String(Boolean(muted)));
+      this._syncMuteButton(muted);
     });
 
     const toggleComfort = () => {
@@ -257,12 +266,15 @@ export class HudController {
     }
     if (isPaused) {
       document.body.classList.add("show-cursor");
-    } else if (!this.isCalibrating) {
+    } else if (!this.hasOpenModal()) {
       document.body.classList.remove("show-cursor");
     }
   }
 
   onRunStarted(modeId) {
+    clearTimeout(this._bannerTimer);
+    clearTimeout(this._shatterTimer);
+    this.el.actBanner?.classList.remove("show");
     document.body.classList.remove("show-cursor");
     this.el.titleOverlay.classList.add("hidden");
     this.el.endModal.classList.remove("open");
@@ -280,6 +292,9 @@ export class HudController {
   }
 
   showTitleOverlay() {
+    clearTimeout(this._bannerTimer);
+    clearTimeout(this._shatterTimer);
+    this.el.actBanner?.classList.remove("show");
     this.el.titleOverlay?.classList.remove("hidden");
     this.el.endModal?.classList.remove("open");
     this.el.relicModal?.classList.remove("open");
@@ -319,7 +334,8 @@ export class HudController {
         el.style.top = "50%";
         el.classList.add("shatter");
       });
-      setTimeout(() => {
+      clearTimeout(this._shatterTimer);
+      this._shatterTimer = setTimeout(() => {
         if (this.el.fakePopupLayer) this.el.fakePopupLayer.innerHTML = "";
       }, 300);
       return;

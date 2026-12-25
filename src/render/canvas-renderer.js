@@ -6,6 +6,10 @@
 import { N, MAX_EMBERS } from "../core/constants.js";
 import { getComfortScales } from "../platform/comfort.js";
 
+const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
+const TARGET_DASH = [4, 4];
+const EMPTY_DASH = [];
+
 export class CanvasRenderer {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -80,9 +84,10 @@ export class CanvasRenderer {
 
   /**
    * @param {import("../core/simulation.js").GameSimulation} sim
-   * @param {{ frac: number, distSec: number }} bp
+   * @param {{ index?: number, beatInBar?: number, frac: number, distSec: number }} bp
+   * @param {boolean} [muted=false]
    */
-  render(sim, bp) {
+  render(sim, bp, muted = false) {
     const ctx = this.ctx;
     const W = sim.width;
     const H = sim.height;
@@ -173,6 +178,27 @@ export class CanvasRenderer {
     ctx.arc(cx, cy, dishR, 0, Math.PI * 2);
     ctx.stroke();
 
+    // v1.9 4/4 Measure Beat Anchors on Astrolabe (boosted clarity when muted for silent/all-ages play)
+    const activeBeatStep = typeof bp.beatInBar === "number" ? bp.beatInBar : (bp.index || 0) & 3;
+    for (let b = 0; b < 4; b++) {
+      const ang = BAR_ANGLES[b];
+      const bxDot = cx + Math.cos(ang) * dishR;
+      const byDot = cy + Math.sin(ang) * dishR;
+      const isActive = b === activeBeatStep;
+      const isDown = b === 0;
+      const dotR = isActive ? (muted ? (isDown ? 6.5 : 5.2) : (isDown ? 4.8 : 3.8)) : isDown ? 3 : 2.2;
+      ctx.fillStyle = isActive
+        ? isDown
+          ? "#FFD166"
+          : "#00FFD1"
+        : muted
+        ? "rgba(255, 255, 255, 0.26)"
+        : "rgba(255, 255, 255, 0.14)";
+      ctx.beginPath();
+      ctx.arc(bxDot, byDot, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Order parameter R perimeter arc (v1.5 R-as-Ammo Over-Sync crimson pulse)
     ctx.strokeStyle = sim.overSyncWarning
       ? "#FF2A4A"
@@ -187,7 +213,7 @@ export class CanvasRenderer {
     // 132 Kuramoto Particles
     const hotGold = sim.R > 0.72;
     for (let i = 0; i < N; i++) {
-      const c =
+      const pCol =
         sim.state === "EXEC"
           ? "#FFFFFF"
           : hotGold
@@ -197,7 +223,7 @@ export class CanvasRenderer {
           : sim.pfac[i] === 1
           ? "#4ECDC4"
           : "#E06D53";
-      ctx.fillStyle = c;
+      ctx.fillStyle = pCol;
       ctx.beginPath();
       ctx.arc(sim.px[i], sim.py[i], sim.state === "EXEC" ? 3.2 : 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -241,7 +267,7 @@ export class CanvasRenderer {
       if (sim.bossParry && sim.bossParry.active && sim.bossParry.pipsRemaining > 0) {
         const prog = 1 - Math.max(0, Math.min(1, sim.bossParry.timer / Math.max(0.01, sim.bossParry.duration)));
         const pipDist = 118 - prog * 54;
-        const pipCol = bp.distSec <= 0.08 ? "#FFFFFF" : "#00FFD1";
+        const pipCol = bp.distSec <= 0.08 ? (c.softBossFlash ? "#FFE8A3" : "#FFFFFF") : "#00FFD1";
         ctx.strokeStyle = sim.aiWarnType === "pull" ? "rgba(255, 42, 42, 0.75)" : "rgba(255, 209, 102, 0.75)";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
@@ -425,12 +451,27 @@ export class CanvasRenderer {
       ctx.arc(sim.mx, sim.my, haloR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // v1.7 Expand beat ring & R-gauge outside fingertip on touch without altering honest physics coords
+      // v1.7/v1.9 Honest mode-synced sweet-spot target ring + shrinking beat ring (eye-safe flash)
       const ringMin = this.touchInput ? 24 : 10;
       const ringSpan = this.touchInput ? 52 : 44;
+      const perfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
+      const inPerfect = bp.distSec <= perfectWin;
+      const lockColor = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
+
+      // Fixed dashed sweet-spot landing ring at ringMin
+      ctx.save();
+      ctx.setLineDash(TARGET_DASH);
+      ctx.strokeStyle = inPerfect ? lockColor : "rgba(0, 255, 209, 0.34)";
+      ctx.lineWidth = inPerfect ? 2.2 : 1.2;
+      ctx.beginPath();
+      ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+      ctx.restore();
+
       const ringR = ringMin + (1 - bp.frac) * ringSpan;
-      ctx.strokeStyle = bp.distSec <= 0.06 ? "#FFFFFF" : "#00FFD1";
-      ctx.lineWidth = bp.distSec <= 0.06 ? 3 : 1.8;
+      ctx.strokeStyle = inPerfect ? lockColor : "#00FFD1";
+      ctx.lineWidth = inPerfect ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();

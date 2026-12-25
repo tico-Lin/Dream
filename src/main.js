@@ -21,6 +21,7 @@ const initialViewport = getViewportMetrics();
 
 let hud = null;
 let lastCalibBeatIndex = -1;
+let victoryChordTimer = null;
 
 const sim = new GameSimulation({
   width: initialViewport.width,
@@ -65,7 +66,10 @@ const sim = new GameSimulation({
       case "execution_start": {
         const pts = renderer.sampleTextTargets(evt.text, sim.width, sim.height);
         sim.setExecTargets(pts);
-        setTimeout(() => sound.playVictoryChord(), 400);
+        clearTimeout(victoryChordTimer);
+        victoryChordTimer = setTimeout(() => {
+          if (sim.state === "EXEC" || sim.state === "WIN") sound.playVictoryChord();
+        }, 400);
         break;
       }
       case "hallucination_oracle":
@@ -75,6 +79,7 @@ const sim = new GameSimulation({
         hud?.handleHallucinationPopup(evt);
         break;
       case "returned_to_title":
+        clearTimeout(victoryChordTimer);
         sound.updateHallucinationAudio(null);
         sound.resetOrigin();
         acc = 0;
@@ -95,10 +100,12 @@ hud = new HudController({
   initialModeId: "arcade",
   initialOffsetMs: sound.getAvOffsetMs(),
   initialComfortMode: comfort.enabled,
+  initialMuted: sound.muted,
   onSelectMode(modeId) {
     sim.setMode(modeId);
   },
   onStart(modeId) {
+    clearTimeout(victoryChordTimer);
     sound.unlock();
     sound.resetOrigin();
     sim.startRun(modeId);
@@ -274,7 +281,7 @@ function loop(ts) {
     }
   }
 
-  renderer.render(sim, bp);
+  renderer.render(sim, bp, sound.muted);
   sound.updateHallucinationAudio(sim.isPlaying() ? sim.hallucination : null);
   if (sim.isPlaying()) {
     hud.updateLiveScore(sim);

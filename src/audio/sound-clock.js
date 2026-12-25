@@ -6,6 +6,7 @@
 import { BEAT_S } from "../core/constants.js";
 
 const OFFSET_STORAGE_KEY = "dream_av_offset_ms";
+export const MUTE_STORAGE_KEY = "dream_muted";
 
 export class SoundClock {
   constructor() {
@@ -16,7 +17,7 @@ export class SoundClock {
     this.ostBuffer = null;
     this.ostSource = null;
 
-    this.muted = false;
+    this.muted = this._loadMuted();
     this.paused = false;
     this._pausedAt = null;
     this.clockOff = null;
@@ -28,6 +29,18 @@ export class SoundClock {
     // User A/V latency calibration in seconds (positive = audio delayed, e.g. Bluetooth)
     this.avOffsetMs = this._loadOffsetMs();
     this.avOffsetSec = this.avOffsetMs / 1000;
+
+    // Pre-allocated zero-GC beatPhase output objects (v1.9)
+    this._beatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
+    this._calibBeatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
+  }
+
+  _loadMuted() {
+    try {
+      return globalThis.localStorage?.getItem(MUTE_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
   }
 
   _loadOffsetMs() {
@@ -174,18 +187,26 @@ export class SoundClock {
     const off = ignoreOffset ? 0 : this.avOffsetSec;
     const elapsed = Math.max(0, this.now() - this.t0 - off);
     const raw = elapsed / BEAT_S;
-    const frac = raw - Math.floor(raw);
+    const index = Math.floor(raw);
+    const frac = raw - index;
     const signedFrac = frac <= 0.5 ? frac : frac - 1; // [-0.5, +0.5]
-    return {
-      index: Math.floor(raw),
-      frac,
-      distSec: Math.abs(signedFrac) * BEAT_S,
-      signedSec: signedFrac * BEAT_S,
-    };
+    const out = ignoreOffset ? this._calibBeatPhaseOut : this._beatPhaseOut;
+    out.index = index;
+    out.beatInBar = index & 3;
+    out.isDownbeat = out.beatInBar === 0;
+    out.frac = frac;
+    out.distSec = Math.abs(signedFrac) * BEAT_S;
+    out.signedSec = signedFrac * BEAT_S;
+    return out;
   }
 
   toggleMute() {
     this.muted = !this.muted;
+    try {
+      globalThis.localStorage?.setItem(MUTE_STORAGE_KEY, this.muted ? "1" : "0");
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
     }
@@ -206,13 +227,16 @@ export class SoundClock {
   handleSoundEvent(evt) {
     switch (evt.name) {
       case "beat":
-        this.playBeat(evt.act, evt.bossPhase);
+        this.playBeat(evt.act, evt.bossPhase, evt.beatIdx);
         break;
       case "perfectBlast":
         this.playPerfectBlast();
         break;
       case "goodBlast":
         this.playGoodBlast();
+        break;
+      case "offBeat":
+        this.playOffBeat();
         break;
       case "damage":
         this.playDamage();
@@ -243,17 +267,21 @@ export class SoundClock {
     osc.stop(now + 0.06);
   }
 
-  playBeat(act, bossPhase) {
+  playBeat(act, bossPhase, beatIdx = 1) {
     if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const step = (Number.isFinite(beatIdx) ? beatIdx : 1) & 3;
+    const isDownbeat = step === 0;
+    const isBackbeat = step === 2;
     const now = this.ctx.currentTime;
     this.activeVoices++;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = bossPhase === 3 ? "sawtooth" : "sine";
+    osc.type = bossPhase === 3 ? "sawtooth" : isDownbeat ? "triangle" : "sine";
     const base = bossPhase === 3 ? 82 : act === 2 ? 68 : 58;
-    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.setValueAtTime(isDownbeat ? base * 1.28 : base, now);
     osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
-    g.gain.setValueAtTime(bossPhase > 0 ? 0.28 : 0.18, now);
+    const peak = (bossPhase > 0 ? 0.28 : 0.18) * (isDownbeat ? 1.22 : isBackbeat ? 1.0 : 0.78);
+    g.gain.setValueAtTime(peak, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(g);
     g.connect(this.limiter);
@@ -267,7 +295,8 @@ export class SoundClock {
   playPerfectBlast() {
     if (this.muted || !this.ctx || this.ctx.state !== "running") return;
     const now = this.ctx.currentTime;
-    const freqs = [132, 264, 330, 396, 495];
+    // Slimmed to 3 voices (v1.9) to preserve maxVoices=8 headroom for the 132 BPM beat pulse
+    const freqs = [132, 264, 396];
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.setValueAtTime(7500, now);
@@ -308,6 +337,26 @@ export class SoundClock {
     g.connect(this.limiter);
     osc.start(now);
     osc.stop(now + 0.2);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playOffBeat() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(76, now + 0.08);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.1);
     osc.onended = () => {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     };

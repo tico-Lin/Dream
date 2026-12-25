@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
+import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
 
 // =========================================================================
 // 1. Arcade Mode + v1.5 Core Feel (R-as-Ammo, Dual-Pip Parry, 0.5s Devour Telegraph)
@@ -404,4 +405,68 @@ import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src
   console.log("[verify-sim] 7/7 v1.8 RETURN TO TITLE, RESET HYGIENE & TIME-DEBT GUARD PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5 CORE FEEL + v1.6 PAUSE + v1.7 COMFORT + v1.8 RETURN-TO-TITLE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 8. v1.9 Truthful Beat-Lock Feedback, 4/4 Pulse, Float Clamp & Mute Storage
+// =========================================================================
+{
+  const events = [];
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade", onEvent: (e) => events.push(e) });
+  sim.startRun("arcade");
+
+  // 8a. onBeatTick propagates beatIdx for 4/4 downbeat rhythm & clamps warmup float below top HUD
+  sim.setPointer(640, 10);
+  sim.onBeatTick(4);
+  const beatEvt = events.find((e) => e.type === "sound" && e.name === "beat");
+  assert.equal(beatEvt?.beatIdx, 4, "onBeatTick must include beatIdx in beat sound event");
+  assert.ok(sim.floats.length > 0 && sim.floats.every((f) => f.y >= 56), "Floating hints must clamp below top HUD");
+
+  // 8b. OFF-BEAT emits distinct offBeat sound (never goodBlast) + directional early/late cue
+  events.length = 0;
+  sim.floats.length = 0;
+  sim.blastCd = 0;
+  sim.triggerBeatBlast({ distSec: 0.2, signedSec: -0.2 });
+  assert.ok(events.some((e) => e.type === "sound" && e.name === "offBeat"), "OFF-BEAT must emit offBeat sound");
+  assert.ok(!events.some((e) => e.type === "sound" && e.name === "goodBlast"), "OFF-BEAT must not masquerade as goodBlast");
+  assert.ok(sim.floats.some((f) => f.text === "◀ 太早"), "Early OFF-BEAT must show ◀ 太早 directional cue");
+
+  sim.floats.length = 0;
+  sim.blastCd = 0;
+  sim.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 });
+  assert.ok(sim.floats.some((f) => f.text === "太晚 ▶"), "Late OFF-BEAT must show 太晚 ▶ directional cue");
+
+  // 8c. SoundClock zero-GC beatPhase reuse + 4/4 beatInBar + mute persistence & private-mode resilience
+  const origStorage = globalThis.localStorage;
+  try {
+    const mem = new Map([[MUTE_STORAGE_KEY, "1"]]);
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, v),
+    };
+    const sc = new SoundClock();
+    assert.equal(sc.muted, true, "SoundClock must restore persisted muted state");
+    const bp1 = sc.beatPhase();
+    const bp2 = sc.beatPhase();
+    assert.equal(bp1, bp2, "beatPhase() must reuse pre-allocated zero-GC object");
+    assert.equal(typeof bp1.beatInBar, "number");
+    assert.equal(typeof bp1.isDownbeat, "boolean");
+    assert.equal(sc.toggleMute(), false);
+    assert.equal(mem.get(MUTE_STORAGE_KEY), "0");
+
+    // Private mode SecurityError fallback
+    globalThis.localStorage = {
+      getItem() { throw new Error("SecurityError"); },
+      setItem() { throw new Error("QuotaExceededError"); },
+    };
+    const privSc = new SoundClock();
+    assert.equal(privSc.muted, false);
+    assert.doesNotThrow(() => privSc.toggleMute());
+    assert.equal(privSc.muted, true);
+  } finally {
+    if (origStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = origStorage;
+  }
+
+  console.log("[verify-sim] 8/8 v1.9 TRUTHFUL BEAT-LOCK, 4/4 PULSE, FLOAT CLAMP & MUTE PERSISTENCE PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.9 FULL SUITE VERIFIED HEADLESSLY!");
