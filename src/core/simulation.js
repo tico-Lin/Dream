@@ -52,6 +52,7 @@ export class GameSimulation {
     this.runTime = 0;
     this.actTime = 0;
     this.warmupBeats = 0;
+    this.warmupBlasted = false;
     this.hp = 5;
     this.maxHp = 5;
     this.invuln = 0;
@@ -362,6 +363,7 @@ export class GameSimulation {
     this.runTime = 0;
     this.actTime = 0;
     this.warmupBeats = 0;
+    this.warmupBlasted = false;
     this.maxHp = 5;
     this.hp = 5;
     this.invuln = 0.8;
@@ -438,6 +440,7 @@ export class GameSimulation {
     this.resumeCountdown = 0;
     this.tetherDown = false;
     this.warmupBeats = 0;
+    this.warmupBlasted = false;
     this.perfectStreak = 0;
     this.gyroJitter = 0;
     this.overSyncWarning = false;
@@ -700,17 +703,26 @@ export class GameSimulation {
   /**
    * @param {{ distSec: number, signedSec?: number }} beatPhase
    */
+  isInWarmup() {
+    if (this.state !== "ACT1") return false;
+    return this.warmupBeats <= 4 || (!this.warmupBlasted && this.warmupBeats <= 8);
+  }
+
   triggerBeatBlast(beatPhase) {
     if (!beatPhase || !Number.isFinite(beatPhase.distSec)) return null;
     const phys = this.getPhysicsParams();
     if (!this.isPlaying() || this.paused || this.resumeCountdown > 0 || this.blastCd > 0) return null;
     this.blastCd = phys.blastCd;
+    this.warmupBlasted = true;
     this.aiRightCount++;
 
     const { perfectSec, goodSec } = this.rules.getTimingWindows(this);
     let grade = "MISS";
     let basePower = 0.75;
     let radius = 145;
+    // v1.15 All-Ages Causal Consistency: obeying the red overSyncWarning prompt in non-rhythm modes
+    // is treated as a neutral Safety Vent (preserves streak, calm chime) instead of an off-beat punishment.
+    const isSafetyVent = this.overSyncWarning && this.rules.id !== "rhythm";
 
     if (beatPhase.distSec <= perfectSec) {
       grade = "PERFECT";
@@ -732,6 +744,10 @@ export class GameSimulation {
       this.perfectStreak = 0;
       this.emit("sound", { name: "goodBlast" });
       this.addFloat(this.mx, this.my - 22, "GOOD", "#FFD166", 13);
+    } else if (isSafetyVent) {
+      this.perfectStreak = 0;
+      this.emit("sound", { name: "safetyVent" });
+      this.addFloat(this.mx, this.my - 22, "✓ 安全洩壓", "#8CE99A", 13);
     } else {
       this.streak = 0;
       this.perfectStreak = 0;
@@ -782,7 +798,7 @@ export class GameSimulation {
       y: this.my,
       r: 16,
       maxR: radius,
-      color: grade === "PERFECT" ? "#00FFD1" : grade === "GOOD" ? "#FFD166" : "#FF6B6B",
+      color: grade === "PERFECT" ? "#00FFD1" : grade === "GOOD" ? "#FFD166" : isSafetyVent ? "#8CE99A" : "#FF6B6B",
       life: 1.0,
     });
 
@@ -965,10 +981,16 @@ export class GameSimulation {
     if (this.state === "ACT1") {
       this.warmupBeats++;
       if (this.warmupBeats <= 4) {
-        this.addFloat(this.mx, this.my - 42, `跟上節拍 (${this.warmupBeats}/4) 踩拍爆破`, "#00FFD1", 13);
+        if (this.warmupBeats === 1) {
+          this.addFloat(this.mx, this.my - 42, "按住吸粒子 · 踩拍放開爆破", "#00FFD1", 13);
+        }
         return;
       }
-      if (beatIdx % 2 === 0) {
+      if (!this.warmupBlasted && this.warmupBeats <= 8) {
+        if (this.warmupBeats === 5) {
+          this.addFloat(this.mx, this.my - 42, "放開觸發第一次爆破", "#8CE99A", 13);
+        }
+      } else if (beatIdx % 2 === 0) {
         const a = Math.atan2(this.my - H * 0.5, this.mx - W * 0.5) + (Math.random() - 0.5) * 0.5;
         this._spawnBulletSafe(
           W * 0.5,
