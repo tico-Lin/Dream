@@ -350,6 +350,16 @@ body.show-cursor #game {
   max-width: 480px;
 }
 
+.mode-pb {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #00FFD1;
+  letter-spacing: 0.06em;
+  opacity: 0.92;
+}
+
+.mode-pb[hidden] { display: none; }
+
 .start-orb {
   width: 142px;
   height: 142px;

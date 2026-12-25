@@ -23,12 +23,12 @@
       <div class="hud-chip" id="hudHearts">
         <div class="hearts" id="heartsWrap"></div>
       </div>
-      <div class="hud-chip" id="hudScore">異端 <strong id="scoreVal">0</strong> <span id="multVal" style="color:#FFD166">×1.0</span></div>
+      <div class="hud-chip" id="hudScore">分數 <strong id="scoreVal">0</strong> <span id="multVal" style="color:#FFD166">×1.0</span></div>
       <div class="hud-chip" id="hudRelics" style="display:none; gap:6px; align-items:center;"></div>
     </div>
     <div class="safe-controls">
       <button class="safe-btn" id="debtBtn" type="button" style="display:none; border-color:#FFD166; color:#FFD166;">⏳ 借拍</button>
-      <button class="safe-btn" id="calibBtn" type="button">🎛 校準</button>
+      <button class="safe-btn" id="calibBtn" type="button">🎛 延遲</button>
       <button class="safe-btn" id="muteBtn" type="button" aria-pressed="false">🔊 132 BPM</button>
       <button class="safe-btn" id="pauseBtn" type="button" aria-pressed="false" style="display:none;">⏸ 暫停</button>
     </div>
@@ -37,7 +37,7 @@
   <!-- Boss HP Bar (Devoured in Boss Phase 3) -->
   <div class="boss-bar-wrap" id="bossBarWrap">
     <div class="boss-label">
-      <span id="bossName">《第132號偽神》 PHASE I</span>
+      <span id="bossName">頭目戰 · 第一階段</span>
       <span id="bossHpText">4500 / 4500</span>
     </div>
     <div class="boss-track" id="bossTrack" role="progressbar" aria-label="頭目血量" aria-valuemin="0" aria-valuemax="4500" aria-valuenow="4500"><div class="boss-fill" id="bossFill"></div></div>
@@ -45,37 +45,38 @@
 
   <!-- Minimal Bottom Strip -->
   <div class="hud-bottom hidden" id="hudBottom">
-    <span id="stageLabel"><b>ARCADE</b> · ACT I 黑曜金</span>
-    <span class="desktop-only"><span class="key">按住左鍵</span> 牽引聚氣 · <span class="key">放開 / 右鍵 / Space</span> 洩壓爆破</span>
-    <span class="touch-only"><span class="key">按住</span> 牽引聚氣 · <span class="key">放開</span> 踩拍洩壓</span>
+    <span id="stageLabel"><b>ARCADE</b> · 第一關</span>
+    <span class="desktop-only"><span class="key">按住左鍵</span> 吸能量 · <span class="key">放開 / 右鍵 / Space</span> 踩拍爆破</span>
+    <span class="touch-only"><span class="key">按住</span> 吸能量 · <span class="key">放開</span> 踩拍爆破</span>
     <span id="streakLabel" style="color:#00FFD1">連拍 0</span>
   </div>
 
   <!-- Title Screen + 4 Pluggable Rule Modes -->
   <div class="overlay" id="titleOverlay">
     <div class="title-logo">HERESY-132</div>
-    <div class="title-sub">DREAM // 132 BPM 物理節奏街機</div>
+    <div class="title-sub">DREAM // 132 BPM 節奏物理遊戲</div>
 
     <div class="mode-selector">
       <div class="mode-pills" id="modePills"></div>
-      <div class="mode-desc" id="modeDesc">3 分鐘極速攻防 · 標準節拍判定 · 三幕頭目戰</div>
+      <div class="mode-desc" id="modeDesc">3 分鐘快節奏闖關 · 標準判定 · 三階段頭目戰</div>
+      <div class="mode-pb" id="modePb" aria-live="polite" hidden></div>
     </div>
 
-    <button class="start-orb" id="startBtn" type="button">點擊開拍</button>
+    <button class="start-orb" id="startBtn" type="button">開始遊戲</button>
 
     <div class="title-actions">
-      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準</button>
+      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 聲音延遲校準</button>
       <button class="safe-btn" id="titleComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
     </div>
-    <div class="title-hint">統一單鍵手感：按住牽引聚氣、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
+    <div class="title-hint">玩法：按住吸收能量，跟著節拍放開爆破（第 1 拍重拍威力更強，滿蓄消彈還會反擊！）</div>
   </div>
 
   <!-- Minimal All-Ages Pause Overlay (Prevents Accidental Restart & Tab-Switch Deaths) -->
   <div class="pause-modal" id="pauseModal" role="dialog" aria-modal="true" aria-label="遊戲已暫停">
     <div class="pause-card">
-      <div class="relic-kicker">PAUSED // 132 BPM 已凍結</div>
-      <h3>先喘口氣</h3>
-      <p class="calib-sub">點擊「繼續遊戲」後將有 2 拍節奏倒數與保護時間，安心接回節拍。</p>
+      <div class="relic-kicker">PAUSED // 已暫停</div>
+      <h3>先休息一下</h3>
+      <p class="calib-sub">按「繼續遊戲」後會有 2 拍倒數與短暫保護，放心接回節奏。</p>
       <div class="end-actions">
         <button class="end-btn pause-primary" id="pauseResumeBtn" type="button">▶ 繼續遊戲</button>
         <button class="end-btn" id="pauseComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
@@ -86,21 +87,21 @@
   </div>
 
   <!-- A/V Latency Calibration Modal -->
-  <div class="calib-modal" id="calibModal" role="dialog" aria-modal="true" aria-label="影音延遲校準">
+  <div class="calib-modal" id="calibModal" role="dialog" aria-modal="true" aria-label="聲音延遲校準">
     <div class="calib-card">
-      <div class="relic-kicker">RHYTHM CALIBRATION // 132 BPM</div>
-      <h3>影音延遲校準</h3>
-      <p class="calib-sub">若使用藍牙耳機或外接螢幕，可跟著 132 BPM 節拍點按下方圓環自動校正偏移量。</p>
+      <div class="relic-kicker">132 BPM 節拍校準</div>
+      <h3>聲音延遲校準</h3>
+      <p class="calib-sub">藍牙耳機或外接喇叭若有延遲，跟著滴答聲點圓環 4 下即可自動對齊；圓環縮放會即時反映目前設定。</p>
       <button class="calib-pulse" id="calibPulse" type="button">
-        <span id="calibTapBtn">跟著節拍點擊</span>
+        <span id="calibTapBtn">跟著聲音點擊</span>
       </button>
-      <div class="calib-tap-status" id="calibTapStatus" aria-live="polite">跟著 132 BPM 連點 6 下自動計算偏移量</div>
+      <div class="calib-tap-status" id="calibTapStatus" aria-live="polite">跟著 132 BPM 聲音點 4 下自動校準</div>
       <div class="calib-slider-row">
-        <button class="safe-btn" id="calibMinusBtn" type="button">-5ms</button>
+        <button class="safe-btn" id="calibMinusBtn" type="button">-10ms</button>
         <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" aria-label="影音延遲毫秒微調" />
-        <button class="safe-btn" id="calibPlusBtn" type="button">+5ms</button>
+        <button class="safe-btn" id="calibPlusBtn" type="button">+10ms</button>
       </div>
-      <div class="calib-readout">目前偏移：<strong id="calibValue" aria-live="polite">0 ms</strong></div>
+      <div class="calib-readout">目前延遲補償：<strong id="calibValue" aria-live="polite">0 ms</strong><br /><small style="opacity:0.72">聲音比畫面慢 → 往右 (+) ｜ 聲音比畫面快 → 往左 (-)</small></div>
       <div class="end-actions">
         <button class="end-btn" id="calibResetBtn" type="button">歸零 (0ms)</button>
         <button class="end-btn" id="calibCloseBtn" type="button">完成並儲存</button>
@@ -114,32 +115,32 @@
 
   <!-- 3-Second Transition Quote Banner -->
   <div class="act-banner" id="actBanner" role="status" aria-live="polite">
-    <div class="tag" id="bannerTag">ACT I</div>
-    <div class="quote" id="bannerQuote">主在喘息，眾生數錯字。</div>
+    <div class="tag" id="bannerTag">第一關</div>
+    <div class="quote" id="bannerQuote">跟著 132 BPM 節拍，按住吸能、放開爆破。</div>
   </div>
 
   <!-- Relic 3-Pick-1 Modal -->
-  <div class="relic-modal" id="relicModal" role="dialog" aria-modal="true" aria-label="選擇異端遺物">
-    <div class="relic-kicker" id="relicKicker">PHASE SHIFT // 異端遺物</div>
-    <h2 id="relicTitle">選擇一件掛載於 HUD 的異端遺物</h2>
+  <div class="relic-modal" id="relicModal" role="dialog" aria-modal="true" aria-label="選擇強化能力">
+    <div class="relic-kicker" id="relicKicker">能力強化 · 3 選 1</div>
+    <h2 id="relicTitle">選一個能力強化</h2>
     <div class="relic-grid" id="relicGrid"></div>
   </div>
 
   <!-- Victory / Defeat End Modal -->
   <div class="end-modal" id="endModal" role="dialog" aria-modal="true" aria-label="結算畫面">
     <div class="end-card" id="endCard">
-      <div class="end-title" id="endTitle">已弒神</div>
-      <div class="end-quote" id="endQuote">祂的句子斷了，現在輪你開口。</div>
+      <div class="end-title" id="endTitle">通關成功</div>
+      <div class="end-quote" id="endQuote">節奏完全掌握在你手裡！</div>
       <div class="end-stats">
-        <div class="stat-box"><span>異端總分</span><strong id="stScore">0</strong></div>
+        <div class="stat-box"><span>總分</span><strong id="stScore">0</strong></div>
         <div class="stat-box"><span>Perfect / 準度</span><strong id="stPerf">0</strong></div>
         <div class="stat-box"><span>通關時間</span><strong id="stTime">0:00</strong></div>
       </div>
       <div class="end-seed" id="endSeed"></div>
       <div class="end-actions">
-        <button class="end-btn" id="playAgainBtn" type="button">↺ 再來一局</button>
+        <button class="end-btn" id="playAgainBtn" type="button">↺ 再玩一局</button>
         <button class="end-btn" id="endTitleBtn" type="button">⌂ 返回主選單</button>
-        <button class="end-btn" id="creditsBtn" type="button" aria-expanded="false" aria-controls="creditsBox">★ 10代理製作名單</button>
+        <button class="end-btn" id="creditsBtn" type="button" aria-expanded="false" aria-controls="creditsBox">★ 製作團隊</button>
       </div>
       <ul class="credits-box" id="creditsBox">
         <li><b>1. 物理核心總監</b>：當動量、相位與噪音成為你的武器，每一幀碰撞都是對偽神的處決。</li>
