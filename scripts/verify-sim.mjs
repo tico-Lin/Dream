@@ -12,7 +12,7 @@ import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
-import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest } from "../src/platform/hud.js";
+import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest, formatModePbText } from "../src/platform/hud.js";
 import { InputController } from "../src/platform/input.js";
 
 // =========================================================================
@@ -1110,7 +1110,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.16.0"), "sw.js cache must bump to v1.16.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.18.0"), "sw.js cache must bump to v1.18.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1217,7 +1217,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.16.0", "package.json version must bump to 1.16.0");
+    assert.equal(pkgSrc.version, "1.18.0", "package.json version must bump to 1.18.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1313,4 +1313,182 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 15/15 v1.16 WORLD-SPACE CAUSAL LOCK (ACT2/PARRY) & ZERO-SPLICE PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.16 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 16. v1.17 Depth (Downbeat x1.25 + High-R Counter), 4/4 Groove, Plain UI & Mid-Run Calibration Fix
+// =========================================================================
+{
+  // 16a. Mid-game pause + setCalibrating(true) keeps clock ticking & playCalibClick audible, then restores pause cleanly
+  {
+    const prevAC = globalThis.AudioContext;
+    const oscs = [];
+    let suspendedCount = 0;
+    let fakeTime = 10.0;
+    class CalibMockAC {
+      constructor() { this.state = "running"; this.sampleRate = 44100; this.destination = {}; }
+      get currentTime() { return fakeTime; }
+      resume() { this.state = "running"; return Promise.resolve(); }
+      suspend() { this.state = "suspended"; suspendedCount++; return Promise.resolve(); }
+      createDynamicsCompressor() { return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} }; }
+      createGain() { return { gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} }, connect() {}, disconnect() {} }; }
+      createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+      createBufferSource() { return { buffer: null, connect() {}, start() {}, stop() {}, disconnect() {}, onended: null }; }
+      createBiquadFilter() { return { type: "bandpass", frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} }; }
+      createOscillator() {
+        const o = { type: "sine", frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, start() {}, stop() {}, disconnect() {}, onended: null };
+        oscs.push(o);
+        return o;
+      }
+    }
+    try {
+      globalThis.AudioContext = CalibMockAC;
+      const sc = new SoundClock();
+      sc.muted = false;
+      sc.unlock();
+      sc.pause();
+      assert.equal(sc.paused, true, "SoundClock paused mid-run");
+      const tFrozen = sc.now();
+      fakeTime += 0.5;
+      assert.equal(sc.now(), tFrozen, "Paused non-calibrating clock stays frozen");
+      const beforeMutedClick = oscs.length;
+      sc.playCalibClick(true);
+      assert.equal(oscs.length, beforeMutedClick, "Paused non-calibrating clock suppresses calib click");
+      sc.setCalibrating(true);
+      assert.equal(sc.ctx.state, "running", "setCalibrating(true) resumes AudioContext while sim stays paused");
+      const tCalib1 = sc.now();
+      fakeTime += 0.45;
+      assert.ok(sc.now() > tCalib1, "Calibrating clock advances live while paused");
+      sc.playCalibClick(true);
+      assert.equal(oscs.length, beforeMutedClick + 1, "playCalibClick fires while calibrating mid-run");
+      for (const o of oscs) o.onended?.();
+      const suspBeforeClose = suspendedCount;
+      sc.setCalibrating(false);
+      assert.ok(suspendedCount > suspBeforeClose, "setCalibrating(false) re-suspends AudioContext when still paused");
+    } finally {
+      globalThis.AudioContext = prevAC;
+    }
+  }
+
+  // 16b. Beat 1 Downbeat x1.25 Accent Bonus (higher damage + gold ring + downbeat float)
+  {
+    const simOff = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    simOff.startRun("arcade");
+    simOff.enterBoss();
+    simOff.setPointer(simOff.boss.x, simOff.boss.y);
+    simOff.pth.fill(0.5);
+    simOff.R = 0.70;
+    const hp0 = simOff.boss.hp;
+    simOff.blastCd = 0;
+    simOff.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01, isDownbeat: false });
+    const dmgNormal = hp0 - simOff.boss.hp;
+    assert.equal(simOff.lastDownbeatBonus, false, "Non-downbeat PERFECT must not trigger downbeat bonus");
+
+    const simDown = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    simDown.startRun("arcade");
+    simDown.enterBoss();
+    simDown.setPointer(simDown.boss.x, simDown.boss.y);
+    simDown.pth.fill(0.5);
+    simDown.R = 0.70;
+    const hp1 = simDown.boss.hp;
+    simDown.blastCd = 0;
+    simDown.rings.length = 0;
+    simDown.floats.length = 0;
+    simDown.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01, isDownbeat: true });
+    const dmgDown = hp1 - simDown.boss.hp;
+    assert.equal(simDown.lastDownbeatBonus, true, "Beat 1 PERFECT must set lastDownbeatBonus");
+    assert.ok(dmgDown > dmgNormal * 1.15, `Downbeat PERFECT dmg (${dmgDown}) must significantly exceed normal (${dmgNormal})`);
+    assert.ok(simDown.rings.length >= 2, "Downbeat PERFECT must emit extra golden resonance ring");
+    assert.ok(simDown.floats.some((f) => f.text.includes("重拍")), "Downbeat PERFECT must show 重拍 float");
+  }
+
+  // 16c. High-Energy Overdrive Counter-Barrage (preVentR >= 0.65 + PERFECT converts cleared bullets into Boss & ACT II damage)
+  {
+    const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim.startRun("arcade");
+    sim.enterBoss();
+    sim.setPointer(120, 120); // far from boss so direct blast misses boss
+    sim.R = 0.78;
+    sim.bullets.push(
+      { x: 140, y: 120, vx: 0, vy: 0, r: 6, color: "#FFD166" },
+      { x: 100, y: 130, vx: 0, vy: 0, r: 6, color: "#FFD166" },
+      { x: 120, y: 150, vx: 0, vy: 0, r: 6, color: "#FFD166" }
+    );
+    const hpBefore = sim.boss.hp;
+    sim.blastCd = 0;
+    sim.floats.length = 0;
+    sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01, isDownbeat: false });
+    assert.equal(sim.lastCounterHits, 3, "High-R PERFECT must convert all 3 cleared bullets into counter hits");
+    assert.equal(sim.boss.hp, hpBefore - 66, "3 counter hits must deal 3 * 22 = 66 direct Boss damage");
+    assert.ok(sim.floats.some((f) => f.text.includes("反擊 ×3")), "High-R counter must emit ⚡ 反擊 ×3 float");
+
+    // Low-R PERFECT clears bullets without triggering Overdrive counter-barrage
+    sim.R = 0.40;
+    sim.bullets.push({ x: 130, y: 120, vx: 0, vy: 0, r: 6, color: "#FFD166" });
+    const hpLowBefore = sim.boss.hp;
+    sim.blastCd = 0;
+    sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01, isDownbeat: false });
+    assert.equal(sim.lastCounterHits, 0, "Low-R (<0.65) PERFECT must not trigger Overdrive counter-barrage");
+    assert.equal(sim.boss.hp, hpLowBefore, "Low-R bullet clear must not deal remote counter damage");
+  }
+
+  // 16d. Static contracts for compensated calibration preview, plain UI, and 4/4 backbeat snare
+  {
+    const html16 = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const main16 = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+    const sound16 = fs.readFileSync(new URL("../src/audio/sound-clock.js", import.meta.url), "utf8");
+    assert.ok(html16.includes("-10ms") && html16.includes("+10ms") && html16.includes("聲音比畫面慢"), "index.html must include ergonomic ±10ms buttons and direction legend");
+    assert.ok(main16.includes("sound.setCalibrating(") && main16.includes("hud.updateCalibrationPulse(compBp.frac"), "main.js must wire setCalibrating and compensated calibration visual preview");
+    assert.ok(sound16.includes("isBackbeat") && sound16.includes("bandpass"), "sound-clock.js must synthesize crisp 4/4 backbeat snare-snap on Beats 2 & 4");
+  }
+
+  console.log("[verify-sim] 16/16 v1.17 DEPTH (DOWNBEAT + COUNTER), 4/4 GROOVE, PLAIN UI & CALIBRATION PASS");
+}
+
+// =========================================================================
+// 17. v1.18 Quiet Title-Screen Mode Personal Best (Zero-Clutter Retention)
+// =========================================================================
+{
+  const prevLS = globalThis.localStorage;
+  try {
+    // 17a. Empty / SecurityError / invalid mode safely returns empty string (hidden)
+    globalThis.localStorage = {
+      getItem() { throw new Error("SecurityError"); },
+      setItem() { throw new Error("SecurityError"); },
+    };
+    assert.equal(formatModePbText("arcade"), "", "SecurityError must hide PB line cleanly");
+    assert.equal(formatModePbText("unknown_mode", { unknown_mode: 999 }), "★ 最高紀錄：999 分");
+    assert.equal(formatModePbText("arcade", { arcade: 0 }), "", "Zero PB must stay hidden");
+    assert.equal(formatModePbText("arcade", { arcade: NaN }), "", "NaN PB must stay hidden");
+
+    // 17b. Per-mode PB switching & post-run immediate refresh across all 4 modes
+    const store = {};
+    globalThis.localStorage = {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+    };
+    assert.equal(formatModePbText("arcade"), "", "Fresh mode has no PB text");
+    recordPersonalBest("arcade", 1250);
+    recordPersonalBest("rhythm", 2400);
+    recordPersonalBest("roguelite", 880);
+    assert.equal(formatModePbText("arcade"), "★ 最高紀錄：1,250 分", "Arcade PB formatted cleanly");
+    assert.equal(formatModePbText("rhythm"), "★ 最高紀錄：2,400 分", "Rhythm PB formatted cleanly");
+    assert.equal(formatModePbText("roguelite"), "★ 最高紀錄：880 分", "Roguelite PB formatted cleanly");
+    assert.equal(formatModePbText("hallucination"), "", "Unplayed mode remains hidden");
+    recordPersonalBest("hallucination", 3100);
+    assert.equal(formatModePbText("hallucination"), "★ 最高紀錄：3,100 分", "Post-run PB refreshes immediately");
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+  }
+
+  // 17c. Static contracts: #modePb element, _syncModePb hook, zero new storage keys
+  {
+    const html17 = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const hud17 = fs.readFileSync(new URL("../src/platform/hud.js", import.meta.url), "utf8");
+    assert.ok(html17.includes('id="modePb"'), "index.html must expose #modePb element");
+    assert.ok(hud17.includes("_syncModePb(") && hud17.includes("formatModePbText("), "hud.js must wire _syncModePb via formatModePbText");
+  }
+
+  console.log("[verify-sim] 17/17 v1.18 QUIET TITLE-SCREEN MODE PB & RETENTION PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.18 FULL SUITE VERIFIED HEADLESSLY!");
