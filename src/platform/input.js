@@ -14,11 +14,12 @@ export class InputController {
    * @param {(down: boolean) => void} options.onTether
    * @param {() => void} options.onBlast
    */
-  constructor({ canvas, onMove, onTether, onBlast }) {
+  constructor({ canvas, onMove, onTether, onBlast, onTogglePause }) {
     this.canvas = canvas;
     this.onMove = onMove;
     this.onTether = onTether;
     this.onBlast = onBlast;
+    this.onTogglePause = onTogglePause;
     this.activePointerId = null;
     this.primaryHeld = false;
     this._bound = {};
@@ -38,7 +39,7 @@ export class InputController {
       target &&
         target.closest &&
         target.closest(
-          "button, input, .safe-controls, .overlay:not(.hidden), .relic-modal.open, .end-modal.open, .calib-modal.open"
+          "button, input, .safe-controls, .overlay:not(.hidden), .relic-modal.open, .end-modal.open, .calib-modal.open, .pause-modal.open"
         )
     );
   }
@@ -108,6 +109,11 @@ export class InputController {
     this._bound.contextmenu = (e) => e.preventDefault();
 
     this._bound.keydown = (e) => {
+      if ((e.code === "Escape" || e.code === "KeyP") && !e.repeat) {
+        e.preventDefault();
+        this.onTogglePause?.();
+        return;
+      }
       if (e.code === "Space" && !e.repeat) {
         e.preventDefault();
         this.onBlast();

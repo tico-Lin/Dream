@@ -470,6 +470,29 @@ export class CanvasRenderer {
     });
     ctx.globalAlpha = 1;
 
+    // v1.6 2-Beat Visual Resume Countdown (aligned to 132 BPM, zero-jump recovery)
+    if (sim.isPlaying() && !sim.paused && sim.resumeCountdown > 0) {
+      const beatNum = Math.min(2, Math.max(1, Math.ceil(sim.resumeCountdown / 0.454545)));
+      const subFrac = (sim.resumeCountdown % 0.454545) / 0.454545;
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 8, 12, 0.36)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "#00FFD1";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 46 + subFrac * 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#F8FFFF";
+      ctx.font = "bold 46px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(beatNum), cx, cy - 4);
+      ctx.fillStyle = "#FFE8A3";
+      ctx.font = "13px ui-monospace, monospace";
+      ctx.fillText("準備接拍 · 132 BPM", cx, cy + 36);
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 }

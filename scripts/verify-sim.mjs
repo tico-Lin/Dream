@@ -207,4 +207,71 @@ import { GameSimulation } from "../src/core/simulation.js";
   console.log("[verify-sim] 4/4 HALLUCINATION (HERESY-∞) PASS");
 }
 
-console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES + v1.5 CORE FEEL VERIFIED HEADLESSLY!");
+// =========================================================================
+// 5. v1.6 All-Ages Pause, Auto-Pause & 2-Beat Resume Protection
+// =========================================================================
+{
+  const events = [];
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade", onEvent: (e) => events.push(e) });
+  // Non-playing state must ignore setPaused
+  assert.equal(sim.setPaused(true), false);
+  assert.equal(sim.paused, false);
+
+  sim.startRun("arcade");
+  sim.enterBoss();
+  sim.damageBoss(1700);
+  sim.damageBoss(1600); // triggers Phase 3 0.5s devour telegraph
+  sim.bullets.push({ x: 300, y: 300, vx: 120, vy: 40, r: 6, color: "#FFD166" });
+  sim.hitstop = 0.05;
+  sim.invuln = 0.4;
+
+  assert.equal(sim.setPaused(true), true);
+  assert.equal(sim.paused, true);
+  assert.equal(sim.tetherDown, false);
+
+  const runTime0 = sim.runTime;
+  const hp0 = sim.hp;
+  const bossHp0 = sim.boss.hp;
+  const px0 = Float32Array.from(sim.px);
+  const py0 = Float32Array.from(sim.py);
+  const bullets0 = JSON.stringify(sim.bullets);
+  const r0 = sim.R;
+  const telegraph0 = sim.boss.devourTelegraphTimer;
+  const invuln0 = sim.invuln;
+  const hitstop0 = sim.hitstop;
+
+  for (let f = 0; f < 60; f++) sim.step(FIXED_DT);
+  sim.onBeatTick(10);
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.0, signedSec: 0.0 }), null, "Paused blast must return null");
+
+  assert.equal(sim.runTime, runTime0, "runTime must freeze while paused");
+  assert.equal(sim.hp, hp0, "hp must freeze while paused");
+  assert.equal(sim.boss.hp, bossHp0, "boss.hp must freeze while paused");
+  assert.deepEqual(sim.px, px0, "px must freeze while paused");
+  assert.deepEqual(sim.py, py0, "py must freeze while paused");
+  assert.equal(JSON.stringify(sim.bullets), bullets0, "bullets must freeze & onBeatTick must not spawn while paused");
+  assert.equal(sim.R, r0, "R must freeze while paused");
+  assert.equal(sim.boss.devourTelegraphTimer, telegraph0, "devourTelegraphTimer must freeze while paused");
+  assert.equal(sim.invuln, invuln0, "invuln must not drain while paused");
+  assert.equal(sim.hitstop, hitstop0, "hitstop must not drain while paused");
+
+  // Resume: enters 2-beat countdown + grants >= 1.0s invuln protection
+  assert.equal(sim.setPaused(false), false);
+  assert.equal(sim.paused, false);
+  assert.ok(sim.resumeCountdown > 0.85, "Resume must start 2-beat countdown");
+  assert.ok(sim.invuln >= 1.0, "Resume must grant at least 1.0s invuln protection");
+  assert.equal(sim.triggerBeatBlast({ distSec: 0.0, signedSec: 0.0 }), null, "Countdown must block Pause Buffering blast");
+
+  // Step through 2-beat countdown (~55 frames at 60Hz)
+  for (let f = 0; f < 56; f++) sim.step(FIXED_DT);
+  assert.equal(sim.resumeCountdown, 0, "2-beat countdown must finish cleanly");
+  sim.hitstop = 0;
+  const rtBefore = sim.runTime;
+  sim.step(FIXED_DT);
+  assert.ok(Math.abs((sim.runTime - rtBefore) - FIXED_DT) < 1e-6, "First resumed step must advance exactly 1 FIXED_DT");
+  assert.ok(events.some((e) => e.type === "pause_changed" && e.paused === true));
+  assert.ok(events.some((e) => e.type === "pause_changed" && e.paused === false));
+  console.log("[verify-sim] 5/5 ALL-AGES PAUSE, AUTO-PAUSE & RESUME PROTECTION PASS");
+}
+
+console.log("[verify-sim] ALL 4 PLUGGABLE RULE MODULES + v1.5 CORE FEEL + v1.6 ALL-AGES PAUSE VERIFIED HEADLESSLY!");

@@ -28,6 +28,16 @@ const sim = new GameSimulation({
       case "run_started":
         hud?.onRunStarted(evt.mode?.id);
         break;
+      case "pause_changed":
+        if (evt.paused) {
+          sound.pause();
+        } else {
+          sound.resume();
+          acc = 0;
+          lastTs = performance.now();
+        }
+        hud?.setPauseOpen(evt.paused);
+        break;
       case "hud_dirty":
         hud?.renderFull(sim);
         break;
@@ -105,7 +115,15 @@ hud = new HudController({
     return Math.round(rawPhase.signedSec * 1000);
   },
   onTriggerTimeDebt() {
-    if (sim.isPlaying()) sim.triggerTimeDebt();
+    if (sim.isPlaying() && !sim.paused) sim.triggerTimeDebt();
+  },
+  onTogglePause() {
+    if (hud?.isCalibrating || !sim.isPlaying()) return;
+    sim.setPaused(!sim.paused);
+  },
+  onResume() {
+    if (!sim.isPlaying() || !sim.paused) return;
+    sim.setPaused(false);
   },
 });
 
@@ -124,10 +142,26 @@ new InputController({
     sim.setTether(down);
   },
   onBlast() {
-    if (hud?.isCalibrating) return;
+    if (hud?.isCalibrating || sim.paused) return;
     sound.unlock();
     sim.triggerBeatBlast(sound.beatPhase());
   },
+  onTogglePause() {
+    if (hud?.isCalibrating || !sim.isPlaying()) return;
+    sim.setPaused(!sim.paused);
+  },
+});
+
+// v1.6 All-Ages Auto-Pause on tab switch / phone call / window blur
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && sim.isPlaying() && !sim.paused) {
+    sim.setPaused(true);
+  }
+});
+window.addEventListener("blur", () => {
+  if (sim.isPlaying() && !sim.paused) {
+    sim.setPaused(true);
+  }
 });
 
 // Mobile gyro / accelerometer micro-tremor input for Hallucination Mode (#9)
@@ -183,16 +217,20 @@ function loop(ts) {
   }
 
   const bp = sound.beatPhase();
-  if (!hud?.isCalibrating && bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
-    sound.lastBeatIndex = bp.index;
-    sim.onBeatTick(bp.index);
-  }
-
-  while (acc >= FIXED_DT) {
-    if (!hud?.isCalibrating) {
-      sim.step(FIXED_DT);
+  if (sim.paused) {
+    acc = 0;
+  } else {
+    if (!hud?.isCalibrating && bp.index !== sound.lastBeatIndex && sim.isPlaying()) {
+      sound.lastBeatIndex = bp.index;
+      sim.onBeatTick(bp.index);
     }
-    acc -= FIXED_DT;
+
+    while (acc >= FIXED_DT) {
+      if (!hud?.isCalibrating) {
+        sim.step(FIXED_DT);
+      }
+      acc -= FIXED_DT;
+    }
   }
 
   renderer.render(sim, bp);

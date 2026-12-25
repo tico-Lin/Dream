@@ -124,6 +124,8 @@ export class GameSimulation {
       type: "pull",
     };
 
+    this.paused = false;
+    this.resumeCountdown = 0;
     this.execTimer = 0;
     this.execTargets = [];
     this._pendingNextState = null;
@@ -166,6 +168,26 @@ export class GameSimulation {
 
   isPlaying() {
     return this.state === "ACT1" || this.state === "ACT2" || this.state === "BOSS";
+  }
+
+  setPaused(paused) {
+    if (!this.isPlaying()) return false;
+    const next = Boolean(paused);
+    if (next) {
+      if (this.paused) return true;
+      this.paused = true;
+      this.resumeCountdown = 0;
+      this.tetherDown = false;
+      this.emit("pause_changed", { paused: true });
+      return true;
+    }
+    if (!this.paused) return false;
+    this.paused = false;
+    this.tetherDown = false;
+    this.resumeCountdown = BEAT_S * 2;
+    this.invuln = Math.max(this.invuln, 1.2);
+    this.emit("pause_changed", { paused: false, countdownSec: this.resumeCountdown });
+    return false;
   }
 
   hasRelic(id) {
@@ -321,6 +343,8 @@ export class GameSimulation {
     this.bossParry.active = false;
     this.bossParry.timer = 0;
     this.bossParry.pipsRemaining = 0;
+    this.paused = false;
+    this.resumeCountdown = 0;
     this._pendingNextState = null;
 
     this.rules.onRunStart(this);
@@ -509,6 +533,8 @@ export class GameSimulation {
 
   finishGame(won) {
     this.state = won ? "WIN" : "LOSE";
+    this.paused = false;
+    this.resumeCountdown = 0;
     this.tetherDown = false;
     this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
@@ -538,7 +564,7 @@ export class GameSimulation {
    */
   triggerBeatBlast(beatPhase) {
     const phys = this.getPhysicsParams();
-    if (!this.isPlaying() || this.blastCd > 0) return null;
+    if (!this.isPlaying() || this.paused || this.resumeCountdown > 0 || this.blastCd > 0) return null;
     this.blastCd = phys.blastCd;
     this.aiRightCount++;
 
@@ -762,6 +788,7 @@ export class GameSimulation {
   // =========================================================================
 
   onBeatTick(beatIdx) {
+    if (this.paused || this.resumeCountdown > 0) return;
     this.emit("sound", {
       name: "beat",
       act: this.state === "ACT2" ? 2 : 1,
@@ -871,6 +898,11 @@ export class GameSimulation {
   // =========================================================================
 
   step(dt) {
+    if (this.paused) return;
+    if (this.resumeCountdown > 0) {
+      this.resumeCountdown = Math.max(0, this.resumeCountdown - dt);
+      return;
+    }
     if (this.hitstop > 0) {
       this.hitstop = Math.max(0, this.hitstop - dt);
       return;

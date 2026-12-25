@@ -17,6 +17,8 @@ export class SoundClock {
     this.ostSource = null;
 
     this.muted = false;
+    this.paused = false;
+    this._pausedAt = null;
     this.clockOff = null;
     this.t0 = performance.now() / 1000;
     this.lastBeatIndex = -1;
@@ -114,6 +116,9 @@ export class SoundClock {
   }
 
   now() {
+    if (this.paused && this._pausedAt !== null) {
+      return this._pausedAt;
+    }
     const pNow = performance.now() / 1000;
     if (this.ctx && this.ctx.state === "running") {
       if (this.clockOff === null) {
@@ -124,7 +129,37 @@ export class SoundClock {
     return pNow;
   }
 
+  pause() {
+    if (this.paused) return;
+    this._pausedAt = this.now();
+    this.paused = true;
+    if (this.ctx && this.ctx.state === "running") {
+      try {
+        this.ctx.suspend();
+      } catch {
+        // Fallback to scalar freeze if suspend is unavailable
+      }
+    }
+  }
+
+  resume() {
+    if (!this.paused) return;
+    const pausedAt = this._pausedAt;
+    this.paused = false;
+    this._pausedAt = null;
+    this.clockOff = null;
+    this.unlock();
+    const resumedNow = this.now();
+    if (pausedAt !== null) {
+      this.t0 += Math.max(0, resumedNow - pausedAt);
+    }
+    this.lastBeatIndex = this.beatPhase().index;
+  }
+
   resetOrigin() {
+    this.paused = false;
+    this._pausedAt = null;
+    this.clockOff = null;
     this.t0 = this.now();
     this.lastBeatIndex = -1;
     if (this.ostBuffer) this.startOstLoop();

@@ -142,17 +142,21 @@ body.show-cursor #game {
 
 .safe-controls {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   pointer-events: auto;
   flex-shrink: 0;
 }
 
 .safe-btn {
-  background: rgba(12, 12, 16, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 12, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   color: var(--text);
-  padding: 6px 11px;
-  min-height: 36px;
+  padding: 8px 13px;
+  min-height: 44px;
+  min-width: 44px;
   border-radius: 999px;
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -674,19 +678,73 @@ body.show-cursor #game {
 .credits-box li { margin-bottom: 6px; list-style: none; }
 .credits-box b { color: #00FFD1; }
 
+/* Minimal All-Ages Pause Overlay */
+.pause-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: calc(18px + var(--safe-top)) calc(18px + var(--safe-right)) calc(18px + var(--safe-bottom)) calc(18px + var(--safe-left));
+  background: rgba(6, 8, 12, 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.pause-modal.open { display: flex; }
+
+.pause-card {
+  width: min(400px, 100%);
+  background: rgba(14, 16, 22, 0.96);
+  border: 1.5px solid rgba(0, 255, 209, 0.5);
+  border-radius: 16px;
+  padding: 26px 22px;
+  text-align: center;
+}
+
+.pause-card h3 {
+  font-size: 24px;
+  letter-spacing: 0.14em;
+  color: #FFF2C9;
+  margin-bottom: 10px;
+}
+
+.pause-primary {
+  border-color: #00FFD1 !important;
+  background: rgba(0, 255, 209, 0.18) !important;
+  color: #F8FFFF !important;
+  min-height: 44px;
+}
+
 @media (max-width: 640px) {
   .hud-chip {
     padding: 5px 9px;
     font-size: 12px;
   }
   .safe-btn {
-    padding: 5px 9px;
+    padding: 6px 11px;
+    min-height: 44px;
+    min-width: 44px;
     font-size: 11px;
   }
   .hud-bottom {
     font-size: 11px;
     gap: 8px;
     padding: 5px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-logo,
+  .devour-telegraph {
+    animation: none !important;
+  }
+  .overlay,
+  .act-banner,
+  .hud-chip,
+  .fake-tremor-pill {
+    transition: none !important;
   }
 }
 

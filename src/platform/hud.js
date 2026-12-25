@@ -16,6 +16,8 @@ export class HudController {
     onCalibrationToggle,
     onCalibrationTap,
     onTriggerTimeDebt,
+    onTogglePause,
+    onResume,
   }) {
     this.selectedModeId = initialModeId;
     this.onSelectMode = onSelectMode;
@@ -26,6 +28,8 @@ export class HudController {
     this.onCalibrationToggle = onCalibrationToggle;
     this.onCalibrationTap = onCalibrationTap;
     this.onTriggerTimeDebt = onTriggerTimeDebt;
+    this.onTogglePause = onTogglePause;
+    this.onResume = onResume;
 
     this.el = {
       heartsWrap: document.getElementById("heartsWrap"),
@@ -59,6 +63,8 @@ export class HudController {
       endSeed: document.getElementById("endSeed"),
       muteBtn: document.getElementById("muteBtn"),
       debtBtn: document.getElementById("debtBtn"),
+      pauseBtn: document.getElementById("pauseBtn"),
+      pauseModal: document.getElementById("pauseModal"),
       calibBtn: document.getElementById("calibBtn"),
       calibModal: document.getElementById("calibModal"),
       calibSlider: document.getElementById("calibSlider"),
@@ -113,7 +119,12 @@ export class HudController {
   _bindButtons() {
     document.getElementById("startBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
     document.getElementById("playAgainBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
-    document.getElementById("restartBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
+    document.getElementById("pauseRestartBtn")?.addEventListener("click", () => {
+      this.setPauseOpen(false);
+      this.onStart(this.selectedModeId);
+    });
+    this.el.pauseBtn?.addEventListener("click", () => this.onTogglePause?.());
+    document.getElementById("pauseResumeBtn")?.addEventListener("click", () => this.onResume?.());
 
     this.el.muteBtn.addEventListener("click", () => {
       const muted = this.onToggleMute();
@@ -190,13 +201,30 @@ export class HudController {
     }
   }
 
+  setPauseOpen(paused) {
+    const isPaused = Boolean(paused);
+    this.el.pauseModal?.classList.toggle("open", isPaused);
+    if (this.el.pauseBtn) {
+      this.el.pauseBtn.textContent = isPaused ? "▶ 繼續" : "⏸ 暫停";
+    }
+    if (isPaused) {
+      document.body.classList.add("show-cursor");
+    } else if (!this.isCalibrating) {
+      document.body.classList.remove("show-cursor");
+    }
+  }
+
   onRunStarted(modeId) {
     document.body.classList.remove("show-cursor");
     this.el.titleOverlay.classList.add("hidden");
     this.el.endModal.classList.remove("open");
     this.el.relicModal.classList.remove("open");
+    this.setPauseOpen(false);
     this.setCalibrationOpen(false);
     this.el.hudBottom.classList.remove("hidden");
+    if (this.el.pauseBtn) {
+      this.el.pauseBtn.style.display = "inline-flex";
+    }
     if (this.el.debtBtn) {
       this.el.debtBtn.style.display = modeId === "hallucination" ? "inline-flex" : "none";
     }
@@ -321,6 +349,8 @@ export class HudController {
     this.el.stTime.textContent = `${mins}:${secs}`;
     this.el.endSeed.textContent = `${modeName} // 132-BIT SEED #${seed}`;
     if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
+    if (this.el.pauseBtn) this.el.pauseBtn.style.display = "none";
+    this.setPauseOpen(false);
     this.clearHallucinationUI();
     this.el.endModal.classList.add("open");
   }

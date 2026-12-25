@@ -29,7 +29,7 @@
       <button class="safe-btn" id="debtBtn" type="button" style="display:none; border-color:#FFD166; color:#FFD166;">⏳ 借拍</button>
       <button class="safe-btn" id="calibBtn" type="button">🎛 校準</button>
       <button class="safe-btn" id="muteBtn" type="button">🔊 132 BPM</button>
-      <button class="safe-btn" id="restartBtn" type="button">↺ 重來</button>
+      <button class="safe-btn" id="pauseBtn" type="button" style="display:none;">⏸ 暫停</button>
     </div>
   </header>
 
@@ -66,6 +66,19 @@
       <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準（藍牙耳機適用）</button>
     </div>
     <div class="title-hint">統一單鍵手感：按住牽引聚氣 (R)、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
+  </div>
+
+  <!-- Minimal All-Ages Pause Overlay (Prevents Accidental Restart & Tab-Switch Deaths) -->
+  <div class="pause-modal" id="pauseModal" role="dialog" aria-modal="true" aria-label="遊戲已暫停">
+    <div class="pause-card">
+      <div class="relic-kicker">PAUSED // 132 BPM 已凍結</div>
+      <h3>先喘口氣</h3>
+      <p class="calib-sub">點擊「繼續遊戲」後將有 2 拍節奏倒數與保護時間，安心接回節拍。</p>
+      <div class="end-actions">
+        <button class="end-btn pause-primary" id="pauseResumeBtn" type="button">▶ 繼續遊戲</button>
+        <button class="end-btn" id="pauseRestartBtn" type="button">↺ 重新開始</button>
+      </div>
+    </div>
   </div>
 
   <!-- A/V Latency Calibration Modal -->
