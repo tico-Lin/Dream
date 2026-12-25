@@ -9,7 +9,7 @@ export const ArcadeRuleModule = {
   id: "arcade",
   name: "無練街機",
   shortTag: "ARCADE",
-  subtitle: "3 分鐘極速攻防 · 標準節拍判定 · 三幕頭目戰",
+  subtitle: "3 分鐘快節奏闖關 · 標準判定 · 三階段頭目戰",
   allowsRelics: true,
   showCalibrationByDefault: false,
 
@@ -56,7 +56,7 @@ export const ArcadeRuleModule = {
   onBeatBlast(sim, grade) {
     if (grade === "PERFECT" && sim.streak > 0 && sim.streak % 3 === 0 && sim.hp < sim.maxHp) {
       sim.hp++;
-      sim.addFloat(sim.mx, sim.my - 48, "♥ 聖心回復 +1", "#FF6B8A", 14);
+      sim.addFloat(sim.mx, sim.my - 48, "♥ 生命回復 +1", "#FF6B8A", 14);
     }
   },
 

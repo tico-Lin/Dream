@@ -8,7 +8,7 @@ export const RhythmRuleModule = {
   id: "rhythm",
   name: "音遊大師",
   shortTag: "RHYTHM",
-  subtitle: "零遺物純技術公平 · ±38ms 嚴格判定 · 準度與延遲校準",
+  subtitle: "無強化純技術場 · ±38ms 嚴格判定 · 即時準度統計",
   allowsRelics: false,
   showCalibrationByDefault: true,
 

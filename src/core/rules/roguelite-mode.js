@@ -10,32 +10,32 @@ export const ROGUELITE_RELICS = Object.freeze([
   {
     id: "zero_damp",
     tag: "❄零阻尼",
-    desc: "【改寫邊界】阻尼降至 0.992、撞牆彈性 0.94；【代價】粒子極難剎車減速。",
+    desc: "【強化】粒子幾乎不減速、撞牆超強反彈；【代價】不容易停下來。",
   },
   {
     id: "anti_grav",
     tag: "⟲反重力",
-    desc: "【改寫邊界】培養皿中心改為外推斥力場；【代價】自身引力環縮至 115px。",
+    desc: "【強化】畫面中心改為向外彈射粒子；【代價】吸引範圍稍微縮小。",
   },
   {
     id: "blood_tempo",
     tag: "🩸血拍契",
-    desc: "【改寫邊界】PERFECT 爆破傷害 ×2.2；【代價】最大聖心鎖定為 3 且禁用連拍回血。",
+    desc: "【強化】PERFECT 爆破傷害 ×2.2；【代價】生命上限降為 3 且不能連拍回血。",
   },
   {
     id: "echo_chain",
     tag: "⛓連鎖響",
-    desc: "【改寫邊界】高速粒子撞牆自動釋放回響波傷敵；【代價】反拍冷卻延長至 0.22s。",
+    desc: "【強化】高速粒子撞牆會放出震波傷敵；【代價】爆破冷卻稍微變長。",
   },
   {
     id: "glass_sync",
     tag: "◈玻璃調",
-    desc: "【改寫邊界】R > 0.72 時全傷害 ×1.8；【代價】同調過載衝擊門檻降至 R ≥ 0.90。",
+    desc: "【強化】高能量（>72%）時傷害 ×1.8；【代價】能量達到 90% 就會過載。",
   },
   {
     id: "devour_overdrive",
     tag: "🦷噬界載",
-    desc: "【改寫邊界】UI 裝甲碎片撞擊頭目傷害 ×2.0；【代價】頭目彈幕速度提升 1.25×。",
+    desc: "【強化】介面碎片撞擊頭目傷害 ×2.0；【代價】頭目彈幕速度變快 1.25×。",
   },
 ]);
 
@@ -64,7 +64,7 @@ export const RogueliteRuleModule = {
   id: "roguelite",
   name: "輪迴肉鴿",
   shortTag: "ROGUELITE",
-  subtitle: "改寫物理邊界 × 等價代價 × 遺物乘法聯動 · 無盡輪迴",
+  subtitle: "高風險高回報能力組合 · 連攜加成 · 無盡挑戰",
   allowsRelics: true,
   showCalibrationByDefault: false,
 
@@ -150,7 +150,7 @@ export const RogueliteRuleModule = {
       sim.hp < sim.maxHp
     ) {
       sim.hp++;
-      sim.addFloat(sim.mx, sim.my - 48, "♥ 聖心回復 +1", "#FF6B8A", 14);
+      sim.addFloat(sim.mx, sim.my - 48, "♥ 生命回復 +1", "#FF6B8A", 14);
     }
   },
 
@@ -215,8 +215,8 @@ export const RogueliteRuleModule = {
     sim.emit("devour_telegraph", { active: false });
     sim.emit("devour_ui", { devoured: false });
     sim.emit("banner", {
-      tag: `LOOP ${sim.loopCount} // 輪迴升階`,
-      quote: `偽神重鑄（HP ${sim.boss.maxHp}），挑選下一件異端遺物！`,
+      tag: `第 ${sim.loopCount} 輪 · 難度升級`,
+      quote: `頭目強化回歸（血量 ${sim.boss.maxHp}），選一個新能力迎戰！`,
     });
     const owned = new Set(sim.relics.map((r) => r.id));
     const remaining = ROGUELITE_RELICS.filter((r) => !owned.has(r.id));

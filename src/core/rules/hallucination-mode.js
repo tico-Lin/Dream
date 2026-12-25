@@ -23,7 +23,7 @@ export const HallucinationRuleModule = {
   id: "hallucination",
   name: "夢魘幻覺",
   shortTag: "HERESY-∞",
-  subtitle: "微抖測謊 · 4拍幻肢代打 · 遞迴深淵 · 時間欠條（建議戴耳機）",
+  subtitle: "手抖測謊 · 4 拍幻影重播 · 畫面扭曲 · 借拍反擊（建議戴耳機）",
   allowsRelics: false,
   showCalibrationByDefault: false,
 
