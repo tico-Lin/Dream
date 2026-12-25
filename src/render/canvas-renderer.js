@@ -11,6 +11,17 @@ const TARGET_DASH = [4, 4];
 const DEVOUR_DASH = [8, 6];
 const SHARD_DASH = [6, 5];
 const EMPTY_DASH = [];
+const CURSOR_RING_DESKTOP = Object.freeze({ ringMin: 11, ringSpan: 44, rArcRadius: 18, cueOffset: 33 });
+const CURSOR_RING_TOUCH = Object.freeze({ ringMin: 24, ringSpan: 52, rArcRadius: 33, cueOffset: 51 });
+
+/**
+ * Zero-GC SSOT cursor geometry for desktop and touch.
+ * Guarantees clear radial separation between the 6-8px core, inner dashed beat target ring,
+ * outer solid R-as-Ammo energy arc, and overload release cue.
+ */
+export function getCursorRingMetrics(touchInput) {
+  return touchInput ? CURSOR_RING_TOUCH : CURSOR_RING_DESKTOP;
+}
 
 export class CanvasRenderer {
   /**
@@ -529,9 +540,8 @@ export class CanvasRenderer {
       ctx.arc(sim.mx, sim.my, haloR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // v1.7/v1.9 Honest mode-synced sweet-spot target ring + shrinking beat ring (eye-safe flash)
-      const ringMin = this.touchInput ? 24 : 10;
-      const ringSpan = this.touchInput ? 52 : 44;
+      // v1.7/v1.9/v1.20 Honest mode-synced sweet-spot target ring + separated R-arc geometry (zero-GC)
+      const { ringMin, ringSpan, rArcRadius, cueOffset } = getCursorRingMetrics(this.touchInput);
       const perfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
       const inPerfect = bp.distSec <= perfectWin;
       const lockColor = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
@@ -570,27 +580,33 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      // v1.5/v1.7/v1.11/v1.17 R-as-Ammo arc gauge (gold highlight in >=0.65 Overdrive counter sweet spot)
-      const rArcRadius = this.touchInput ? 24 : 15;
+      // v1.5/v1.7/v1.11/v1.17/v1.20 Separated solid R-as-Ammo arc gauge (zero double-dash collision)
       const inOverdrive = sim.R >= 0.65 && !sim.overSyncWarning;
       ctx.save();
-      if (sim.overSyncWarning) ctx.setLineDash(TARGET_DASH);
+      ctx.lineCap = "round";
+      if (sim.overSyncWarning) {
+        // Subtle solid outer warning halo (colorblind-friendly & eye-safe, zero dash conflict with ringMin)
+        ctx.strokeStyle = c.softBossFlash ? "rgba(255, 138, 101, 0.45)" : "rgba(255, 42, 74, 0.45)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(sim.mx, sim.my, rArcRadius + 3.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.strokeStyle = sim.overSyncWarning
         ? c.softBossFlash ? "#FF8A65" : "#FF2A4A"
         : inOverdrive
         ? "#FFD166"
         : "rgba(0, 255, 209, 0.5)";
-      ctx.lineWidth = sim.overSyncWarning ? 3 : inOverdrive ? 2.6 : 2;
+      ctx.lineWidth = sim.overSyncWarning ? 3.2 : inOverdrive ? 2.6 : 2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, rArcRadius, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash(EMPTY_DASH);
       if (sim.overSyncWarning) {
         ctx.font = "bold 12px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.fillStyle = c.softBossFlash ? "#FFE8A3" : "#FF8FA3";
         const cueX = Math.max(48, Math.min(W - 48, sim.mx));
-        const cueY = Math.max(64, sim.my - ringMin - 16);
+        const cueY = Math.max(64, sim.my - cueOffset);
         ctx.fillText("放開洩壓！", cueX, cueY);
       }
       ctx.restore();
