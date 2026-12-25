@@ -1,0 +1,307 @@
+/**
+ * Drift-free 132 BPM WebAudio Clock + Procedural Synth + Hybrid OST Bus.
+ * Supports A/V latency offset calibration and future 132 BPM AudioBuffer OST ducking (-6 dB).
+ */
+
+import { BEAT_S } from "../core/constants.js";
+
+const OFFSET_STORAGE_KEY = "dream_av_offset_ms";
+
+export class SoundClock {
+  constructor() {
+    this.ctx = null;
+    this.limiter = null;
+    this.master = null;
+    this.ostGain = null;
+    this.ostBuffer = null;
+    this.ostSource = null;
+
+    this.muted = false;
+    this.clockOff = null;
+    this.t0 = performance.now() / 1000;
+    this.lastBeatIndex = -1;
+    this.activeVoices = 0;
+    this.maxVoices = 8;
+
+    // User A/V latency calibration in seconds (positive = audio delayed, e.g. Bluetooth)
+    this.avOffsetSec = this._loadOffsetMs() / 1000;
+  }
+
+  _loadOffsetMs() {
+    try {
+      const raw = globalThis.localStorage?.getItem(OFFSET_STORAGE_KEY);
+      const val = Number(raw);
+      return Number.isFinite(val) ? Math.max(-250, Math.min(250, val)) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  setAvOffsetMs(ms) {
+    const clamped = Math.max(-250, Math.min(250, Number(ms) || 0));
+    this.avOffsetSec = clamped / 1000;
+    try {
+      globalThis.localStorage?.setItem(OFFSET_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+    return clamped;
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -12;
+      this.limiter.knee.value = 6;
+      this.limiter.ratio.value = 12;
+      this.limiter.attack.value = 0.003;
+      this.limiter.release.value = 0.12;
+
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.45;
+
+      // -6 dB ducking bus reserved for decoded 132 BPM OST AudioBuffer
+      this.ostGain = this.ctx.createGain();
+      this.ostGain.gain.value = 0.5;
+      this.ostGain.connect(this.limiter);
+
+      this.limiter.connect(this.master);
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume();
+    }
+  }
+
+  /**
+   * Optional: decode and attach a 132 BPM looping OST AudioBuffer.
+   * @param {ArrayBuffer} arrayBuffer
+   */
+  async loadOstBuffer(arrayBuffer) {
+    this.unlock();
+    if (!this.ctx) return false;
+    this.ostBuffer = await this.ctx.decodeAudioData(arrayBuffer);
+    return true;
+  }
+
+  startOstLoop() {
+    if (!this.ctx || !this.ostBuffer || !this.ostGain) return;
+    this.stopOstLoop();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.ostBuffer;
+    src.loop = true;
+    src.connect(this.ostGain);
+    src.start(this.ctx.currentTime);
+    this.ostSource = src;
+  }
+
+  stopOstLoop() {
+    if (this.ostSource) {
+      try {
+        this.ostSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.ostSource.disconnect();
+      this.ostSource = null;
+    }
+  }
+
+  now() {
+    const pNow = performance.now() / 1000;
+    if (this.ctx && this.ctx.state === "running") {
+      if (this.clockOff === null) {
+        this.clockOff = pNow - this.ctx.currentTime;
+      }
+      return this.ctx.currentTime + this.clockOff;
+    }
+    return pNow;
+  }
+
+  resetOrigin() {
+    this.t0 = this.now();
+    this.lastBeatIndex = -1;
+    if (this.ostBuffer) this.startOstLoop();
+  }
+
+  beatPhase() {
+    const elapsed = Math.max(0, this.now() - this.t0 - this.avOffsetSec);
+    const raw = elapsed / BEAT_S;
+    const frac = raw - Math.floor(raw);
+    return {
+      index: Math.floor(raw),
+      frac,
+      distSec: Math.min(frac, 1 - frac) * BEAT_S,
+    };
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
+    }
+    return this.muted;
+  }
+
+  handleSoundEvent(evt) {
+    switch (evt.name) {
+      case "beat":
+        this.playBeat(evt.act, evt.bossPhase);
+        break;
+      case "perfectBlast":
+        this.playPerfectBlast();
+        break;
+      case "goodBlast":
+        this.playGoodBlast();
+        break;
+      case "damage":
+        this.playDamage();
+        break;
+      case "uiTear":
+        this.playUiTear();
+        break;
+      case "victoryChord":
+        this.playVictoryChord();
+        break;
+      default:
+        break;
+    }
+  }
+
+  playBeat(act, bossPhase) {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = bossPhase === 3 ? "sawtooth" : "sine";
+    const base = bossPhase === 3 ? 82 : act === 2 ? 68 : 58;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
+    g.gain.setValueAtTime(bossPhase > 0 ? 0.28 : 0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.2);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playPerfectBlast() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const freqs = [132, 264, 330, 396, 495];
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(7500, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+    filter.connect(this.limiter);
+
+    freqs.forEach((f, idx) => {
+      if (this.activeVoices >= this.maxVoices) return;
+      this.activeVoices++;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? "sine" : "sawtooth";
+      osc.frequency.setValueAtTime(f, now);
+      g.gain.setValueAtTime(idx === 0 ? 0.22 : 0.055, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.32);
+      osc.onended = () => {
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      };
+    });
+  }
+
+  playGoodBlast() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(264, now);
+    osc.frequency.exponentialRampToValueAtTime(132, now + 0.16);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.2);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playDamage() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    const now = this.ctx.currentTime;
+    this.activeVoices++;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(300, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.26);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+  }
+
+  playUiTear() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const mod = this.ctx.createOscillator();
+    const modG = this.ctx.createGain();
+    const car = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    mod.frequency.setValueAtTime(77, now);
+    modG.gain.setValueAtTime(340, now);
+    car.type = "sawtooth";
+    car.frequency.setValueAtTime(420, now);
+    car.frequency.exponentialRampToValueAtTime(75, now + 0.55);
+    g.gain.setValueAtTime(0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    mod.connect(modG);
+    modG.connect(car.frequency);
+    car.connect(g);
+    g.connect(this.limiter);
+    mod.start(now);
+    car.start(now);
+    mod.stop(now + 0.6);
+    car.stop(now + 0.6);
+  }
+
+  playVictoryChord() {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    [132, 198, 264, 396, 528].forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(f * (1 + (idx - 2) * 0.015), now);
+      osc.frequency.exponentialRampToValueAtTime(f, now + 0.7);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.08, now + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 3.4);
+      osc.connect(g);
+      g.connect(this.limiter);
+      osc.start(now);
+      osc.stop(now + 3.5);
+    });
+  }
+}

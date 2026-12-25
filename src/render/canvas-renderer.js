@@ -1,0 +1,324 @@
+/**
+ * Pure Canvas2D Cosmic Alchemy Renderer.
+ * Reads simulation state without mutating physics; handles DPR scaling and offscreen text sampling.
+ */
+
+import { N, MAX_EMBERS } from "../core/constants.js";
+
+export class CanvasRenderer {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   */
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.width = 1280;
+    this.height = 720;
+    this.dpr = 1;
+  }
+
+  resize(width, height, dpr = 1) {
+    this.width = width;
+    this.height = height;
+    this.dpr = Math.min(dpr || 1, 2);
+    this.canvas.width = Math.floor(this.width * this.dpr);
+    this.canvas.height = Math.floor(this.height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  /**
+   * Samples pixel coordinates for victory execution calligraphy ("已弒神") offscreen
+   * so core/simulation.js remains 100% DOM-free.
+   */
+  sampleTextTargets(text, width, height) {
+    const off = document.createElement("canvas");
+    off.width = 360;
+    off.height = 120;
+    const octx = off.getContext("2d");
+    octx.fillStyle = "#fff";
+    octx.font = "bold 78px Georgia, 'Noto Serif TC', serif";
+    octx.textAlign = "center";
+    octx.textBaseline = "middle";
+    octx.fillText(text, 180, 62);
+    const data = octx.getImageData(0, 0, 360, 120).data;
+    const pts = [];
+    const scale = Math.min(1.45, (width * 0.78) / 360);
+    for (let y = 0; y < 120; y += 5) {
+      for (let x = 0; x < 360; x += 5) {
+        if (data[(y * 360 + x) * 4 + 3] > 128) {
+          pts.push({
+            x: width * 0.5 + (x - 180) * scale,
+            y: height * 0.46 + (y - 60) * scale,
+          });
+        }
+      }
+    }
+    return pts;
+  }
+
+  /**
+   * @param {import("../core/simulation.js").GameSimulation} sim
+   * @param {{ frac: number, distSec: number }} bp
+   */
+  render(sim, bp) {
+    const ctx = this.ctx;
+    const W = sim.width;
+    const H = sim.height;
+    const beatFlash = Math.pow(1 - bp.frac, 3);
+    const isP3 = sim.boss.active && sim.boss.phase === 3;
+    const isAct2 = sim.state === "ACT2" || (sim.boss.active && sim.boss.phase === 2);
+
+    ctx.save();
+    if (sim.shake > 0.3) {
+      ctx.translate((Math.random() - 0.5) * sim.shake, (Math.random() - 0.5) * sim.shake);
+    }
+
+    ctx.fillStyle = isP3
+      ? "rgba(22, 4, 6, 0.34)"
+      : isAct2
+      ? "rgba(6, 12, 16, 0.32)"
+      : "rgba(8, 8, 12, 0.3)";
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const dishR = Math.min(W, H) * 0.43;
+
+    // Sacred Geometry Astrolabe
+    ctx.strokeStyle = isP3
+      ? `rgba(255, 42, 42, ${0.14 + beatFlash * 0.16})`
+      : isAct2
+      ? `rgba(78, 205, 196, ${0.12 + beatFlash * 0.12})`
+      : `rgba(212, 175, 55, ${0.12 + beatFlash * 0.12})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, dishR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Order parameter R perimeter arc
+    ctx.strokeStyle = sim.R > 0.78 ? "#FFD166" : "rgba(212, 175, 55, 0.35)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, dishR + 8, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
+    ctx.stroke();
+
+    // 132 Kuramoto Particles
+    const hotGold = sim.R > 0.72;
+    for (let i = 0; i < N; i++) {
+      const c =
+        sim.state === "EXEC"
+          ? "#FFFFFF"
+          : hotGold
+          ? "#FFE082"
+          : sim.pfac[i] === 0
+          ? "#D4AF37"
+          : sim.pfac[i] === 1
+          ? "#4ECDC4"
+          : "#E06D53";
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(sim.px[i], sim.py[i], sim.state === "EXEC" ? 3.2 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Act II Resonance Nodes
+    if (sim.state === "ACT2") {
+      sim.nodes.forEach((nd) => {
+        ctx.save();
+        ctx.translate(nd.x, nd.y);
+        ctx.rotate(sim.runTime * 1.5);
+        ctx.strokeStyle = "#00FFD1";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          const r = 24;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(nd.x, nd.y, 30, -Math.PI / 2, -Math.PI / 2 + (nd.hp / nd.maxHp) * Math.PI * 2);
+        ctx.stroke();
+      });
+    }
+
+    // Boss《第132號偽神》
+    if (sim.boss.active) {
+      const bx = sim.boss.x;
+      const by = sim.boss.y;
+      ctx.save();
+      ctx.translate(bx, by);
+
+      if (sim.aiWarnTimer > 0) {
+        ctx.strokeStyle = sim.aiWarnType === "pull" ? "#FF2A2A" : "#FFD166";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 70 + sim.aiWarnTimer * 60, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.rotate(sim.boss.angle);
+      const col =
+        sim.boss.flash > 0
+          ? "#FFFFFF"
+          : sim.boss.phase === 1
+          ? "#D4AF37"
+          : sim.boss.phase === 2
+          ? "#4ECDC4"
+          : "#FF2A2A";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.6;
+
+      const spikes = sim.boss.phase === 1 ? 12 : sim.boss.phase === 2 ? 6 : 9;
+      ctx.beginPath();
+      for (let k = 0; k < spikes * 2; k++) {
+        const a = (k / (spikes * 2)) * Math.PI * 2;
+        const r = k % 2 === 0 ? 56 + beatFlash * 8 : 28;
+        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = sim.boss.flash > 0 ? "rgba(255,255,255,0.45)" : "rgba(12, 6, 8, 0.86)";
+      ctx.fill();
+      ctx.stroke();
+
+      if (sim.boss.phase === 1) {
+        for (let r = 0; r < sim.boss.ringCount; r++) {
+          ctx.strokeStyle = "rgba(255, 209, 102, 0.55)";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, 72 + r * 14, 0, Math.PI * 1.4);
+          ctx.stroke();
+        }
+      }
+      if (sim.boss.phase === 2 && sim.boss.shield > 0) {
+        ctx.strokeStyle = "#00FFD1";
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 76, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (sim.boss.vulnerable) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + beatFlash * 0.5})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Phase-3 Devoured UI Armor Shards
+    if (sim.state === "BOSS" && sim.boss.phase === 3) {
+      sim.uiShards.forEach((sh) => {
+        if (!sh.alive) return;
+        const d = Math.hypot(sh.x - sim.mx, sh.y - sim.my);
+        if (d < 240) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 232, 163, 0.72)";
+          ctx.setLineDash([6, 5]);
+          ctx.lineWidth = sim.tetherDown ? 2.5 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sim.mx, sim.my);
+          ctx.lineTo(sh.x, sh.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.translate(sh.x, sh.y);
+        ctx.fillStyle = "rgba(38, 6, 8, 0.92)";
+        ctx.strokeStyle = "#FFE8A3";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(-sh.w / 2, -sh.h / 2, sh.w, sh.h, 8);
+        } else {
+          ctx.rect(-sh.w / 2, -sh.h / 2, sh.w, sh.h);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#FF6B6B";
+        ctx.font = "bold 13px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(`【${sh.word}】`, 0, -1);
+        ctx.fillStyle = "#FFE8A3";
+        ctx.font = "10px monospace";
+        ctx.fillText(sh.label, 0, 12);
+        ctx.restore();
+      });
+    }
+
+    // Bullets
+    sim.bullets.forEach((b) => {
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Blast Rings
+    sim.rings.forEach((r) => {
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = Math.max(0, r.life);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+
+    // 256-Ember Pool
+    for (let i = 0; i < MAX_EMBERS; i++) {
+      if (sim.elife[i] > 0) {
+        ctx.fillStyle = sim.ecol[i];
+        ctx.globalAlpha = Math.min(1, sim.elife[i] * 1.5);
+        ctx.fillRect(sim.ex[i] - 1.5, sim.ey[i] - 1.5, 3, 3);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Cursor Metronome + Gravity Halo + 6px Hitbox Core
+    if (sim.isPlaying()) {
+      const haloR = sim.getHaloRadius();
+      ctx.strokeStyle = sim.tetherDown ? "rgba(255, 232, 163, 0.55)" : "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = sim.tetherDown ? 2 : 1;
+      ctx.beginPath();
+      ctx.arc(sim.mx, sim.my, haloR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const ringR = 10 + (1 - bp.frac) * 44;
+      ctx.strokeStyle = bp.distSec <= 0.06 ? "#FFFFFF" : "#00FFD1";
+      ctx.lineWidth = bp.distSec <= 0.06 ? 3 : 1.8;
+      ctx.beginPath();
+      ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : "#F8FFFF";
+      ctx.beginPath();
+      ctx.arc(sim.mx, sim.my, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floating Text Popups
+    ctx.textAlign = "center";
+    sim.floats.forEach((f) => {
+      ctx.globalAlpha = Math.max(0, f.life);
+      ctx.fillStyle = f.color;
+      ctx.font = `bold ${f.size}px ui-monospace, monospace`;
+      ctx.fillText(f.text, f.x, f.y);
+    });
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+  }
+}

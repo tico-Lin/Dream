@@ -1,0 +1,1004 @@
+/**
+ * Pure headless 60Hz game simulation engine.
+ * ZERO references to window, document, Canvas, or WebAudio.
+ * Communicates with outer shells (Renderer, Audio, HUD) exclusively via state snapshots and domain events.
+ */
+
+import {
+  N,
+  V_MAX,
+  MAX_EMBERS,
+  RELIC_POOL,
+  UI_ARMOR_WORDS,
+  generateSeed132,
+} from "./constants.js";
+
+export class GameSimulation {
+  /**
+   * @param {object} options
+   * @param {number} [options.width=1280]
+   * @param {number} [options.height=720]
+   * @param {(evt: {type: string, [key: string]: any}) => void} [options.onEvent]
+   */
+  constructor({ width = 1280, height = 720, onEvent = () => {} } = {}) {
+    this.width = width;
+    this.height = height;
+    this.onEvent = onEvent;
+
+    // 132 Kuramoto Particles (TypedArray SoA for zero-GC 60fps)
+    this.px = new Float32Array(N);
+    this.py = new Float32Array(N);
+    this.pvx = new Float32Array(N);
+    this.pvy = new Float32Array(N);
+    this.pth = new Float32Array(N);
+    this.pom = new Float32Array(N);
+    this.pfac = new Uint8Array(N);
+
+    // 256-Ember Pool
+    this.ex = new Float32Array(MAX_EMBERS);
+    this.ey = new Float32Array(MAX_EMBERS);
+    this.evx = new Float32Array(MAX_EMBERS);
+    this.evy = new Float32Array(MAX_EMBERS);
+    this.elife = new Float32Array(MAX_EMBERS);
+    this.ecol = new Array(MAX_EMBERS).fill("#FFD166");
+    this.emberCursor = 0;
+
+    // Core Mutable State
+    this.state = "TITLE"; // TITLE, ACT1, RELIC1, ACT2, RELIC2, BOSS, EXEC, WIN, LOSE
+    this.seed = generateSeed132();
+    this.runTime = 0;
+    this.actTime = 0;
+    this.warmupBeats = 0;
+    this.hp = 5;
+    this.maxHp = 5;
+    this.invuln = 0;
+    this.score = 0;
+    this.perfects = 0;
+    this.streak = 0;
+    this.relics = [];
+    this.R = 0.3;
+    this.psi = 0;
+    this.K = 1.6;
+    this.T = 0.25;
+    this.hitstop = 0;
+    this.shake = 0;
+    this.chroma = 0;
+
+    // Pointer / Input state (in logical arena coordinates)
+    this.mx = width * 0.5;
+    this.my = height * 0.5;
+    this.prevMx = width * 0.5;
+    this.prevMy = height * 0.5;
+    this.handSpeed = 0;
+    this.tetherDown = false;
+    this.blastCd = 0;
+
+    // Adaptive Villain AI
+    this.aiLeftTime = 0;
+    this.aiRightCount = 0;
+    this.aiCounterCd = 0;
+    this.aiWarnTimer = 0;
+    this.aiWarnType = "";
+    this.aiLastType = "";
+
+    // Dynamic Entities
+    this.bullets = [];
+    this.nodes = [];
+    this.rings = [];
+    this.floats = [];
+    this.uiShards = [];
+
+    // Boss《第132號偽神》
+    this.boss = {
+      active: false,
+      x: width * 0.5,
+      y: height * 0.5,
+      hp: 4500,
+      maxHp: 4500,
+      phase: 1,
+      angle: 0,
+      ringCount: 3,
+      shield: 0,
+      vulnerable: false,
+      flash: 0,
+      laserAngle: 0,
+    };
+
+    this.execTimer = 0;
+    this.execTargets = [];
+    this._pendingNextState = null;
+
+    this.initParticles();
+  }
+
+  emit(type, payload = {}) {
+    this.onEvent({ type, ...payload });
+  }
+
+  resize(width, height) {
+    const prevW = this.width || width;
+    const prevH = this.height || height;
+    this.width = Math.max(320, width);
+    this.height = Math.max(320, height);
+    const sx = this.width / prevW;
+    const sy = this.height / prevH;
+
+    this.boss.x = this.width * 0.5;
+    this.boss.y = this.height * 0.5;
+    this.mx = Math.min(this.width, Math.max(0, this.mx * sx));
+    this.my = Math.min(this.height, Math.max(0, this.my * sy));
+    this.prevMx = this.mx;
+    this.prevMy = this.my;
+
+    for (let i = 0; i < N; i++) {
+      this.px[i] = Math.min(this.width - 12, Math.max(12, this.px[i] * sx));
+      this.py[i] = Math.min(this.height - 12, Math.max(12, this.py[i] * sy));
+    }
+    for (const nd of this.nodes) {
+      nd.dist = Math.min(this.width, this.height) * 0.25;
+    }
+  }
+
+  isPlaying() {
+    return this.state === "ACT1" || this.state === "ACT2" || this.state === "BOSS";
+  }
+
+  hasRelic(id) {
+    return this.relics.some((r) => r.id === id);
+  }
+
+  getHaloRadius() {
+    return this.hasRelic("twin") ? 185 : 140;
+  }
+
+  getMultiplier() {
+    const bonus = this.hasRelic("plague") && this.R > 0.7 ? 1.0 : 0;
+    if (this.R >= 0.75) return 2.5 + bonus;
+    if (this.R >= 0.55) return 1.6 + bonus * 0.5;
+    return 1.0;
+  }
+
+  setPointer(x, y) {
+    this.mx = x;
+    this.my = y;
+  }
+
+  setTether(down) {
+    this.tetherDown = Boolean(down);
+  }
+
+  setExecTargets(points) {
+    this.execTargets = [];
+    for (let i = 0; i < N; i++) {
+      const t =
+        points && points.length > 0
+          ? points[Math.floor((i / N) * points.length)]
+          : { x: this.width * 0.5, y: this.height * 0.5 };
+      this.execTargets.push(t);
+    }
+  }
+
+  initParticles() {
+    const W = this.width;
+    const H = this.height;
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + Math.random() * 0.2;
+      const rad = 60 + Math.random() * Math.min(W, H) * 0.34;
+      this.px[i] = W * 0.5 + Math.cos(a) * rad;
+      this.py[i] = H * 0.5 + Math.sin(a) * rad;
+      this.pvx[i] = (Math.random() - 0.5) * 60;
+      this.pvy[i] = (Math.random() - 0.5) * 60;
+      this.pth[i] = Math.random() * Math.PI * 2;
+      this.pom[i] = (Math.random() - 0.5) * 1.6;
+      this.pfac[i] = i % 3;
+    }
+  }
+
+  spawnEmbers(x, y, count, color, speed = 260) {
+    for (let i = 0; i < count; i++) {
+      const k = this.emberCursor;
+      this.emberCursor = (this.emberCursor + 1) % MAX_EMBERS;
+      const a = Math.random() * Math.PI * 2;
+      const s = (0.3 + Math.random() * 0.7) * speed;
+      this.ex[k] = x;
+      this.ey[k] = y;
+      this.evx[k] = Math.cos(a) * s;
+      this.evy[k] = Math.sin(a) * s;
+      this.elife[k] = 0.35 + Math.random() * 0.45;
+      this.ecol[k] = color;
+    }
+  }
+
+  addFloat(x, y, text, color = "#00FFD1", size = 15) {
+    this.floats.push({ x, y, text, color, size, life: 1.0, vy: -42 });
+  }
+
+  // =========================================================================
+  // State Transitions
+  // =========================================================================
+
+  startRun() {
+    this.state = "ACT1";
+    this.seed = generateSeed132();
+    this.runTime = 0;
+    this.actTime = 0;
+    this.warmupBeats = 0;
+    this.hp = this.maxHp;
+    this.invuln = 0.8;
+    this.score = 0;
+    this.perfects = 0;
+    this.streak = 0;
+    this.relics = [];
+    this.R = 0.35;
+    this.K = 1.6;
+    this.T = 0.25;
+    this.hitstop = 0;
+    this.shake = 0;
+    this.chroma = 0;
+    this.bullets = [];
+    this.nodes = [];
+    this.rings = [];
+    this.floats = [];
+    this.uiShards = [];
+    this.aiLeftTime = 0;
+    this.aiRightCount = 0;
+    this.aiCounterCd = 6;
+    this.aiWarnTimer = 0;
+    this.boss.active = false;
+    this.boss.hp = this.boss.maxHp;
+    this.boss.phase = 1;
+    this.boss.ringCount = 3;
+    this.boss.shield = 0;
+    this.boss.vulnerable = false;
+    this._pendingNextState = null;
+
+    this.initParticles();
+    this.emit("run_started");
+    this.emit("devour_ui", { devoured: false });
+    this.emit("stage_label", { html: "<b>ACT I</b> 黑曜金（目標 300 異端）" });
+    this.emit("banner", { tag: "ACT I // 132 BPM", quote: "主在喘息，眾生數錯字。" });
+    this.emit("hud_dirty");
+  }
+
+  openRelicDraft(nextState) {
+    this.state = nextState === "ACT2" ? "RELIC1" : "RELIC2";
+    this._pendingNextState = nextState;
+    this.bullets = [];
+    this.tetherDown = false;
+    const owned = new Set(this.relics.map((r) => r.id));
+    const options = RELIC_POOL.filter((r) => !owned.has(r.id))
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    this.emit("relic_draft", { options, nextState });
+  }
+
+  chooseRelic(relicId) {
+    const relic = RELIC_POOL.find((r) => r.id === relicId);
+    if (!relic) return;
+    this.relics.push(relic);
+    const next = this._pendingNextState;
+    this._pendingNextState = null;
+    if (next === "ACT2") this.enterAct2();
+    else this.enterBoss();
+  }
+
+  enterAct2() {
+    this.state = "ACT2";
+    this.actTime = 0;
+    this.K = 2.0;
+    this.nodes = [];
+    const dist = Math.min(this.width, this.height) * 0.25;
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      this.nodes.push({
+        angle: a,
+        dist,
+        x: this.width * 0.5 + Math.cos(a) * dist,
+        y: this.height * 0.5 + Math.sin(a) * dist,
+        hp: 260,
+        maxHp: 260,
+      });
+    }
+    this.emit("stage_label", { html: "<b>ACT II</b> 青裂（擊碎 3 顆共振節點）" });
+    this.emit("banner", { tag: "ACT II // SCHISM", quote: "經文裂縫，開始吐出光。" });
+    this.emit("hud_dirty");
+  }
+
+  enterBoss() {
+    this.state = "BOSS";
+    this.actTime = 0;
+    this.nodes = [];
+    this.bullets = [];
+    this.boss.active = true;
+    this.boss.x = this.width * 0.5;
+    this.boss.y = this.height * 0.5;
+    this.boss.hp = this.boss.maxHp;
+    this.boss.phase = 1;
+    this.boss.ringCount = 3;
+    this.boss.shield = 0;
+    this.boss.vulnerable = false;
+    this.emit("stage_label", { html: "<b>ACT III</b> 終局：《第132號偽神》" });
+    this.emit("banner", { tag: "ACT III // DEICIDE", quote: "判神無罪，判你即刻弒神。" });
+    this.emit("hud_dirty");
+  }
+
+  triggerBossPhase3Devour() {
+    this.boss.phase = 3;
+    this.boss.shield = 0;
+    this.bullets = [];
+    this.shake = 18;
+    this.chroma = 1.0;
+    this.emit("sound", { name: "uiTear" });
+    this.emit("devour_ui", { devoured: true });
+    this.emit("banner", {
+      tag: "PHASE III // 介面吞噬",
+      quote: "偽神吞噬了你的 HUD！牽引殘骸砸碎神核！",
+    });
+
+    const W = this.width;
+    const H = this.height;
+    this.uiShards = [];
+    const coords = [
+      { x: Math.min(140, W * 0.25), y: 44, label: "♥ 聖心 HUD" },
+      { x: W * 0.5, y: 74, label: "偽神血條" },
+      { x: Math.max(W - 180, W * 0.75), y: 44, label: this.relics[0] ? this.relics[0].tag : "異端計數" },
+      { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "132 BPM 鐘" },
+    ];
+    UI_ARMOR_WORDS.forEach((item, idx) => {
+      const c = coords[idx];
+      this.uiShards.push({
+        x: c.x,
+        y: c.y,
+        vx: (this.boss.x - c.x) * 0.45,
+        vy: (this.boss.y - c.y) * 0.45,
+        w: 96,
+        h: 34,
+        word: item.word,
+        counter: item.counter,
+        label: c.label,
+        alive: true,
+      });
+    });
+  }
+
+  triggerExecution() {
+    this.state = "EXEC";
+    this.execTimer = 0;
+    this.bullets = [];
+    this.uiShards = [];
+    this.boss.active = false;
+    this.shake = 22;
+    this.chroma = 1.0;
+    this.setExecTargets(null);
+    this.emit("devour_ui", { devoured: false });
+    this.emit("execution_start", { text: "已弒神" });
+  }
+
+  finishGame(won) {
+    this.state = won ? "WIN" : "LOSE";
+    this.tetherDown = false;
+    this.emit("devour_ui", { devoured: false });
+    this.emit("game_over", {
+      won,
+      score: Math.floor(this.score),
+      perfects: this.perfects,
+      runTime: this.runTime,
+      seed: this.seed,
+    });
+  }
+
+  // =========================================================================
+  // Combat Actions
+  // =========================================================================
+
+  /**
+   * @param {{ distSec: number }} beatPhase
+   */
+  triggerBeatBlast(beatPhase) {
+    if (!this.isPlaying() || this.blastCd > 0) return null;
+    this.blastCd = 0.14;
+    this.aiRightCount++;
+
+    const perfWin = this.hasRelic("twin") ? 0.07 : 0.056;
+    const goodWin = 0.125;
+    let grade = "MISS";
+    let power = 0.75;
+    let radius = 145;
+
+    if (beatPhase.distSec <= perfWin) {
+      grade = "PERFECT";
+      power = 2.5;
+      radius = this.hasRelic("invert") ? 240 : 195;
+      this.perfects++;
+      this.streak++;
+      this.hitstop = 0.045;
+      this.invuln = Math.max(this.invuln, 0.14);
+      this.shake = Math.max(this.shake, 7);
+      this.emit("sound", { name: "perfectBlast" });
+      this.addFloat(this.mx, this.my - 26, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
+
+      if (this.streak > 0 && this.streak % 3 === 0 && this.hp < this.maxHp) {
+        this.hp++;
+        this.addFloat(this.mx, this.my - 48, "♥ 聖心回復 +1", "#FF6B8A", 14);
+      }
+    } else if (beatPhase.distSec <= goodWin) {
+      grade = "GOOD";
+      power = 1.3;
+      radius = 165;
+      this.streak = 0;
+      this.emit("sound", { name: "goodBlast" });
+      this.addFloat(this.mx, this.my - 22, "GOOD", "#FFD166", 13);
+    } else {
+      this.streak = 0;
+      this.emit("sound", { name: "goodBlast" });
+      this.addFloat(this.mx, this.my - 20, "OFF-BEAT", "rgba(255,160,160,0.7)", 11);
+    }
+
+    if (this.hasRelic("invert")) power *= 1.35;
+    if (this.hasRelic("plague") && this.R > 0.7) power *= 1.5;
+
+    this.rings.push({
+      x: this.mx,
+      y: this.my,
+      r: 16,
+      maxR: radius,
+      color: grade === "PERFECT" ? "#00FFD1" : grade === "GOOD" ? "#FFD166" : "#FF6B6B",
+      life: 1.0,
+    });
+
+    let hitCount = 0;
+    for (let i = 0; i < N; i++) {
+      const dx = this.px[i] - this.mx;
+      const dy = this.py[i] - this.my;
+      const d = Math.hypot(dx, dy) + 0.01;
+      if (d < radius) {
+        hitCount++;
+        const push = (1 - d / radius) * 520 * power;
+        this.pvx[i] += (dx / d) * push;
+        this.pvy[i] += (dy / d) * push;
+        this.pth[i] += Math.PI * (0.4 + Math.random() * 0.6);
+      }
+    }
+    this.score += hitCount * 1.4 * power * this.getMultiplier();
+    this.spawnEmbers(
+      this.mx,
+      this.my,
+      grade === "PERFECT" ? 24 : 10,
+      grade === "PERFECT" ? "#00FFD1" : "#FFD166",
+      320
+    );
+
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      const d = Math.hypot(b.x - this.mx, b.y - this.my);
+      if (d < radius) {
+        if (grade === "PERFECT" || this.hasRelic("invert")) {
+          this.spawnEmbers(b.x, b.y, 4, "#00FFD1", 160);
+          this.bullets.splice(i, 1);
+        } else {
+          b.vx = ((b.x - this.mx) / (d + 1)) * 280;
+          b.vy = ((b.y - this.my) / (d + 1)) * 280;
+        }
+      }
+    }
+
+    this.uiShards.forEach((sh) => {
+      if (!sh.alive) return;
+      const dx = sh.x - this.mx;
+      const dy = sh.y - this.my;
+      const d = Math.hypot(dx, dy);
+      if (d < radius + 55) {
+        const toBx = this.boss.x - sh.x;
+        const toBy = this.boss.y - sh.y;
+        const bd = Math.hypot(toBx, toBy) + 1;
+        const spd = 820 * (grade === "PERFECT" ? 1.45 : 1.0);
+        sh.vx = (toBx / bd) * spd;
+        sh.vy = (toBy / bd) * spd;
+      }
+    });
+
+    if (this.state === "ACT2") {
+      for (let i = this.nodes.length - 1; i >= 0; i--) {
+        const nd = this.nodes[i];
+        if (Math.hypot(nd.x - this.mx, nd.y - this.my) < radius + 28) {
+          nd.hp -= 55 * power;
+          this.spawnEmbers(nd.x, nd.y, 12, "#4ECDC4", 240);
+          if (nd.hp <= 0) {
+            this.nodes.splice(i, 1);
+            this.score += 180;
+            this.hitstop = 0.055;
+            this.shake = 10;
+            this.addFloat(nd.x, nd.y, "節點粉碎！", "#4ECDC4", 18);
+          }
+        }
+      }
+    }
+
+    if (this.state === "BOSS" && this.boss.active) {
+      const dBoss = Math.hypot(this.boss.x - this.mx, this.boss.y - this.my);
+      if (dBoss < radius + 68) {
+        let dmg = 48 * power * (1 + this.R * 0.8);
+        if (this.boss.phase === 1 && this.boss.ringCount > 0 && grade === "PERFECT") {
+          this.boss.ringCount--;
+          this.addFloat(this.boss.x, this.boss.y - 68, "相位環碎裂！", "#FFD166", 17);
+          dmg *= 1.6;
+        }
+        if (this.boss.phase === 3 && !this.boss.vulnerable) dmg *= 0.45;
+        if (this.boss.vulnerable) dmg *= 2.0;
+        this.damageBoss(dmg);
+      }
+    }
+
+    this.emit("hud_dirty");
+    return grade;
+  }
+
+  damageBoss(amount) {
+    if (!this.boss.active || this.state !== "BOSS") return;
+    this.boss.hp -= amount;
+    this.boss.flash = 0.08;
+    this.score += amount * 0.8;
+
+    if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.65) {
+      this.boss.phase = 2;
+      this.boss.shield = 260;
+      this.shake = 14;
+      this.hitstop = 0.06;
+      this.emit("banner", {
+        tag: "PHASE II // 青裂雙生",
+        quote: "甩動粒子撞碎偽神青盾！",
+      });
+    } else if (this.boss.phase === 2 && this.boss.hp <= this.boss.maxHp * 0.3) {
+      this.triggerBossPhase3Devour();
+    } else if (this.boss.hp <= 0) {
+      this.boss.hp = 0;
+      this.triggerExecution();
+    }
+    this.emit("hud_dirty");
+  }
+
+  hurtPlayer(reason) {
+    if (this.invuln > 0 || !this.isPlaying()) return;
+    this.hp--;
+    this.invuln = 1.05;
+    this.streak = 0;
+    this.shake = 12;
+    this.chroma = 0.7;
+    this.emit("sound", { name: "damage" });
+    this.addFloat(this.mx, this.my - 28, reason || "-1 聖心", "#FF2A2A", 16);
+    this.spawnEmbers(this.mx, this.my, 20, "#FF2A2A", 280);
+    this.emit("hud_dirty");
+    if (this.hp <= 0) this.finishGame(false);
+  }
+
+  // =========================================================================
+  // 132 BPM Beat Tick
+  // =========================================================================
+
+  onBeatTick(beatIdx) {
+    this.emit("sound", {
+      name: "beat",
+      act: this.state === "ACT2" ? 2 : 1,
+      bossPhase: this.boss.active ? this.boss.phase : 0,
+    });
+
+    const W = this.width;
+    const H = this.height;
+
+    if (this.state === "ACT1") {
+      this.warmupBeats++;
+      if (this.warmupBeats <= 4) {
+        this.addFloat(this.mx, this.my - 42, `跟上節拍 (${this.warmupBeats}/4) 踩拍爆破`, "#00FFD1", 13);
+        return;
+      }
+      if (beatIdx % 2 === 0) {
+        const a = Math.atan2(this.my - H * 0.5, this.mx - W * 0.5) + (Math.random() - 0.5) * 0.5;
+        this.bullets.push({
+          x: W * 0.5,
+          y: H * 0.5,
+          vx: Math.cos(a) * 210,
+          vy: Math.sin(a) * 210,
+          r: 6,
+          color: "#FFB703",
+        });
+      }
+    } else if (this.state === "ACT2") {
+      if (beatIdx % 2 === 0 && this.nodes.length > 0) {
+        const nd = this.nodes[beatIdx % this.nodes.length];
+        for (let k = -1; k <= 1; k++) {
+          const a = Math.atan2(this.my - nd.y, this.mx - nd.x) + k * 0.36;
+          this.bullets.push({
+            x: nd.x,
+            y: nd.y,
+            vx: Math.cos(a) * 225,
+            vy: Math.sin(a) * 225,
+            r: 6,
+            color: "#00FFD1",
+          });
+        }
+      }
+    } else if (this.state === "BOSS" && this.boss.active) {
+      const bx = this.boss.x;
+      const by = this.boss.y;
+      if (this.boss.phase === 1) {
+        const count = 6;
+        for (let k = 0; k < count; k++) {
+          const a = this.boss.angle + (k / count) * Math.PI * 2;
+          this.bullets.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(a) * 215,
+            vy: Math.sin(a) * 215,
+            r: 6,
+            color: "#FFD166",
+          });
+        }
+      } else if (this.boss.phase === 2) {
+        const count = 8;
+        for (let k = 0; k < count; k++) {
+          const a = -this.boss.angle * 1.4 + (k / count) * Math.PI * 2;
+          this.bullets.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(a) * 240,
+            vy: Math.sin(a) * 240,
+            r: 6,
+            color: "#4ECDC4",
+          });
+        }
+      } else if (this.boss.phase === 3) {
+        const base = Math.atan2(this.my - by, this.mx - bx);
+        for (let k = -2; k <= 2; k++) {
+          const a = base + k * 0.28;
+          this.bullets.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(a) * 255,
+            vy: Math.sin(a) * 255,
+            r: 6.5,
+            color: "#FF3B3B",
+          });
+        }
+      }
+
+      if (this.hasRelic("beatmag")) {
+        this.score += 6;
+        for (let i = 0; i < N; i += 2) {
+          const dx = this.mx - this.px[i];
+          const dy = this.my - this.py[i];
+          const d = Math.hypot(dx, dy) + 1;
+          if (d < 220) {
+            this.pvx[i] += (dx / d) * 85;
+            this.pvy[i] += (dy / d) * 85;
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Fixed-Timestep Physics Step (60Hz)
+  // =========================================================================
+
+  step(dt) {
+    if (this.hitstop > 0) {
+      this.hitstop = Math.max(0, this.hitstop - dt);
+      return;
+    }
+
+    if (this.state === "EXEC") {
+      this.execTimer += dt;
+      for (let i = 0; i < N; i++) {
+        const t = this.execTargets[i];
+        this.px[i] += (t.x - this.px[i]) * 5.2 * dt;
+        this.py[i] += (t.y - this.py[i]) * 5.2 * dt;
+      }
+      if (this.execTimer >= 2.6) this.finishGame(true);
+      return;
+    }
+
+    if (["RELIC1", "RELIC2", "WIN", "LOSE"].includes(this.state)) return;
+
+    const playing = this.isPlaying();
+    if (playing) {
+      this.runTime += dt;
+      this.actTime += dt;
+      this.invuln = Math.max(0, this.invuln - dt);
+      this.blastCd = Math.max(0, this.blastCd - dt);
+      if (this.tetherDown) this.aiLeftTime += dt;
+    }
+
+    this.shake *= Math.exp(-12 * dt);
+    this.chroma *= Math.exp(-8 * dt);
+
+    const hDist = Math.hypot(this.mx - this.prevMx, this.my - this.prevMy);
+    this.handSpeed = this.handSpeed * 0.8 + (hDist / Math.max(dt, 0.001)) * 0.2;
+    this.prevMx = this.mx;
+    this.prevMy = this.my;
+    this.T = 0.22 + Math.min(1.4, this.handSpeed / 900);
+
+    // Kuramoto Order Parameter R
+    let sc = 0;
+    let ss = 0;
+    for (let i = 0; i < N; i++) {
+      sc += Math.cos(this.pth[i]);
+      ss += Math.sin(this.pth[i]);
+    }
+    this.R = Math.hypot(sc, ss) / N;
+    this.psi = Math.atan2(ss, sc);
+
+    const haloR = this.getHaloRadius();
+    const damp = this.hasRelic("perpetual") ? 0.985 : 0.92;
+    const W = this.width;
+    const H = this.height;
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+
+    for (let i = 0; i < N; i++) {
+      const dTheta =
+        this.pom[i] +
+        this.K * this.R * Math.sin(this.psi - this.pth[i]) +
+        (Math.random() - 0.5) * this.T * 0.8;
+      this.pth[i] = (this.pth[i] + dTheta * dt) % (Math.PI * 2);
+
+      const dcx = cx - this.px[i];
+      const dcy = cy - this.py[i];
+      const dc = Math.hypot(dcx, dcy) + 1;
+      this.pvx[i] += (dcx / dc) * 28 * dt;
+      this.pvy[i] += (dcy / dc) * 28 * dt;
+
+      if (playing && this.tetherDown) {
+        const dx = this.mx - this.px[i];
+        const dy = this.my - this.py[i];
+        const d = Math.hypot(dx, dy) + 1;
+        if (d < haloR) {
+          const pull = (1 - d / haloR) * 1450 * dt;
+          this.pvx[i] += (dx / d) * pull - (dy / d) * pull * 0.55;
+          this.pvy[i] += (dy / d) * pull + (dx / d) * pull * 0.55;
+        }
+      }
+
+      this.pvx[i] *= damp;
+      this.pvy[i] *= damp;
+      const spd = Math.hypot(this.pvx[i], this.pvy[i]);
+      if (spd > V_MAX) {
+        this.pvx[i] = (this.pvx[i] / spd) * V_MAX;
+        this.pvy[i] = (this.pvy[i] / spd) * V_MAX;
+      }
+
+      this.px[i] += this.pvx[i] * dt;
+      this.py[i] += this.pvy[i] * dt;
+
+      if (this.px[i] < 12) {
+        this.px[i] = 12;
+        this.pvx[i] = Math.abs(this.pvx[i]) * 0.72;
+      } else if (this.px[i] > W - 12) {
+        this.px[i] = W - 12;
+        this.pvx[i] = -Math.abs(this.pvx[i]) * 0.72;
+      }
+      if (this.py[i] < 12) {
+        this.py[i] = 12;
+        this.pvy[i] = Math.abs(this.pvy[i]) * 0.72;
+      } else if (this.py[i] > H - 12) {
+        this.py[i] = H - 12;
+        this.pvy[i] = -Math.abs(this.pvy[i]) * 0.72;
+      }
+
+      if (playing && spd > 280) {
+        if (this.state === "ACT2") {
+          for (let k = this.nodes.length - 1; k >= 0; k--) {
+            const nd = this.nodes[k];
+            if (Math.hypot(this.px[i] - nd.x, this.py[i] - nd.y) < 32) {
+              nd.hp -= spd * 0.045;
+              this.pvx[i] *= -0.6;
+              this.pvy[i] *= -0.6;
+              this.spawnEmbers(nd.x, nd.y, 4, "#4ECDC4", 180);
+              if (nd.hp <= 0) {
+                this.nodes.splice(k, 1);
+                this.score += 180;
+                this.hitstop = 0.05;
+                this.addFloat(nd.x, nd.y, "節點粉碎！", "#4ECDC4", 18);
+              }
+            }
+          }
+        } else if (this.state === "BOSS" && this.boss.active) {
+          if (Math.hypot(this.px[i] - this.boss.x, this.py[i] - this.boss.y) < 58) {
+            const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R);
+            if (this.boss.phase === 2 && this.boss.shield > 0) {
+              this.boss.shield -= dmg * 1.4;
+              if (this.boss.shield <= 0) {
+                this.boss.shield = 0;
+                this.hitstop = 0.05;
+                this.addFloat(this.boss.x, this.boss.y - 60, "青盾破防！", "#00FFD1", 18);
+              }
+            } else {
+              this.damageBoss(this.boss.vulnerable ? dmg * 2 : dmg);
+            }
+            this.pvx[i] *= -0.7;
+            this.pvy[i] *= -0.7;
+          }
+        }
+      }
+    }
+
+    if (!playing) return;
+
+    if (this.R > 0.65) {
+      this.score += dt * 12 * this.getMultiplier();
+    }
+
+    if (this.R >= 0.985 && this.invuln <= 0) {
+      this.hurtPlayer("同調歸一衝擊！");
+      for (let i = 0; i < N; i++) this.pth[i] = Math.random() * Math.PI * 2;
+    }
+
+    if (this.state === "ACT2") {
+      this.nodes.forEach((nd) => {
+        nd.angle += 0.65 * dt;
+        nd.x = W * 0.5 + Math.cos(nd.angle) * nd.dist;
+        nd.y = H * 0.5 + Math.sin(nd.angle) * nd.dist;
+      });
+      if (this.nodes.length === 0 || this.score >= 850) {
+        this.openRelicDraft("BOSS");
+        return;
+      }
+    }
+
+    if (this.state === "ACT1" && (this.actTime >= 45 || this.score >= 300)) {
+      this.openRelicDraft("ACT2");
+      return;
+    }
+
+    if (this.state === "BOSS" && this.boss.active) {
+      this.boss.angle += (this.boss.phase === 3 ? 1.8 : 1.0) * dt;
+      this.boss.laserAngle += 0.72 * dt;
+      this.boss.flash = Math.max(0, this.boss.flash - dt);
+
+      this.aiCounterCd = Math.max(0, this.aiCounterCd - dt);
+      if (this.aiWarnTimer > 0) {
+        this.aiWarnTimer -= dt;
+        if (this.aiWarnTimer <= 0) {
+          if (this.aiWarnType === "pull") {
+            for (let k = 0; k < 10; k++) {
+              const a = (k / 10) * Math.PI * 2;
+              this.bullets.push({
+                x: this.boss.x,
+                y: this.boss.y,
+                vx: Math.cos(a) * 260,
+                vy: Math.sin(a) * 260,
+                r: 7,
+                color: "#FF2A2A",
+              });
+            }
+          } else {
+            const base = Math.atan2(this.my - this.boss.y, this.mx - this.boss.x);
+            for (let k = -3; k <= 3; k++) {
+              const a = base + k * 0.22;
+              this.bullets.push({
+                x: this.boss.x,
+                y: this.boss.y,
+                vx: Math.cos(a) * 290,
+                vy: Math.sin(a) * 290,
+                r: 6.5,
+                color: "#FFD166",
+              });
+            }
+          }
+        }
+      } else if (this.aiCounterCd <= 0 && this.actTime > 6) {
+        const leftBias = this.aiLeftTime / Math.max(1, this.actTime);
+        const pick = this.aiLastType === "pull" ? "blast" : leftBias > 0.42 ? "pull" : "blast";
+        this.aiLastType = pick;
+        this.aiWarnType = pick;
+        this.aiWarnTimer = 0.9;
+        this.aiCounterCd = 12;
+        this.addFloat(
+          this.boss.x,
+          this.boss.y - 84,
+          pick === "pull" ? "「只會拉著跑？換我拖你進深淵！」" : "「132 BPM，你永遠慢半拍！」",
+          "#FF4D6D",
+          14
+        );
+      }
+    }
+
+    if (this.state === "BOSS" && this.boss.phase === 3) {
+      let aliveCount = 0;
+      this.uiShards.forEach((sh) => {
+        if (!sh.alive) return;
+        aliveCount++;
+        const dx = this.mx - sh.x;
+        const dy = this.my - sh.y;
+        const d = Math.hypot(dx, dy) + 1;
+        if (this.tetherDown && d < haloR + 75) {
+          const pull = 1650 * dt;
+          sh.vx += (dx / d) * pull - (dy / d) * pull * 0.38;
+          sh.vy += (dy / d) * pull + (dx / d) * pull * 0.38;
+        }
+        sh.vx *= damp;
+        sh.vy *= damp;
+        const s = Math.hypot(sh.vx, sh.vy);
+        if (s > V_MAX) {
+          sh.vx = (sh.vx / s) * V_MAX;
+          sh.vy = (sh.vy / s) * V_MAX;
+        }
+        sh.x += sh.vx * dt;
+        sh.y += sh.vy * dt;
+
+        if (sh.x < 54) {
+          sh.x = 54;
+          sh.vx = Math.abs(sh.vx) * 0.72;
+        } else if (sh.x > W - 54) {
+          sh.x = W - 54;
+          sh.vx = -Math.abs(sh.vx) * 0.72;
+        }
+        if (sh.y < 24) {
+          sh.y = 24;
+          sh.vy = Math.abs(sh.vy) * 0.72;
+        } else if (sh.y > H - 24) {
+          sh.y = H - 24;
+          sh.vy = -Math.abs(sh.vy) * 0.72;
+        }
+
+        if (s > 190 && Math.hypot(sh.x - this.boss.x, sh.y - this.boss.y) < 76) {
+          sh.alive = false;
+          const winMult = this.hasRelic("window") ? 1.8 : 1.0;
+          const dmg = 340 * winMult;
+          this.hitstop = 0.065;
+          this.shake = 16;
+          this.chroma = 0.9;
+          this.emit("sound", { name: "perfectBlast" });
+          this.spawnEmbers(sh.x, sh.y, 32, "#FFE8A3", 380);
+          this.addFloat(this.boss.x, this.boss.y - 42, `【${sh.counter}】 -${Math.round(dmg)}`, "#FFE8A3", 22);
+          this.damageBoss(dmg);
+        }
+      });
+
+      if (aliveCount === 0 && !this.boss.vulnerable) {
+        this.boss.vulnerable = true;
+        this.emit("banner", {
+          tag: "裝甲全碎 // 2× 易傷",
+          quote: "神核完全暴露！用反拍爆破處決偽神！",
+        });
+      }
+    }
+
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) {
+        this.bullets.splice(i, 1);
+        continue;
+      }
+      if (Math.hypot(b.x - this.mx, b.y - this.my) < b.r + 6) {
+        this.bullets.splice(i, 1);
+        this.hurtPlayer("遭到相位彈幕擊中！");
+      }
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.r += (r.maxR - r.r) * 14 * dt;
+      r.life -= 3.2 * dt;
+      if (r.life <= 0) this.rings.splice(i, 1);
+    }
+
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const f = this.floats[i];
+      f.y += f.vy * dt;
+      f.life -= 1.05 * dt;
+      if (f.life <= 0) this.floats.splice(i, 1);
+    }
+
+    for (let i = 0; i < MAX_EMBERS; i++) {
+      if (this.elife[i] > 0) {
+        this.elife[i] -= dt;
+        this.ex[i] += this.evx[i] * dt;
+        this.ey[i] += this.evy[i] * dt;
+        this.evx[i] *= 0.94;
+        this.evy[i] *= 0.94;
+      }
+    }
+  }
+}

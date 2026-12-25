@@ -1,0 +1,25 @@
+[package]
+name = "dream-heresy132"
+version = "1.1.0"
+description = "Dream (HERESY-132) — 132 BPM zero-dependency pure ESM physics rhythm arcade"
+authors = ["tico-Lin"]
+edition = "2021"
+
+[lib]
+name = "dream_heresy132_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
