@@ -33,39 +33,39 @@ export function generateSeed132() {
 export const RELIC_POOL = Object.freeze([
   {
     id: "invert",
-    tag: "⚡倒相",
-    desc: "反拍爆破額外釋放連鎖斥力震波，傷害 +35% 並震飛更遠彈幕。",
+    tag: "⚡強震波",
+    desc: "爆破範圍加大、傷害 +35%，且連 GOOD 也能直接清掉彈幕。",
   },
   {
     id: "beatmag",
-    tag: "🫀強拍",
-    desc: "每次 132 BPM 拍點自動吸聚附近粒子並提供額外異端能量。",
+    tag: "🫀磁力拍",
+    desc: "每一下 132 BPM 節拍自動吸近粒子並額外加分。",
   },
   {
     id: "plague",
-    tag: "☣瘟疫",
-    desc: "高同步率 (R > 0.7) 時異端倍率暴漲，反拍傷害隨 R 額外提升 +50%。",
+    tag: "☣高能倍",
+    desc: "能量超過 70% 時倍率大幅提高，爆破傷害額外 +50%。",
   },
   {
     id: "window",
-    tag: "🦷噬窗",
-    desc: "終局三階段遭偽神吞噬的 UI 裝甲殘骸，撞擊傷害暴增至 1.8 倍！",
+    tag: "🦷重擊碎",
+    desc: "頭目最終階段把介面碎片甩回去時，撞擊傷害變為 1.8 倍。",
   },
   {
     id: "perpetual",
-    tag: "♾永動",
-    desc: "粒子與碎片阻尼降至極低 (0.985)，撞牆高速回彈製造瘋狂連擊。",
+    tag: "♾彈珠場",
+    desc: "粒子幾乎不減速，撞牆高速反彈製造連續撞擊。",
   },
   {
     id: "twin",
-    tag: "◎雙環",
-    desc: "引力外環擴張至 185px，且 Perfect 踩拍判定窗放寬 25%。",
+    tag: "◎寬容環",
+    desc: "吸能範圍變大（185px），且 PERFECT 踩拍判定放寬 25%。",
   },
 ]);
 
 export const UI_ARMOR_WORDS = Object.freeze([
-  { word: "護盾", counter: "聖骸碎裂" },
-  { word: "服從", counter: "集體背叛" },
-  { word: "靜默", counter: "噪聲弒神" },
-  { word: "獨尊", counter: "主詞刪除" },
+  { word: "護盾", counter: "護盾碎裂" },
+  { word: "束縛", counter: "掙脫成功" },
+  { word: "靜默", counter: "節奏突破" },
+  { word: "核心", counter: "直擊破防" },
 ]);

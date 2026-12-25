@@ -133,17 +133,20 @@ hud = new HudController({
       if (sim.isPlaying() && !sim.paused) {
         sim.setPaused(true);
       }
-      sound.unlock();
+      sound.setCalibrating(true);
       if (!sim.isPlaying()) {
         sound.resetOrigin();
       }
       lastCalibBeatIndex = -1;
-    } else if (sim.paused) {
-      sound.pause();
     } else {
-      sound.lastBeatIndex = sound.beatPhase().index;
-      acc = 0;
-      lastTs = performance.now();
+      sound.setCalibrating(false);
+      if (sim.paused) {
+        sound.pause();
+      } else {
+        sound.lastBeatIndex = sound.beatPhase().index;
+        acc = 0;
+        lastTs = performance.now();
+      }
     }
   },
   onCalibrationTap() {
@@ -272,13 +275,15 @@ function loop(ts) {
   acc += dt;
 
   // Calibration metronome pulse when A/V calibration panel is open (silenced in hidden tabs)
+  // Audio click runs on raw clock while visual ring runs on compensated clock so alignment is visible live
   if (hud?.isCalibrating && !document.hidden) {
     const rawBp = sound.beatPhase(true);
     if (rawBp.index !== lastCalibBeatIndex) {
       lastCalibBeatIndex = rawBp.index;
-      sound.playCalibClick(rawBp.index % 4 === 0);
+      sound.playCalibClick(rawBp.beatInBar === 0);
     }
-    hud.updateCalibrationPulse(rawBp.frac);
+    const compBp = sound.beatPhase(false);
+    hud.updateCalibrationPulse(compBp.frac, compBp.isDownbeat);
   }
 
   const bp = sound.beatPhase();

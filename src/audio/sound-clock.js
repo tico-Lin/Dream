@@ -1,8 +1,8 @@
 /**
  * Drift-free 132 BPM WebAudio Clock + Procedural Synth + Hybrid OST Bus.
- * Supports A/V latency offset calibration (signed early/late telemetry),
- * all-ages 4/4 groove with gentle streak bloom, comfort-mode waveform softening,
- * strict maxVoices=8 headroom, and full onended node disconnect hygiene.
+ * Supports A/V latency offset calibration (works cleanly even during mid-run pause),
+ * unmistakable 4/4 musical groove (1 downbeat + 2/4 backbeat snap + 3 mid-kick),
+ * comfort-mode waveform softening, strict maxVoices=8 headroom, and 100% disconnect hygiene.
  */
 
 import { BEAT_S } from "../core/constants.js";
@@ -10,15 +10,16 @@ import { BEAT_S } from "../core/constants.js";
 const OFFSET_STORAGE_KEY = "dream_av_offset_ms";
 export const MUTE_STORAGE_KEY = "dream_muted";
 
-// Pre-allocated zero-GC frequency tables (v1.12)
+// Pre-allocated zero-GC frequency tables (v1.12 / v1.17 4/4 musical contour)
 const PERFECT_FREQS = [132, 264, 396];
 const VICTORY_FREQS = [132, 198, 264, 396, 528];
 const BASS_ACT1 = [58, 58, 69, 65];
 const BASS_ACT2 = [68, 68, 82, 73];
 const BASS_P3 = [82, 77, 82, 98];
 const ACCENT_CHORDS = [264, 330, 396, 528];
-const BEAT_PULSE_START = [660, 396, 495, 396];
-const BEAT_PULSE_END = [528, 330, 396, 330];
+// 4/4 contour: Beat 1 bright bell (792->660), Beats 2&4 snappy backbeat (440->330), Beat 3 mid-pulse (528->396)
+const BEAT_PULSE_START = [792, 440, 528, 440];
+const BEAT_PULSE_END = [660, 330, 396, 330];
 
 export class SoundClock {
   constructor() {
@@ -32,6 +33,7 @@ export class SoundClock {
     this.muted = this._loadMuted();
     this.comfortMode = false;
     this.paused = false;
+    this.calibrating = false;
     this._pausedAt = null;
     this.clockOff = null;
     this.t0 = performance.now() / 1000;
@@ -73,6 +75,22 @@ export class SoundClock {
     this.comfortMode = Boolean(enabled);
   }
 
+  setCalibrating(active) {
+    const next = Boolean(active);
+    if (this.calibrating === next) return;
+    this.calibrating = next;
+    if (next) {
+      this.clockOff = null;
+      this.unlock();
+    } else if (this.paused && this.ctx && this.ctx.state === "running") {
+      try {
+        this.ctx.suspend()?.catch?.(() => {});
+      } catch {
+        // Fallback to scalar freeze if suspend is unavailable
+      }
+    }
+  }
+
   getAvOffsetMs() {
     return this.avOffsetMs;
   }
@@ -95,7 +113,7 @@ export class SoundClock {
     if (this._hatNoiseBuf || !this.ctx || typeof this.ctx.createBuffer !== "function") return;
     try {
       const sr = Number.isFinite(this.ctx.sampleRate) && this.ctx.sampleRate > 0 ? this.ctx.sampleRate : 44100;
-      const len = Math.max(1, Math.floor(sr * 0.028));
+      const len = Math.max(1, Math.floor(sr * 0.042));
       const buf = this.ctx.createBuffer(1, len, sr);
       if (buf && typeof buf.getChannelData === "function") {
         const data = buf.getChannelData(0);
@@ -124,7 +142,7 @@ export class SoundClock {
       this.limiter.release.value = 0.12;
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.72;
+      this.master.gain.value = this.muted ? 0 : 0.76;
 
       // -6 dB ducking bus reserved for decoded 132 BPM OST AudioBuffer
       this.ostGain = this.ctx.createGain();
@@ -184,7 +202,7 @@ export class SoundClock {
   }
 
   now() {
-    if (this.paused && this._pausedAt !== null) {
+    if (this.paused && !this.calibrating && this._pausedAt !== null) {
       return this._pausedAt;
     }
     const pNow = performance.now() / 1000;
@@ -201,7 +219,7 @@ export class SoundClock {
     if (this.paused) return;
     this._pausedAt = this.now();
     this.paused = true;
-    if (this.ctx && this.ctx.state === "running") {
+    if (!this.calibrating && this.ctx && this.ctx.state === "running") {
       try {
         this.ctx.suspend()?.catch?.(() => {});
       } catch {
@@ -263,7 +281,7 @@ export class SoundClock {
       // Ignore storage quota / privacy mode errors
     }
     if (this.master && this.ctx) {
-      const unmuteGain = this._lastVacuumSilent === true ? 0.04 : 0.72;
+      const unmuteGain = this._lastVacuumSilent === true ? 0.04 : 0.76;
       this.master.gain.setTargetAtTime(this.muted ? 0 : unmuteGain, this.ctx.currentTime, 0.02);
     }
     return this.muted;
@@ -279,7 +297,7 @@ export class SoundClock {
     if (silent === this._lastVacuumSilent) return;
     this._lastVacuumSilent = silent;
     if (!this.master || !this.ctx || this.muted) return;
-    const target = silent ? 0.04 : 0.72;
+    const target = silent ? 0.04 : 0.76;
     this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
   }
 
@@ -318,15 +336,15 @@ export class SoundClock {
   }
 
   playCalibClick(accent = false) {
-    if (this.muted || this.paused || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
+    if (this.muted || (this.paused && !this.calibrating) || !this.ctx || this.ctx.state !== "running" || this.activeVoices >= this.maxVoices) return;
     const now = this.ctx.currentTime;
-    const gScale = this.comfortMode ? 0.75 : 1;
+    const gScale = this.comfortMode ? 0.78 : 1;
     this.activeVoices++;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = "triangle";
+    osc.type = this.comfortMode ? "sine" : "triangle";
     osc.frequency.setValueAtTime(accent ? 1320 : 880, now);
-    g.gain.setValueAtTime((accent ? 0.34 : 0.24) * gScale, now);
+    g.gain.setValueAtTime((accent ? 0.36 : 0.25) * gScale, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(g);
     g.connect(this.limiter);
@@ -344,20 +362,21 @@ export class SoundClock {
     const safeIdx = Number.isFinite(beatIdx) ? Math.floor(beatIdx) : 1;
     const step = safeIdx & 3;
     const isDownbeat = step === 0;
-    const isBackbeat = step === 2;
+    const isBackbeat = step === 1 || step === 3;
+    const isMidKick = step === 2;
     const now = this.ctx.currentTime;
-    const gScale = this.comfortMode ? 0.75 : 1;
+    const gScale = this.comfortMode ? 0.78 : 1;
 
-    // Layer 1: Punchy 132 BPM Kick (upper-bass attack so phone/laptop speakers reproduce every beat)
+    // Layer 1: Punchy 132 BPM Kick (strongest on Beat 1 & Beat 3, tighter body on Beats 2 & 4)
     this.activeVoices++;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = this.comfortMode ? "sine" : bossPhase === 3 ? "sawtooth" : isDownbeat ? "triangle" : "sine";
-    const startHz = isDownbeat ? 150 : isBackbeat ? 132 : 118;
+    const startHz = isDownbeat ? 156 : isMidKick ? 138 : 122;
     const endHz = bossPhase === 3 ? 58 : act === 2 ? 52 : 48;
     osc.frequency.setValueAtTime(startHz, now);
     osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.13);
-    const peak = (bossPhase > 0 ? 0.46 : 0.40) * (isDownbeat ? 1.15 : isBackbeat ? 1.0 : 0.85) * gScale;
+    const peak = (bossPhase > 0 ? 0.48 : 0.42) * (isDownbeat ? 1.2 : isMidKick ? 1.02 : 0.78) * gScale;
     g.gain.setValueAtTime(peak, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(g);
@@ -370,7 +389,7 @@ export class SoundClock {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     };
 
-    // Layer 2: Audible 132Hz-Harmonic Mid-Range Pulse on EVERY beat (clear on phone/laptop speakers & comfort mode)
+    // Layer 2: Unmistakable 4/4 Mid-Range Pulse on EVERY beat (1=bright bell, 2&4=backbeat, 3=mid)
     if (this.activeVoices <= this.maxVoices - 2) {
       this.activeVoices++;
       const pOsc = this.ctx.createOscillator();
@@ -378,12 +397,12 @@ export class SoundClock {
       pOsc.type = this.comfortMode ? "sine" : "triangle";
       pOsc.frequency.setValueAtTime(BEAT_PULSE_START[step], now);
       pOsc.frequency.exponentialRampToValueAtTime(BEAT_PULSE_END[step], now + 0.055);
-      pGain.gain.setValueAtTime((isDownbeat ? 0.20 : isBackbeat ? 0.15 : 0.12) * gScale, now);
-      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      pGain.gain.setValueAtTime((isDownbeat ? 0.24 : isBackbeat ? 0.16 : 0.15) * gScale, now);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + (isDownbeat ? 0.09 : 0.07));
       pOsc.connect(pGain);
       pGain.connect(this.limiter);
       pOsc.start(now);
-      pOsc.stop(now + 0.085);
+      pOsc.stop(now + 0.095);
       pOsc.onended = () => {
         pOsc.disconnect();
         pGain.disconnect();
@@ -391,15 +410,42 @@ export class SoundClock {
       };
     }
 
-    // Layer 2b: Warm 4/4 Bass Anchor on downbeat (and backbeat in Act 2 / Boss), reserving >= 4 voices for SFX
-    if (this.activeVoices <= this.maxVoices - 4 && (isDownbeat || (isBackbeat && (act === 2 || bossPhase > 0)))) {
+    // Layer 2b: Crisp Backbeat Snare-Snap on Beats 2 & 4 (true 1-2-3-4 "動-噠-動-噠" groove)
+    if (isBackbeat && this.activeVoices <= this.maxVoices - 3) {
+      this._ensureHatNoiseBuffer();
+      if (this._hatNoiseBuf) {
+        this.activeVoices++;
+        const src = this.ctx.createBufferSource();
+        const flt = this.ctx.createBiquadFilter();
+        const sGain = this.ctx.createGain();
+        src.buffer = this._hatNoiseBuf;
+        flt.type = "bandpass";
+        flt.frequency.setValueAtTime(this.comfortMode ? 1800 : 2400, now);
+        sGain.gain.setValueAtTime((this.comfortMode ? 0.065 : 0.12) * gScale, now);
+        sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+        src.connect(flt);
+        flt.connect(sGain);
+        sGain.connect(this.limiter);
+        src.start(now);
+        src.stop(now + 0.044);
+        src.onended = () => {
+          src.disconnect();
+          flt.disconnect();
+          sGain.disconnect();
+          this.activeVoices = Math.max(0, this.activeVoices - 1);
+        };
+      }
+    }
+
+    // Layer 3: Warm 4/4 Bass Anchor on Beat 1 (and Beat 3 in Act 2 / Boss) + Streak Harmonic Bloom
+    if (this.activeVoices <= this.maxVoices - 4 && (isDownbeat || (isMidKick && (act === 2 || bossPhase > 0)))) {
       this.activeVoices++;
       const bassTable = bossPhase === 3 ? BASS_P3 : act === 2 ? BASS_ACT2 : BASS_ACT1;
       const bOsc = this.ctx.createOscillator();
       const bGain = this.ctx.createGain();
       bOsc.type = this.comfortMode ? "sine" : "triangle";
       bOsc.frequency.setValueAtTime(bassTable[step] * 1.5, now);
-      bGain.gain.setValueAtTime((isDownbeat ? 0.12 : 0.08) * gScale, now);
+      bGain.gain.setValueAtTime((isDownbeat ? 0.13 : 0.09) * gScale, now);
       bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
       bOsc.connect(bGain);
       bGain.connect(this.limiter);
@@ -412,52 +458,25 @@ export class SoundClock {
       };
     }
 
-    // Layer 3: Gentle Streak Harmonic Bloom (Beat 1, streak >= 4) OR subtle offbeat brush (suppressed in comfort mode)
-    if (this.activeVoices <= this.maxVoices - 4) {
-      if (isDownbeat && streak >= 4) {
-        this.activeVoices++;
-        const barIdx = (safeIdx >> 2) & 3;
-        const freq = ACCENT_CHORDS[barIdx] * (streak >= 16 && !this.comfortMode ? 1.5 : 1);
-        const hOsc = this.ctx.createOscillator();
-        const hGain = this.ctx.createGain();
-        hOsc.type = this.comfortMode ? "sine" : "triangle";
-        hOsc.frequency.setValueAtTime(freq, now);
-        hGain.gain.setValueAtTime(0.045 * gScale, now);
-        hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-        hOsc.connect(hGain);
-        hGain.connect(this.limiter);
-        hOsc.start(now);
-        hOsc.stop(now + 0.26);
-        hOsc.onended = () => {
-          hOsc.disconnect();
-          hGain.disconnect();
-          this.activeVoices = Math.max(0, this.activeVoices - 1);
-        };
-      } else if (!this.comfortMode && (step === 1 || step === 3)) {
-        this._ensureHatNoiseBuffer();
-        if (this._hatNoiseBuf) {
-          this.activeVoices++;
-          const src = this.ctx.createBufferSource();
-          const flt = this.ctx.createBiquadFilter();
-          const hGain = this.ctx.createGain();
-          src.buffer = this._hatNoiseBuf;
-          flt.type = "bandpass";
-          flt.frequency.setValueAtTime(4200, now);
-          hGain.gain.setValueAtTime(0.032, now);
-          hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
-          src.connect(flt);
-          flt.connect(hGain);
-          hGain.connect(this.limiter);
-          src.start(now);
-          src.stop(now + 0.032);
-          src.onended = () => {
-            src.disconnect();
-            flt.disconnect();
-            hGain.disconnect();
-            this.activeVoices = Math.max(0, this.activeVoices - 1);
-          };
-        }
-      }
+    if (this.activeVoices <= this.maxVoices - 4 && isDownbeat && streak >= 4) {
+      this.activeVoices++;
+      const barIdx = (safeIdx >> 2) & 3;
+      const freq = ACCENT_CHORDS[barIdx] * (streak >= 16 && !this.comfortMode ? 1.5 : 1);
+      const hOsc = this.ctx.createOscillator();
+      const hGain = this.ctx.createGain();
+      hOsc.type = this.comfortMode ? "sine" : "triangle";
+      hOsc.frequency.setValueAtTime(freq, now);
+      hGain.gain.setValueAtTime(0.05 * gScale, now);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      hOsc.connect(hGain);
+      hGain.connect(this.limiter);
+      hOsc.start(now);
+      hOsc.stop(now + 0.26);
+      hOsc.onended = () => {
+        hOsc.disconnect();
+        hGain.disconnect();
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      };
     }
   }
 
