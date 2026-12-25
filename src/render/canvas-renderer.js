@@ -663,10 +663,11 @@ export class CanvasRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // v1.6 2-Beat Visual Resume Countdown (aligned to 132 BPM, zero-jump recovery)
+    // v1.21 2-Beat Visual Resume Countdown (phase-locked to 132 BPM SoundClock bp.frac)
     if (sim.isPlaying() && !sim.paused && sim.resumeCountdown > 0) {
       const beatNum = Math.min(2, Math.max(1, Math.ceil(sim.resumeCountdown / BEAT_S)));
-      const subFrac = (sim.resumeCountdown % BEAT_S) / BEAT_S;
+      const beatFrac = Math.max(0, Math.min(1, Number.isFinite(bp?.frac) ? bp.frac : 0));
+      const subFrac = 1 - beatFrac;
       ctx.save();
       ctx.fillStyle = "rgba(8, 8, 12, 0.36)";
       ctx.fillRect(0, 0, W, H);

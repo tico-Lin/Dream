@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.21.0 — 復拍與選強化 2 拍倒數有聲接拍與 132 BPM 視覺鎖相
+- **修復 2 拍「準備接拍」倒數完全靜音痛點（`src/core/simulation.js`）**：先前 `onBeatTick()` 在 `resumeCountdown > 0` 時提早 `return`，導致從暫停恢復或選完「能力強化 3 選 1」進入 2 拍倒數時完全沒有 132 BPM 節拍聲、直到開打當下才突然恢復出聲。現在保留暫停靜音，但在 `resumeCountdown > 0` 期間會先發出既有的 `beat` 節拍音效事件，再嚴格攔截熱身計數、彈幕生成與規則副作用（零新增音軌、嚴守 `maxVoices = 8` 預算），讓全齡玩家都能聽著 132 BPM 鼓點從容「1、2、接拍」。
+- **視覺倒數環與真實 132 BPM 音訊時鐘 1:1 鎖相（`src/render/canvas-renderer.js`）**：將倒數收縮環半徑由點擊當下時間餘數 `(sim.resumeCountdown % BEAT_S) / BEAT_S` 改為直接鎖定 `SoundClock` 真實相位 `1 - bp.frac`（含 `NaN` 防呆），使倒數光環在每拍落點精準收束至 `46px`，徹底消除視覺與聽覺不同步的拍點錯位。
+- **無頭驗證擴充（20/20）**：於 `scripts/verify-sim.mjs` 新增第 20 套驗證，覆蓋暫停恢復與選強化後 2 拍倒數的「有聲節拍＋零彈幕／零熱身副作用」、暫停態零發聲，以及 Mock Canvas2D 倒數環 132 BPM 相位鎖定與 `NaN` 防呆實測，同步更新 `sw.js` 快取版本至 `v1.21.0`。
+
 ### v1.20.0 — 全裝置游標雙環解疊與無雙虛線衝突（零新介面清晰化）
 - **徹底消除手機觸控同心圓 100% 重疊與桌機黏連（`src/render/canvas-renderer.js`）**：修正先前觸控模式下節拍甜區環（`ringMin = 24px`）與 `R` 能量弧（`rArcRadius = 24px`）完全重疊在同半徑、以及桌機端兩環間距過窄的問題。導入零 GC 預配置幾何常數 `getCursorRingMetrics(touchInput)`（桌機 `11px` / `18px`，觸控 `24px` / `33px`），讓中心核心、內圈虛線甜區環與外圈實線能量弧在每一幀皆保持清晰暗間隙，同時將「`放開洩壓！`」提示外移至 `rArcRadius` 與指腹之外。
 - **消除高壓瞬間雙虛線打架（色弱友善＋護眼無閃爍）**：保留內圈節拍甜區作為唯一虛線環（`TARGET_DASH`），外圈 `R` 能量弧全面改為圓角實線弧；觸發過載警戒時改以加粗實線弧（`3.2px`）與柔光外環雙重標示（護眼模式沿用暖橘 `#FF8A65`，零頻閃），在 `inPerfect` 與 `overSyncWarning` 同幀出現時依然一眼分明。
