@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { FIXED_DT, N, BEAT_S } from "../src/core/constants.js";
+import { CanvasRenderer, getCursorRingMetrics } from "../src/render/canvas-renderer.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
@@ -1110,7 +1111,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.19.0"), "sw.js cache must bump to v1.19.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.20.0"), "sw.js cache must bump to v1.20.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1217,7 +1218,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.19.0", "package.json version must bump to 1.19.0");
+    assert.equal(pkgSrc.version, "1.20.0", "package.json version must bump to 1.20.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1574,4 +1575,113 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 18/18 v1.19 POST-RELIC 2-BEAT SAFE BRIDGE & TRANSITION HYGIENE PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.19 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 19. v1.20 Cursor Dual-Ring Radial Separation & Zero Double-Dash Conflict
+// =========================================================================
+{
+  // 19a. Zero-GC frozen SSOT geometry metrics & strict positive edge-to-edge clearances
+  const mDesk = getCursorRingMetrics(false);
+  const mTouch = getCursorRingMetrics(true);
+  assert.strictEqual(mDesk, getCursorRingMetrics(false), "Desktop cursor metrics must return pre-allocated zero-GC object");
+  assert.strictEqual(mTouch, getCursorRingMetrics(true), "Touch cursor metrics must return pre-allocated zero-GC object");
+  assert.ok(Object.isFrozen(mDesk) && Object.isFrozen(mTouch), "Cursor ring metric tables must be frozen");
+
+  // Worst-case stroke widths: beat ring max 3.0px, R-arc max 3.2px; deadParry core radius = 8px
+  const maxHalfStrokes = 3.0 / 2 + 3.2 / 2; // 3.1px
+  const deskGap = mDesk.rArcRadius - mDesk.ringMin - maxHalfStrokes;
+  const touchGap = mTouch.rArcRadius - mTouch.ringMin - maxHalfStrokes;
+  assert.ok(deskGap >= 3.5, `Desktop edge-to-edge gap between beat ring and R-arc must be >= 3.5px (got ${deskGap})`);
+  assert.ok(touchGap >= 5.5, `Touch edge-to-edge gap between beat ring and R-arc must be >= 5.5px (got ${touchGap})`);
+  assert.ok(mDesk.ringMin - 3.0 / 2 > 8, "Desktop beat ring inner edge must clear 8px deadParry core");
+  assert.ok(mDesk.cueOffset >= mDesk.rArcRadius + 14, "Desktop overload cue must clear outer R-arc");
+  assert.ok(mTouch.cueOffset >= mTouch.rArcRadius + 16, "Touch overload cue must clear outer R-arc and thumb");
+
+  // 19b. Headless Mock Canvas2D verification under worst-case (inPerfect && overSyncWarning)
+  const runMockRender = (touchInput, comfortMode, px, py) => {
+    const arcs = [];
+    const texts = [];
+    let currentDash = [];
+    const dashStack = [];
+    const mockCtx = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      globalAlpha: 1,
+      font: "",
+      textAlign: "left",
+      shadowBlur: 0,
+      shadowColor: "",
+      setTransform() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      transform() {},
+      save() {
+        dashStack.push(currentDash);
+      },
+      restore() {
+        currentDash = dashStack.pop() || [];
+      },
+      setLineDash(arr) {
+        currentDash = Array.isArray(arr) ? arr.slice() : [];
+      },
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      fill() {},
+      stroke() {},
+      arc(x, y, r, sAngle, eAngle) {
+        arcs.push({ x, y, r, sAngle, eAngle, dashed: currentDash.length > 0, lineWidth: this.lineWidth, strokeStyle: this.strokeStyle });
+      },
+      fillText(text, x, y) {
+        texts.push({ text, x, y });
+      },
+      createRadialGradient() {
+        return { addColorStop() {} };
+      },
+    };
+    const mockCanvas = { getContext: () => mockCtx, width: 1280, height: 720 };
+    const renderer = new CanvasRenderer(mockCanvas);
+    renderer.resize(1280, 720, 1);
+    renderer.setTouchMode(touchInput);
+    renderer.setComfortMode(comfortMode);
+
+    const sim20 = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim20.startRun("arcade");
+    sim20.setPointer(px, py);
+    sim20.R = 0.88;
+    sim20.overSyncWarning = true;
+
+    renderer.render(sim20, { index: 4, beatInBar: 0, frac: 0.02, distSec: 0.01, signedSec: 0.01 }, false);
+    return { arcs, texts };
+  };
+
+  for (const touchInput of [false, true]) {
+    const metrics = getCursorRingMetrics(touchInput);
+    const { arcs, texts } = runMockRender(touchInput, touchInput, 640, 360);
+    const targetArc = arcs.find((a) => a.x === 640 && a.y === 360 && a.r === metrics.ringMin && a.dashed);
+    const rGaugeArc = arcs.find((a) => a.x === 640 && a.y === 360 && a.r === metrics.rArcRadius);
+    const rHaloArc = arcs.find((a) => a.x === 640 && a.y === 360 && a.r === metrics.rArcRadius + 3.5);
+    const cue = texts.find((t) => t.text === "放開洩壓！");
+
+    assert.ok(targetArc, `touch=${touchInput}: inner sweet-spot target ring must be rendered dashed at ringMin=${metrics.ringMin}`);
+    assert.ok(rGaugeArc, `touch=${touchInput}: outer R-as-Ammo arc must be rendered at rArcRadius=${metrics.rArcRadius}`);
+    assert.equal(rGaugeArc.dashed, false, `touch=${touchInput}: outer R-as-Ammo arc must remain solid during overSyncWarning (zero double-dash conflict)`);
+    assert.ok(rHaloArc && !rHaloArc.dashed, `touch=${touchInput}: overSyncWarning must draw solid outer warning halo`);
+    assert.ok(cue && cue.y <= 360 - metrics.rArcRadius - 14, `touch=${touchInput}: overload cue must float cleanly above outer R-arc`);
+  }
+
+  // Top-edge clamp safety when pointer is near top HUD
+  const topRes = runMockRender(true, false, 20, 20);
+  const topCue = topRes.texts.find((t) => t.text === "放開洩壓！");
+  assert.ok(topCue && topCue.x >= 48 && topCue.y >= 64, "Overload cue must stay clamped inside safe HUD margins near screen corner");
+
+  console.log("[verify-sim] 19/19 v1.20 CURSOR DUAL-RING SEPARATION & ZERO DOUBLE-DASH PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.20 FULL SUITE VERIFIED HEADLESSLY!");
