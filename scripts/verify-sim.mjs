@@ -13,7 +13,7 @@ import { CanvasRenderer, getCursorRingMetrics } from "../src/render/canvas-rende
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
-import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest, formatModePbText } from "../src/platform/hud.js";
+import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest, formatModePbText, computeTopStackOffsets, HUD_STACK_GAP_PX } from "../src/platform/hud.js";
 import { InputController } from "../src/platform/input.js";
 
 // =========================================================================
@@ -1111,7 +1111,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.21.0"), "sw.js cache must bump to v1.21.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.22.0"), "sw.js cache must bump to v1.22.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1218,7 +1218,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.21.0", "package.json version must bump to 1.21.0");
+    assert.equal(pkgSrc.version, "1.22.0", "package.json version must bump to 1.22.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1802,4 +1802,48 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 20/20 v1.21 AUDIBLE PHASE-LOCKED 2-BEAT RESUME COUNTDOWN PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.21 FULL SUITE VERIFIED HEADLESSLY!");
+// ── Suite 21: v1.22 Zero-Overlap Responsive Top HUD Stack & Narrow-Screen Bottom Anti-Clipping ──
+{
+  // 21a. Pure SSOT offset calculation across desktop single-row, wrapped mobile/relics, narrow 3-row + notch, and invalid inputs
+  const singleRow = computeTopStackOffsets(56, 30, 0);
+  assert.ok(singleRow.bossTop >= 56 + HUD_STACK_GAP_PX, `Single-row bossTop (${singleRow.bossTop}) must clear hudTopBottom + gap`);
+  assert.ok(singleRow.oracleTop >= singleRow.bossTop + 30 + HUD_STACK_GAP_PX, `Single-row oracleTop (${singleRow.oracleTop}) must clear boss bar + gap`);
+
+  const wrappedTwoRow = computeTopStackOffsets(112, 32, 0);
+  assert.equal(wrappedTwoRow.bossTop, 120, "Wrapped 2-row HUD (112px) must push boss bar down to 120px");
+  assert.equal(wrappedTwoRow.oracleTop, 160, "Oracle must stack cleanly below wrapped boss bar (160px)");
+
+  const narrowNotch = computeTopStackOffsets(146, 36, 44);
+  assert.ok(narrowNotch.bossTop >= 146 + HUD_STACK_GAP_PX, "3-row narrow HUD + notch must keep >=8px gap above boss bar");
+  assert.ok(narrowNotch.oracleTop >= narrowNotch.bossTop + 36 + HUD_STACK_GAP_PX, "Oracle must keep >=8px gap below tall boss bar");
+
+  const nanFallback = computeTopStackOffsets(Number.NaN, Number.POSITIVE_INFINITY, -10);
+  assert.ok(Number.isFinite(nanFallback.bossTop) && nanFallback.bossTop >= 64, "Non-finite hudTopBottom must fall back cleanly to >=64px");
+  assert.ok(Number.isFinite(nanFallback.oracleTop) && nanFallback.oracleTop >= nanFallback.bossTop + 40, "Non-finite bossBarHeight must keep >=40px oracle spacing");
+
+  // 21b. Static CSS & HUD hot-path contracts
+  const cssSrc = fs.readFileSync(new URL("../styles/main.css", import.meta.url), "utf8");
+  const hudSrc = fs.readFileSync(new URL("../src/platform/hud.js", import.meta.url), "utf8");
+  const swSrc = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+
+  assert.ok(cssSrc.includes("--boss-bar-top:"), "main.css must define --boss-bar-top SSOT variable");
+  assert.ok(cssSrc.includes("--oracle-top:"), "main.css must define --oracle-top SSOT variable");
+  assert.ok(/\.boss-bar-wrap\s*\{[\s\S]*?top:\s*var\(--boss-bar-top\)/.test(cssSrc), ".boss-bar-wrap must consume var(--boss-bar-top)");
+  assert.ok(/\.hallucination-oracle\s*\{[\s\S]*?top:\s*var\(--oracle-top\)/.test(cssSrc), ".hallucination-oracle must consume var(--oracle-top)");
+  assert.ok(!cssSrc.includes("top: calc(60px + var(--safe-top))"), "Hardcoded 60px boss-bar collision offset must be removed");
+  assert.ok(!cssSrc.includes("top: calc(96px + var(--safe-top))"), "Hardcoded 96px oracle collision offset must be removed");
+  assert.ok(/#stageLabel,\s*#streakLabel\s*\{[^}]*flex-shrink:\s*0/.test(cssSrc), "#stageLabel and #streakLabel must be protected with flex-shrink: 0");
+  assert.ok(/\.hud-bottom \.desktop-only,\s*\.hud-bottom \.touch-only\s*\{[^}]*min-width:\s*0/.test(cssSrc), "Middle HUD hints must have min-width: 0 for flex ellipsis");
+  assert.ok(/@media \(max-width: 640px\)[\s\S]*?\.safe-controls\s*\{[^}]*flex-wrap:\s*wrap/.test(cssSrc), "Narrow-screen .safe-controls must allow flex-wrap");
+  assert.ok(/@media \(max-width: 640px\)[\s\S]*?\.safe-btn\s*\{[^}]*min-height:\s*44px[^}]*min-width:\s*44px/.test(cssSrc), "Narrow-screen buttons must preserve 44x44px WCAG touch targets");
+  assert.ok(/@media \(max-width: 420px\)[\s\S]*?\.hud-bottom \.touch-only\s*\{[^}]*display:\s*none/.test(cssSrc), "<=420px phones must hide verbose touch hint to protect #streakLabel");
+
+  // Ensure syncTopStackOffsets is NEVER invoked inside 60Hz updateLiveScore()
+  const liveScoreMatch = hudSrc.match(/updateLiveScore\(sim\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(liveScoreMatch && !liveScoreMatch[0].includes("syncTopStackOffsets"), "syncTopStackOffsets must never run inside 60Hz updateLiveScore()");
+  assert.ok(swSrc.includes("dream-heresy132-v1.22.0"), "sw.js cache version must match v1.22.0");
+
+  console.log("[verify-sim] 21/21 v1.22 ZERO-OVERLAP TOP HUD STACK & NARROW-SCREEN ANTI-CLIP PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.22 FULL SUITE VERIFIED HEADLESSLY!");
