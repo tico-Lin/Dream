@@ -305,6 +305,43 @@ export class GameSimulation {
     }
   }
 
+  _swapRemove(arr, index) {
+    const last = arr.length - 1;
+    if (index !== last) arr[index] = arr[last];
+    arr.pop();
+  }
+
+  _spawnBulletSafe(sx, sy, vx, vy, r, color, minDist = 64) {
+    let bx = sx;
+    let by = sy;
+    const dx = bx - this.mx;
+    const dy = by - this.my;
+    if (dx * dx + dy * dy < minDist * minDist) {
+      const spd = Math.hypot(vx, vy);
+      let ux = spd > 1e-4 ? vx / spd : 1;
+      let uy = spd > 1e-4 ? vy / spd : 0;
+      let candX = this.mx + ux * minDist;
+      let candY = this.my + uy * minDist;
+      if (candX < 12 || candX > this.width - 12 || candY < 12 || candY > this.height - 12) {
+        const toCx = this.width * 0.5 - this.mx;
+        const toCy = this.height * 0.5 - this.my;
+        const cd = Math.hypot(toCx, toCy);
+        if (cd > 1e-4) {
+          ux = toCx / cd;
+          uy = toCy / cd;
+        } else {
+          ux = 1;
+          uy = 0;
+        }
+        candX = this.mx + ux * minDist;
+        candY = this.my + uy * minDist;
+      }
+      bx = Math.min(this.width - 12, Math.max(12, candX));
+      by = Math.min(this.height - 12, Math.max(12, candY));
+    }
+    this.bullets.push({ x: bx, y: by, vx, vy, r, color });
+  }
+
   addFloat(x, y, text, color = "#00FFD1", size = 15) {
     const safeX = Math.max(48, Math.min(Math.max(48, this.width - 48), Number.isFinite(x) ? x : this.width * 0.5));
     const safeY = Math.max(56, Math.min(Math.max(56, this.height - 28), Number.isFinite(y) ? y : this.height * 0.5));
@@ -587,7 +624,8 @@ export class GameSimulation {
       { x: Math.max(W - 180, W * 0.75), y: 44, label: this.relics[0] ? this.relics[0].tag : "異端計數" },
       { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "132 BPM 鐘" },
     ];
-    UI_ARMOR_WORDS.forEach((item, idx) => {
+    for (let idx = 0, len = UI_ARMOR_WORDS.length; idx < len; idx++) {
+      const item = UI_ARMOR_WORDS[idx];
       const c = coords[idx];
       this.uiShards.push({
         x: c.x,
@@ -601,7 +639,7 @@ export class GameSimulation {
         label: c.label,
         alive: true,
       });
-    });
+    }
   }
 
   triggerExecution() {
@@ -710,15 +748,22 @@ export class GameSimulation {
     // v1.5 R-as-Ammo: Blast power scales with live Kuramoto R, and on-beat blasts vent phase pressure
     const ammoMult = 0.7 + this.R * 1.35;
     const power = this.rules.computeBlastPower(this, grade, basePower) * ammoMult;
-    // v1.11 All-Ages Safety Vent: OFF-BEAT still vents 0.08 so releasing never traps players in silent R-overload
-    this.lastVentAmount = grade === "PERFECT" ? 0.32 : grade === "GOOD" ? 0.16 : 0.08;
+    // v1.11/v1.13 Honest All-Ages Safety Vent: normal OFF-BEAT vents 0.08; emergency release during red overSyncWarning vents 0.20 so players genuinely escape overload
+    this.lastVentAmount =
+      grade === "PERFECT"
+        ? 0.32
+        : grade === "GOOD"
+        ? 0.16
+        : this.overSyncWarning
+        ? 0.2
+        : 0.08;
     if (this.lastVentAmount > 0) {
       const scatterCount = Math.floor(N * this.lastVentAmount);
       for (let i = 0; i < scatterCount; i++) {
         const idx = (i * 7 + Math.floor(this.runTime * 60)) % N;
         this.pth[idx] = (this.pth[idx] + Math.PI * (0.65 + (i % 5) * 0.14)) % (Math.PI * 2);
       }
-      // Recompute R immediately after venting
+      // Recompute R immediately after venting and sync overSyncWarning on the same frame
       let vsc = 0;
       let vss = 0;
       for (let i = 0; i < N; i++) {
@@ -726,6 +771,9 @@ export class GameSimulation {
         vss += Math.sin(this.pth[i]);
       }
       this.R = Math.hypot(vsc, vss) / N;
+      const stillWarn = this.R >= phys.overSyncThreshold - 0.10;
+      this.overSyncWarning = stillWarn;
+      this._wasOverSyncWarning = stillWarn;
     }
     this.rules.onBeatBlast(this, grade, beatPhase);
 
@@ -774,8 +822,9 @@ export class GameSimulation {
       }
     }
 
-    this.uiShards.forEach((sh) => {
-      if (!sh.alive) return;
+    for (let i = 0, len = this.uiShards.length; i < len; i++) {
+      const sh = this.uiShards[i];
+      if (!sh.alive) continue;
       const dx = sh.x - this.mx;
       const dy = sh.y - this.my;
       const d = Math.hypot(dx, dy);
@@ -787,7 +836,7 @@ export class GameSimulation {
         sh.vx = (toBx / bd) * spd;
         sh.vy = (toBy / bd) * spd;
       }
-    });
+    }
 
     if (this.state === "ACT2") {
       for (let i = this.nodes.length - 1; i >= 0; i--) {
@@ -921,28 +970,28 @@ export class GameSimulation {
       }
       if (beatIdx % 2 === 0) {
         const a = Math.atan2(this.my - H * 0.5, this.mx - W * 0.5) + (Math.random() - 0.5) * 0.5;
-        this.bullets.push({
-          x: W * 0.5,
-          y: H * 0.5,
-          vx: Math.cos(a) * 210 * spdScale,
-          vy: Math.sin(a) * 210 * spdScale,
-          r: 6,
-          color: "#FFB703",
-        });
+        this._spawnBulletSafe(
+          W * 0.5,
+          H * 0.5,
+          Math.cos(a) * 210 * spdScale,
+          Math.sin(a) * 210 * spdScale,
+          6,
+          "#FFB703"
+        );
       }
     } else if (this.state === "ACT2") {
       if (beatIdx % 2 === 0 && this.nodes.length > 0) {
         const nd = this.nodes[beatIdx % this.nodes.length];
         for (let k = -1; k <= 1; k++) {
           const a = Math.atan2(this.my - nd.y, this.mx - nd.x) + k * 0.36;
-          this.bullets.push({
-            x: nd.x,
-            y: nd.y,
-            vx: Math.cos(a) * 225 * spdScale,
-            vy: Math.sin(a) * 225 * spdScale,
-            r: 6,
-            color: "#00FFD1",
-          });
+          this._spawnBulletSafe(
+            nd.x,
+            nd.y,
+            Math.cos(a) * 225 * spdScale,
+            Math.sin(a) * 225 * spdScale,
+            6,
+            "#00FFD1"
+          );
         }
       }
     } else if (this.state === "BOSS" && this.boss.active) {
@@ -952,40 +1001,40 @@ export class GameSimulation {
         const count = 6;
         for (let k = 0; k < count; k++) {
           const a = this.boss.angle + (k / count) * Math.PI * 2;
-          this.bullets.push({
-            x: bx,
-            y: by,
-            vx: Math.cos(a) * 215 * spdScale,
-            vy: Math.sin(a) * 215 * spdScale,
-            r: 6,
-            color: "#FFD166",
-          });
+          this._spawnBulletSafe(
+            bx,
+            by,
+            Math.cos(a) * 215 * spdScale,
+            Math.sin(a) * 215 * spdScale,
+            6,
+            "#FFD166"
+          );
         }
       } else if (this.boss.phase === 2) {
         const count = 8;
         for (let k = 0; k < count; k++) {
           const a = -this.boss.angle * 1.4 + (k / count) * Math.PI * 2;
-          this.bullets.push({
-            x: bx,
-            y: by,
-            vx: Math.cos(a) * 240 * spdScale,
-            vy: Math.sin(a) * 240 * spdScale,
-            r: 6,
-            color: "#4ECDC4",
-          });
+          this._spawnBulletSafe(
+            bx,
+            by,
+            Math.cos(a) * 240 * spdScale,
+            Math.sin(a) * 240 * spdScale,
+            6,
+            "#4ECDC4"
+          );
         }
       } else if (this.boss.phase === 3) {
         const base = Math.atan2(this.my - by, this.mx - bx);
         for (let k = -2; k <= 2; k++) {
           const a = base + k * 0.28;
-          this.bullets.push({
-            x: bx,
-            y: by,
-            vx: Math.cos(a) * 255 * spdScale,
-            vy: Math.sin(a) * 255 * spdScale,
-            r: 6.5,
-            color: "#FF3B3B",
-          });
+          this._spawnBulletSafe(
+            bx,
+            by,
+            Math.cos(a) * 255 * spdScale,
+            Math.sin(a) * 255 * spdScale,
+            6.5,
+            "#FF3B3B"
+          );
         }
       }
 
@@ -1035,7 +1084,7 @@ export class GameSimulation {
       return;
     }
 
-    if (["RELIC1", "RELIC2", "WIN", "LOSE"].includes(this.state)) return;
+    if (this.state === "RELIC1" || this.state === "RELIC2" || this.state === "WIN" || this.state === "LOSE") return;
 
     const playing = this.isPlaying();
     if (playing) {
@@ -1197,11 +1246,12 @@ export class GameSimulation {
     }
 
     if (this.state === "ACT2") {
-      this.nodes.forEach((nd) => {
+      for (let i = 0, len = this.nodes.length; i < len; i++) {
+        const nd = this.nodes[i];
         nd.angle += 0.65 * dt;
         nd.x = W * 0.5 + Math.cos(nd.angle) * nd.dist;
         nd.y = H * 0.5 + Math.sin(nd.angle) * nd.dist;
-      });
+      }
       if (this.nodes.length === 0 || (this.loopCount === 1 && this.score >= 850)) {
         this.rules.onAct2Complete(this);
         return;
@@ -1239,27 +1289,27 @@ export class GameSimulation {
           if (this.aiWarnType === "pull") {
             for (let k = 0; k < 10; k++) {
               const a = (k / 10) * Math.PI * 2;
-              this.bullets.push({
-                x: this.boss.x,
-                y: this.boss.y,
-                vx: Math.cos(a) * 260 * spdScale,
-                vy: Math.sin(a) * 260 * spdScale,
-                r: 7,
-                color: "#FF2A2A",
-              });
+              this._spawnBulletSafe(
+                this.boss.x,
+                this.boss.y,
+                Math.cos(a) * 260 * spdScale,
+                Math.sin(a) * 260 * spdScale,
+                7,
+                "#FF2A2A"
+              );
             }
           } else {
             const base = Math.atan2(this.my - this.boss.y, this.mx - this.boss.x);
             for (let k = -3; k <= 3; k++) {
               const a = base + k * 0.22;
-              this.bullets.push({
-                x: this.boss.x,
-                y: this.boss.y,
-                vx: Math.cos(a) * 290 * spdScale,
-                vy: Math.sin(a) * 290 * spdScale,
-                r: 6.5,
-                color: "#FFD166",
-              });
+              this._spawnBulletSafe(
+                this.boss.x,
+                this.boss.y,
+                Math.cos(a) * 290 * spdScale,
+                Math.sin(a) * 290 * spdScale,
+                6.5,
+                "#FFD166"
+              );
             }
           }
         }
@@ -1281,8 +1331,9 @@ export class GameSimulation {
 
     if (this.state === "BOSS" && this.boss.phase === 3) {
       let aliveCount = 0;
-      this.uiShards.forEach((sh) => {
-        if (!sh.alive) return;
+      for (let i = 0, len = this.uiShards.length; i < len; i++) {
+        const sh = this.uiShards[i];
+        if (!sh.alive) continue;
         aliveCount++;
         const dx = this.mx - sh.x;
         const dy = this.my - sh.y;
@@ -1329,7 +1380,7 @@ export class GameSimulation {
           this.addFloat(this.boss.x, this.boss.y - 42, `【${sh.counter}】 -${Math.round(dmg)}`, "#FFE8A3", 22);
           this.damageBoss(dmg);
         }
-      });
+      }
 
       if (aliveCount === 0 && !this.boss.vulnerable) {
         this.boss.vulnerable = true;
@@ -1345,11 +1396,11 @@ export class GameSimulation {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) {
-        this.bullets.splice(i, 1);
+        this._swapRemove(this.bullets, i);
         continue;
       }
       if (Math.hypot(b.x - this.mx, b.y - this.my) < b.r + 6) {
-        this.bullets.splice(i, 1);
+        this._swapRemove(this.bullets, i);
         if (!(this.rules.onBulletHit && this.rules.onBulletHit(this, b))) {
           this.hurtPlayer("遭到相位彈幕擊中！");
         }
@@ -1360,7 +1411,7 @@ export class GameSimulation {
       const r = this.rings[i];
       r.r += (r.maxR - r.r) * 14 * dt;
       r.life -= 3.2 * dt;
-      if (r.life <= 0) this.rings.splice(i, 1);
+      if (r.life <= 0) this._swapRemove(this.rings, i);
     }
 
     for (let i = this.floats.length - 1; i >= 0; i--) {

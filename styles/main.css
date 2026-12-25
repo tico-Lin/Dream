@@ -269,6 +269,7 @@ body.show-cursor #game {
   padding: calc(24px + var(--safe-top)) calc(20px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(20px + var(--safe-left));
   background: radial-gradient(circle at center, rgba(8, 8, 11, 0.32), rgba(8, 8, 11, 0.84));
   overflow-y: auto;
+  touch-action: pan-y;
   transition: opacity 0.45s ease;
 }
 
@@ -410,8 +411,9 @@ body.show-cursor #game {
   border: 1.5px solid rgba(0, 255, 209, 0.45);
   border-radius: 16px;
   padding: 24px 20px;
-  max-height: calc(100dvh - 28px);
+  max-height: calc(100dvh - 28px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
+  touch-action: pan-y;
   text-align: center;
 }
 
@@ -492,6 +494,7 @@ body.show-cursor #game {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .relic-modal.open { display: flex; }
@@ -603,6 +606,7 @@ body.show-cursor #game {
   width: min(560px, 100%);
   max-height: calc(100dvh - 36px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
+  touch-action: pan-y;
   background: rgba(16, 12, 16, 0.96);
   border: 1.5px solid var(--gold);
   border-radius: 16px;
@@ -711,8 +715,9 @@ body.show-cursor #game {
   border: 1.5px solid rgba(0, 255, 209, 0.5);
   border-radius: 16px;
   padding: 26px 22px;
-  max-height: calc(100dvh - 28px);
+  max-height: calc(100dvh - 28px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
+  touch-action: pan-y;
   text-align: center;
 }
 

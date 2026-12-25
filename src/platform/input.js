@@ -53,6 +53,7 @@ export class InputController {
 
   attach() {
     this._bound.pointermove = (e) => {
+      if (this.isModalOpen?.()) return;
       if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
         return;
       }

@@ -39,10 +39,10 @@ import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/pl
   assert.ok(rHigh > 0.85, `Expected high R before blast, got ${rHigh}`);
   assert.equal(sim.overSyncWarning, true, "High R must trigger overSyncWarning");
 
-  // v1.11 All-Ages Safety Vent: OFF-BEAT vents minimal 0.08 (< GOOD 0.16 < PERFECT 0.32)
+  // v1.11/v1.13 Honest Emergency Safety Vent: OFF-BEAT during overSyncWarning vents 0.20 (< PERFECT 0.32) to genuinely escape overload
   sim.blastCd = 0;
   assert.equal(sim.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
-  assert.equal(sim.lastVentAmount, 0.08, "OFF-BEAT must provide minimal 0.08 safety vent");
+  assert.equal(sim.lastVentAmount, 0.2, "Emergency OFF-BEAT during overSyncWarning must vent 0.20");
 
   // PERFECT blast MUST vent R and scatter phase pressure
   sim.blastCd = 0;
@@ -906,9 +906,100 @@ import { PB_STORAGE_KEY, loadPersonalBests, recordPersonalBest } from "../src/pl
   assert.equal(render11.includes("for (let c = 0; c < h.sporeCols"), false, "Spore loop must not shadow outer comfort variable c");
   assert.ok(render11.includes("_devourAnchors"), "CanvasRenderer must pre-allocate _devourAnchors");
   assert.ok(main11.includes("sound.setComfortMode("), "main.js must wire ComfortController to SoundClock.setComfortMode");
-  assert.ok(sw11.includes("dream-heresy132-v1.12.0"), "sw.js cache must bump to v1.12.0");
+  assert.ok(sw11.includes("dream-heresy132-v1."), "sw.js cache must use versioned dream-heresy132 cache key");
 
   console.log("[verify-sim] 11/11 v1.12 MUSICAL GROOVE, COMFORT AUDIO HYGIENE, QUIET PB & ZERO-GC PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.12 FULL SUITE VERIFIED HEADLESSLY!");
+// 12. v1.13 All-Ages Fair Opening, Honest Emergency Safe-Vent, Zero-Pop Ring & Mobile Modal Hygiene
+{
+  // 12a. Zero point-blank bullet spawns (center + 320x320 extreme corner across ACT1, ACT2, BOSS & AI counters)
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  sim.startRun("arcade");
+  sim.invuln = 0;
+  sim.warmupBeats = 4;
+  sim.setPointer(640, 360);
+  sim.bullets.length = 0;
+  sim.onBeatTick(6);
+  assert.ok(sim.bullets.length > 0, "ACT1 must spawn bullet after warmup");
+  assert.ok(
+    sim.bullets.every((b) => Math.hypot(b.x - sim.mx, b.y - sim.my) >= 60),
+    "ACT1 bullet must spawn at safe clearance away from center cursor"
+  );
+  const hpBeforeStep = sim.hp;
+  sim.step(FIXED_DT);
+  assert.equal(sim.hp, hpBeforeStep, "Safe-spawned bullet must never cause 0-frame point-blank hit");
+
+  // Boss Phase 1 + AI pull counter with player parked directly on boss core in 320x320 corner
+  sim.resize(320, 320);
+  sim.enterBoss();
+  sim.invuln = 0;
+  sim.setPointer(0, 0);
+  sim.boss.x = 0;
+  sim.boss.y = 0;
+  sim.bullets.length = 0;
+  sim.onBeatTick(8);
+  assert.ok(sim.bullets.length >= 6, "Boss P1 must still spawn ring bullets");
+  assert.ok(
+    sim.bullets.every(
+      (b) =>
+        Number.isFinite(b.x) &&
+        Number.isFinite(b.y) &&
+        b.x >= 12 &&
+        b.x <= 308 &&
+        b.y >= 12 &&
+        b.y <= 308 &&
+        Math.hypot(b.x - sim.mx, b.y - sim.my) >= 60
+    ),
+    "Corner-clamped safe bullet spawn must keep finite coordinates inside arena with >=60px clearance"
+  );
+
+  // 12b. Honest Emergency Safe-Vent: overSyncWarning OFF-BEAT vents 0.20 and drops R out of danger; normal OFF-BEAT stays 0.08
+  const simVent = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  simVent.startRun("arcade");
+  for (let i = 0; i < N; i++) simVent.pth[i] = 0.5;
+  simVent.invuln = 1.0;
+  simVent.step(FIXED_DT);
+  assert.equal(simVent.overSyncWarning, true, "Aligned phases must enter overSyncWarning");
+  simVent.blastCd = 0;
+  assert.equal(simVent.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+  assert.equal(simVent.lastVentAmount, 0.2, "Emergency OFF-BEAT release during overSyncWarning must vent 0.20");
+  assert.equal(simVent.overSyncWarning, false, "Emergency 0.20 vent must immediately drop R below overSyncWarning");
+
+  // 12c. Rhythm Master 4-beat warmup MISS forgiveness (does not pollute accuracy)
+  const simWarm = new GameSimulation({ width: 1280, height: 720, modeId: "rhythm" });
+  simWarm.startRun("rhythm");
+  simWarm.warmupBeats = 2;
+  simWarm.blastCd = 0;
+  assert.equal(simWarm.triggerBeatBlast({ distSec: 0.2, signedSec: -0.2 }), "MISS");
+  assert.equal(simWarm.rhythmStats.judged, 0, "Warmup MISS must not pollute Rhythm judged count");
+  assert.equal(simWarm.rhythmStats.miss, 0, "Warmup MISS must not pollute Rhythm miss count");
+  simWarm.blastCd = 0;
+  assert.equal(simWarm.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 }), "PERFECT");
+  assert.equal(simWarm.rhythmStats.judged, 1, "Warmup PERFECT must still count and reward");
+  simWarm.warmupBeats = 5;
+  simWarm.blastCd = 0;
+  assert.equal(simWarm.triggerBeatBlast({ distSec: 0.2, signedSec: 0.2 }), "MISS");
+  assert.equal(simWarm.rhythmStats.miss, 1, "Post-warmup MISS must count normally");
+
+  // 12d. Static contracts: zero-GC simulation.js, modal pointermove guard, smooth ring fade-in, comfort palette, mobile pan-y & sw v1.13.0
+  const sim12 = fs.readFileSync(new URL("../src/core/simulation.js", import.meta.url), "utf8");
+  const input12 = fs.readFileSync(new URL("../src/platform/input.js", import.meta.url), "utf8");
+  const render12 = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+  const css12 = fs.readFileSync(new URL("../styles/main.css", import.meta.url), "utf8");
+  const sw12 = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+
+  assert.equal(sim12.includes(".forEach("), false, "simulation.js must not allocate .forEach closures");
+  assert.equal(sim12.includes('["RELIC1"'), false, "simulation.js step() must not allocate state array literal");
+  assert.ok(sim12.includes("_swapRemove(") && sim12.includes("_spawnBulletSafe("), "simulation.js must expose _swapRemove and _spawnBulletSafe");
+  assert.ok(input12.includes("if (this.isModalOpen?.()) return;"), "InputController pointermove must ignore motion while modal is open");
+  assert.ok(render12.includes("ringAlpha = ringT < 0.16"), "CanvasRenderer must fade in beat ring smoothly after reset");
+  assert.ok(render12.includes("bulletCoreCol") && render12.includes("execCol"), "CanvasRenderer must soften pure white highlights in comfort mode");
+  assert.ok((css12.match(/touch-action:\s*pan-y/g) || []).length >= 5, "All scrollable modals/overlays must allow touch-action: pan-y");
+  assert.ok(css12.includes("max-height: calc(100dvh - 28px - var(--safe-top) - var(--safe-bottom))"), "calib-card and pause-card must subtract safe-area insets");
+  assert.ok(sw12.includes("dream-heresy132-v1.13.0"), "sw.js cache must bump to v1.13.0");
+
+  console.log("[verify-sim] 12/12 v1.13 FAIR OPENING, HONEST SAFE-VENT, ZERO-POP RING & MOBILE HYGIENE PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.13 FULL SUITE VERIFIED HEADLESSLY!");

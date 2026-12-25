@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.13.0 — 全齡零冤死開局、誠實過載安全洩壓、零跳閃拍環與行動端彈窗捲動加固
+- **零貼臉彈幕安全生怪距（`_spawnBulletSafe`）**：為 `ACT I`、`ACT II`、`BOSS` 三階段與頭目 AI 反擊（`pull`／`blast`）全面套用最小 `64px` 安全生成半徑與角落反推防呆；即使小朋友或長輩剛按完中央「點擊開拍」尚未移開游標，也絕不再吃 0 反應幀貼臉彈幕。
+- **誠實緊急安全洩壓與音遊暖身 4 拍免罰**：維持 `PERFECT (0.32) > GOOD (0.16) > 一般 OFF-BEAT (0.08)` 技術梯度，當紅色「`放開洩壓！`」警戒（`overSyncWarning`）觸發時，玩家主動放手即給予 `0.20` 緊急洩壓並同幀解除過載警戒，杜絕「照做放手仍立刻彈回扣血」的假安全閥；同時音遊大師前 4 拍暖身試按若為 `MISS` 不再污染準度百分比（`PERFECT`/`GOOD` 仍正常獎勵）。
+- **零跳閃縮圈淡入與全畫面護眼色域補完**：收縮拍點環於離開 `postPerfectFrac` 重置瞬間加入平滑淡入（`ringAlpha`），消除每秒 2.2 次硬跳刺眼感；護眼減動模式同步柔化星盤外環過載警戒線、彈幕核心、`ACT II` 節點血環與處決粒子純白高光為暖柔色。
+- **行動端彈窗捲動／安全區與 60Hz 零 GC 清理**：於 `.overlay`、`.calib-card`、`.relic-modal`、`.end-card`、`.pause-card` 補上 `touch-action: pan-y` 並將 `.calib-card`/`.pause-card` `max-height` 扣除安全區；`InputController` 於彈窗開啟時靜默阻斷背景 `pointermove` 飄移；消除 `simulation.js` 60Hz 熱路徑殘留陣列字面量、`.forEach` 閉包與彈幕／光環 `splice` 位移（改採 $O(1)$ `_swapRemove`），並通過 12/12 無頭自動化驗證。
+
 ### v1.12.0 — 全齡 4/4 動態律動、護眼柔音與 WebAudio／渲染零 GC 加固
 - **4/4 動態律動與連拍和聲抬升（零新按鈕、零外掛）**：升級 `SoundClock.playBeat()`，以預配置頻率表與 28ms 輕量噪點緩衝區建立「底鼓＋強拍低音錨點＋4 連拍以上柔和泛音和聲」，讓小朋友與長輩不必盯字也能靠耳朵自然抓準 4/4 小節結構；嚴守 `maxVoices = 8` 聲部餘裕（為玩家踩拍爆破保留 ≥3 聲部空間），不吃拍、不爆音。
 - **護眼模式音訊聯動與 WebAudio 100% 節點釋放**：將 `ComfortController` 同步接通至 `SoundClock.setComfortMode()`，開啟護眼減動時自動將刺耳 `sawtooth`/`square` 波形柔化為 `sine`/`triangle`、降低峰值增益並靜音高頻刷音；補齊全部 9 個音效方法於 `onended` 明確 `disconnect()`（含滿載前檢查杜絕孤兒 `BiquadFilter`）、修正幻覺真空靜音下解除靜音的瞬間音量尖峰，以及 `setAvOffsetMs(±Infinity)` 邊界防呆。

@@ -207,23 +207,24 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
-    // Order parameter R perimeter arc (v1.5 R-as-Ammo Over-Sync crimson pulse)
+    // Order parameter R perimeter arc (v1.5/v1.13 Eye-Safe Over-Sync pulse)
     ctx.strokeStyle = sim.overSyncWarning
-      ? "#FF2A4A"
+      ? c.softBossFlash ? "#FF8A65" : "#FF2A4A"
       : sim.R > 0.78
       ? "#FFD166"
       : "rgba(212, 175, 55, 0.35)";
-    ctx.lineWidth = sim.overSyncWarning ? 3.5 + beatFlash * 2 : 2.5;
+    ctx.lineWidth = sim.overSyncWarning ? (c.softBossFlash ? 3.2 : 3.5 + beatFlash * 2) : 2.5;
     ctx.beginPath();
     ctx.arc(cx, cy, dishR + 8, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
     ctx.stroke();
 
     // 132 Kuramoto Particles
     const hotGold = sim.R > 0.72;
+    const execCol = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
     for (let i = 0; i < N; i++) {
       const pCol =
         sim.state === "EXEC"
-          ? "#FFFFFF"
+          ? execCol
           : hotGold
           ? "#FFE082"
           : sim.pfac[i] === 0
@@ -257,7 +258,7 @@ export class CanvasRenderer {
         ctx.stroke();
         ctx.restore();
 
-        ctx.strokeStyle = "#FFFFFF";
+        ctx.strokeStyle = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(nd.x, nd.y, 30, -Math.PI / 2, -Math.PI / 2 + (nd.hp / nd.maxHp) * Math.PI * 2);
@@ -427,13 +428,14 @@ export class CanvasRenderer {
     }
 
     // Bullets
+    const bulletCoreCol = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
     for (let i = 0, len = sim.bullets.length; i < len; i++) {
       const b = sim.bullets[i];
       ctx.fillStyle = b.color;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillStyle = bulletCoreCol;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
@@ -488,17 +490,22 @@ export class CanvasRenderer {
       ctx.setLineDash(EMPTY_DASH);
       ctx.restore();
 
-      // v1.10 Zero-teleport beat ring: pin at ringMin through post-beat half of Perfect window
+      // v1.10/v1.13 Zero-pop beat ring: pin through post-beat Perfect window, then fade in smoothly on reset
       const postPerfectFrac = Math.min(0.45, perfectWin / BEAT_S);
-      const ringR =
-        bp.frac <= postPerfectFrac
-          ? ringMin
-          : ringMin + (1 - (bp.frac - postPerfectFrac) / (1 - postPerfectFrac)) * ringSpan;
+      let ringR = ringMin;
+      let ringAlpha = 1;
+      if (bp.frac > postPerfectFrac) {
+        const ringT = (bp.frac - postPerfectFrac) / (1 - postPerfectFrac);
+        ringR = ringMin + (1 - ringT) * ringSpan;
+        ringAlpha = ringT < 0.16 ? ringT / 0.16 : 1;
+      }
+      ctx.globalAlpha = ringAlpha;
       ctx.strokeStyle = inPerfect ? lockColor : "#00FFD1";
       ctx.lineWidth = inPerfect ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
 
       // v1.5/v1.7/v1.11 R-as-Ammo arc gauge + color-blind/all-ages over-sync release cue
       const rArcRadius = this.touchInput ? 24 : 15;

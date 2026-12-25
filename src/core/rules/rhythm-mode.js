@@ -65,6 +65,10 @@ export const RhythmRuleModule = {
     const st = sim.rhythmStats;
     const signedMs = Math.round((beatPhase.signedSec || 0) * 1000);
     st.lastOffsetMs = signedMs;
+    // v1.13 All-Ages Warmup Forgiveness: MISS test taps during the 4-beat ACT1 warmup do not pollute accuracy
+    if (sim.state === "ACT1" && sim.warmupBeats <= 4 && grade === "MISS") {
+      return;
+    }
     st.totalAbsMs += Math.abs(signedMs);
     st.judged++;
 
