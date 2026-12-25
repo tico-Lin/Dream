@@ -6,7 +6,7 @@ import { listRuleModules } from "../core/rules/index.js";
 
 export const PB_STORAGE_KEY = "dream_pb_v1";
 export const CALIB_MIN_SAMPLES = 4;
-const CALIB_DEFAULT_HINT = "跟著 132 BPM 連點 6 下自動計算偏移量";
+const CALIB_DEFAULT_HINT = "跟著 132 BPM 聲音點 4 下自動校準";
 
 /**
  * Outlier-resistant A/V latency estimator (pure, zero-dependency):
@@ -83,6 +83,13 @@ export function recordPersonalBest(modeId, score) {
   return { best, isNew };
 }
 
+export function formatModePbText(modeId, pbMap = loadPersonalBests()) {
+  if (typeof modeId !== "string" || !pbMap || typeof pbMap !== "object") return "";
+  const val = Number(pbMap[modeId]);
+  if (!Number.isFinite(val) || val <= 0) return "";
+  return `★ 最高紀錄：${Math.floor(val).toLocaleString("en-US")} 分`;
+}
+
 export class HudController {
   constructor({
     initialModeId = "arcade",
@@ -116,6 +123,7 @@ export class HudController {
     this.onToggleComfort = onToggleComfort;
     this.onReturnToTitle = onReturnToTitle;
     this.comfortMode = Boolean(initialComfortMode);
+    this.isMuted = Boolean(initialMuted);
 
     this.el = {
       heartsWrap: document.getElementById("heartsWrap"),
@@ -133,6 +141,7 @@ export class HudController {
       titleOverlay: document.getElementById("titleOverlay"),
       modePills: document.getElementById("modePills"),
       modeDesc: document.getElementById("modeDesc"),
+      modePb: document.getElementById("modePb"),
       actBanner: document.getElementById("actBanner"),
       bannerTag: document.getElementById("bannerTag"),
       bannerQuote: document.getElementById("bannerQuote"),
@@ -175,6 +184,7 @@ export class HudController {
     this.isCalibrating = false;
 
     this._renderModePills();
+    this._syncModePb(this.selectedModeId);
     this._bindButtons();
     this.updateOffsetDisplay(initialOffsetMs);
     this.setComfortMode(this.comfortMode);
@@ -182,10 +192,15 @@ export class HudController {
   }
 
   _syncMuteButton(muted) {
+    this.isMuted = Boolean(muted);
     if (!this.el.muteBtn) return;
-    const isMuted = Boolean(muted);
-    this.el.muteBtn.textContent = isMuted ? "🔇 靜音" : "🔊 132 BPM";
-    this.el.muteBtn.setAttribute("aria-pressed", String(isMuted));
+    this.el.muteBtn.textContent = this.isMuted ? "🔇 靜音" : "🔊 132 BPM";
+    this.el.muteBtn.setAttribute("aria-pressed", String(this.isMuted));
+    if (this.isCalibrating && this.el.calibTapStatus) {
+      this.el.calibTapStatus.textContent = this.isMuted
+        ? "🔇 目前為靜音狀態，請先點右上角「靜音」開啟聲音再校準"
+        : CALIB_DEFAULT_HINT;
+    }
   }
 
   _renderModePills() {
@@ -221,6 +236,14 @@ export class HudController {
     if (this.el.modeDesc) {
       this.el.modeDesc.textContent = mode.subtitle;
     }
+    this._syncModePb(mode.id);
+  }
+
+  _syncModePb(modeId = this.selectedModeId) {
+    if (!this.el.modePb) return;
+    const text = formatModePbText(modeId);
+    this.el.modePb.textContent = text;
+    this.el.modePb.hidden = !text;
   }
 
   _bindButtons() {
@@ -269,39 +292,40 @@ export class HudController {
       this.updateOffsetDisplay(val);
     });
     document.getElementById("calibMinusBtn")?.addEventListener("click", () => {
-      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) - 5);
+      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) - 10);
       this.updateOffsetDisplay(val);
     });
     document.getElementById("calibPlusBtn")?.addEventListener("click", () => {
-      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) + 5);
+      const val = this.onSetAvOffset(Number(this.el.calibSlider.value) + 10);
       this.updateOffsetDisplay(val);
     });
     document.getElementById("calibResetBtn")?.addEventListener("click", () => {
       this._calibSamples = [];
       const val = this.onSetAvOffset(0);
       this.updateOffsetDisplay(val);
-      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 連點 6 下自動校準";
+      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 聲音點 4 下自動校準";
     });
     const handleCalibTap = () => {
       const rawMs = this.onCalibrationTap?.();
       if (typeof rawMs !== "number" || !Number.isFinite(rawMs)) return;
       if (Math.abs(rawMs) > 180) {
         if (this.el.calibTapStatus) {
-          this.el.calibTapStatus.textContent = `此拍偏差過大（${rawMs > 0 ? "+" : ""}${rawMs}ms），已忽略 · 目前已取樣 ${this._calibSamples.length} 次`;
+          this.el.calibTapStatus.textContent = `這下偏差太大（${rawMs > 0 ? "+" : ""}${rawMs}ms），已忽略 · 目前 ${this._calibSamples.length} 次`;
         }
         return;
       }
       this._calibSamples.push(rawMs);
       if (this._calibSamples.length > 8) this._calibSamples.shift();
       const est = calcRobustOffsetMs(this._calibSamples);
+      const feel = Math.abs(rawMs) <= 20 ? "剛剛好！" : rawMs < 0 ? "偏早" : "偏晚";
       if (this._calibSamples.length >= CALIB_MIN_SAMPLES) {
         const saved = this.onSetAvOffset(est);
         this.updateOffsetDisplay(saved);
         if (this.el.calibTapStatus) {
-          this.el.calibTapStatus.textContent = `已取樣 ${this._calibSamples.length} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms → 已套用偏移 ${saved > 0 ? "+" : ""}${saved}ms`;
+          this.el.calibTapStatus.textContent = `已校準（${this._calibSamples.length} 次）· 本次 ${feel}（${rawMs > 0 ? "+" : ""}${rawMs}ms）→ 已套用 ${saved > 0 ? "+" : ""}${saved}ms`;
         }
       } else if (this.el.calibTapStatus) {
-        this.el.calibTapStatus.textContent = `取樣中 ${this._calibSamples.length}/${CALIB_MIN_SAMPLES} 次 · 本次 ${rawMs > 0 ? "+" : ""}${rawMs}ms（滿 ${CALIB_MIN_SAMPLES} 次自動寫入）`;
+        this.el.calibTapStatus.textContent = `取樣中 ${this._calibSamples.length}/${CALIB_MIN_SAMPLES} · 本次 ${feel}（${rawMs > 0 ? "+" : ""}${rawMs}ms）`;
       }
     };
     this.el.calibPulse?.addEventListener("pointerdown", (e) => {
@@ -324,11 +348,18 @@ export class HudController {
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {
       if (!wasOpen && document.activeElement) this._focusStack.push(document.activeElement);
-      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = CALIB_DEFAULT_HINT;
+      if (this.el.calibTapStatus) {
+        this.el.calibTapStatus.textContent = this.isMuted
+          ? "🔇 目前為靜音狀態，請先點右上角「靜音」開啟聲音再校準"
+          : CALIB_DEFAULT_HINT;
+      }
       document.body.classList.add("show-cursor");
       this.el.calibPulse?.focus?.();
     } else {
-      if (this.el.calibPulse) this.el.calibPulse.style.transform = "scale(1)";
+      if (this.el.calibPulse) {
+        this.el.calibPulse.style.transform = "scale(1)";
+        this.el.calibPulse.style.borderColor = "";
+      }
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
       if (wasOpen) this._focusStack.pop()?.focus?.();
     }
@@ -357,13 +388,14 @@ export class HudController {
     );
   }
 
-  updateCalibrationPulse(beatFrac) {
+  updateCalibrationPulse(beatFrac, isDownbeat = false) {
     if (!this.isCalibrating || !this.el.calibPulse) return;
+    this.el.calibPulse.style.borderColor = isDownbeat ? "#FFD166" : "#00FFD1";
     if (this.comfortMode) {
       this.el.calibPulse.style.transform = "scale(1)";
       return;
     }
-    const scale = 1 + Math.pow(1 - beatFrac, 3) * 0.32;
+    const scale = 1 + Math.pow(1 - beatFrac, 3) * (isDownbeat ? 0.38 : 0.28);
     this.el.calibPulse.style.transform = `scale(${scale.toFixed(3)})`;
   }
 
@@ -417,6 +449,7 @@ export class HudController {
     clearTimeout(this._shatterTimer);
     this.el.actBanner?.classList.remove("show");
     this.el.titleOverlay?.classList.remove("hidden");
+    this._syncModePb(this.selectedModeId);
     this.el.endModal?.classList.remove("open");
     this.el.relicModal?.classList.remove("open");
     this.el.hudBottom?.classList.add("hidden");
@@ -507,14 +540,14 @@ export class HudController {
     if (this.el.relicKicker) {
       this.el.relicKicker.textContent =
         modeId === "roguelite"
-          ? "ROGUELITE // 改寫邊界 × 等價代價"
-          : "PHASE SHIFT // 異端遺物";
+          ? "肉鴿強化 · 高風險高回報"
+          : "能力強化 · 3 選 1";
     }
     if (this.el.relicTitle) {
       this.el.relicTitle.textContent =
         modeId === "roguelite"
-          ? "選擇一件改寫物理規則的異端遺物（必帶代價）"
-          : "選擇一件掛載於 HUD 的異端遺物";
+          ? "選一個強化能力（附帶代價）"
+          : "選一個能力強化";
     }
     this.el.relicGrid.innerHTML = "";
     options.forEach((rel) => {
@@ -537,11 +570,11 @@ export class HudController {
     document.body.classList.add("show-cursor");
     this.el.hudBottom.classList.add("hidden");
     this.el.endCard.classList.toggle("defeat", !won);
-    this.el.endTitle.textContent = won ? "已弒神" : modeId === "roguelite" ? `輪迴止步 · LOOP ${loopCount}` : "遭同化";
+    this.el.endTitle.textContent = won ? "通關成功" : modeId === "roguelite" ? `輪迴結束 · 第 ${loopCount} 輪` : "挑戰失敗";
     this.el.endTitle.style.color = won ? "#FFD166" : "#FF2A2A";
     this.el.endQuote.textContent = won
-      ? "祂的句子斷了，現在輪你開口。"
-      : "你的名字，已淪為祂的標點。";
+      ? "節奏完全掌握在你手裡！"
+      : "差一點就抓到節拍了，再試一次吧！";
     this.el.stScore.textContent = score;
     this.el.stPerf.textContent = accuracyPct !== null ? `${accuracyPct.toFixed(1)}%` : perfects;
     const mins = Math.floor(runTime / 60);
@@ -578,7 +611,7 @@ export class HudController {
 
   renderFull(sim) {
     this.el.heartsWrap.innerHTML = "";
-    this.el.heartsWrap.setAttribute("aria-label", `剩餘聖心 ${sim.hp} / ${sim.maxHp}`);
+    this.el.heartsWrap.setAttribute("aria-label", `剩餘生命 ${sim.hp} / ${sim.maxHp}`);
     for (let i = 0; i < sim.maxHp; i++) {
       const sp = document.createElement("span");
       sp.className = "heart" + (i >= sim.hp ? " empty" : "");
@@ -603,14 +636,14 @@ export class HudController {
 
     if (sim.boss.active) {
       this.el.bossBarWrap.classList.add("show");
-      const pRoman =
+      const pLabel =
         sim.boss.phase === 1
-          ? "I 黑曜金"
+          ? "第一階段"
           : sim.boss.phase === 2
-          ? "II 青裂"
-          : "III 赤紅奇點";
-      const loopSuffix = sim.loopCount > 1 ? ` [LOOP ${sim.loopCount}]` : "";
-      this.el.bossName.textContent = `《第132號偽神》 PHASE ${pRoman}${loopSuffix}`;
+          ? "第二階段"
+          : "最終階段";
+      const loopSuffix = sim.loopCount > 1 ? ` · 第 ${sim.loopCount} 輪` : "";
+      this.el.bossName.textContent = `頭目戰 · ${pLabel}${loopSuffix}`;
       const curHp = Math.max(0, Math.ceil(sim.boss.hp));
       this.el.bossHpText.textContent = `${curHp} / ${sim.boss.maxHp}`;
       this.el.bossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;

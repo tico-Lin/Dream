@@ -175,19 +175,22 @@ export class CanvasRenderer {
     const cy = H * 0.5;
     const dishR = Math.min(W, H) * 0.43;
 
-    // Sacred Geometry Astrolabe
+    // v1.9/v1.17 4/4 Measure Beat Anchors & Beat 1 Downbeat Emphasis on Astrolabe
+    const activeBeatStep = typeof bp.beatInBar === "number" ? bp.beatInBar : (bp.index || 0) & 3;
+    const isDownbeat = activeBeatStep === 0;
+
+    // Sacred Geometry Astrolabe (stronger golden pulse on Beat 1 for unmistakable 4/4 groove)
     ctx.strokeStyle = isP3
-      ? `rgba(255, 42, 42, ${0.14 + beatFlash * 0.16})`
+      ? `rgba(255, 42, 42, ${(isDownbeat ? 0.22 : 0.14) + beatFlash * 0.18})`
+      : isDownbeat
+      ? `rgba(255, 209, 102, ${0.22 + beatFlash * 0.24})`
       : isAct2
       ? `rgba(78, 205, 196, ${0.12 + beatFlash * 0.12})`
       : `rgba(212, 175, 55, ${0.12 + beatFlash * 0.12})`;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = isDownbeat ? 1.8 + beatFlash * 1.4 : 1;
     ctx.beginPath();
     ctx.arc(cx, cy, dishR, 0, Math.PI * 2);
     ctx.stroke();
-
-    // v1.9 4/4 Measure Beat Anchors on Astrolabe (boosted clarity when muted for silent/all-ages play)
-    const activeBeatStep = typeof bp.beatInBar === "number" ? bp.beatInBar : (bp.index || 0) & 3;
     for (let b = 0; b < 4; b++) {
       const ang = BAR_ANGLES[b];
       const bxDot = cx + Math.cos(ang) * dishR;
@@ -533,11 +536,17 @@ export class CanvasRenderer {
       const inPerfect = bp.distSec <= perfectWin;
       const lockColor = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
 
-      // Fixed dashed sweet-spot landing ring at ringMin
+      // Fixed dashed sweet-spot landing ring at ringMin (+ v1.17 crisp inPerfect lock glow)
       ctx.save();
+      if (inPerfect) {
+        ctx.fillStyle = isDownbeat ? "rgba(255, 209, 102, 0.24)" : "rgba(0, 255, 209, 0.18)";
+        ctx.beginPath();
+        ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.setLineDash(TARGET_DASH);
-      ctx.strokeStyle = inPerfect ? lockColor : "rgba(0, 255, 209, 0.34)";
-      ctx.lineWidth = inPerfect ? 2.2 : 1.2;
+      ctx.strokeStyle = inPerfect ? (isDownbeat ? "#FFD166" : lockColor) : "rgba(0, 255, 209, 0.34)";
+      ctx.lineWidth = inPerfect ? 2.4 : 1.2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
       ctx.stroke();
@@ -561,12 +570,17 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      // v1.5/v1.7/v1.11 R-as-Ammo arc gauge + color-blind/all-ages over-sync release cue
+      // v1.5/v1.7/v1.11/v1.17 R-as-Ammo arc gauge (gold highlight in >=0.65 Overdrive counter sweet spot)
       const rArcRadius = this.touchInput ? 24 : 15;
+      const inOverdrive = sim.R >= 0.65 && !sim.overSyncWarning;
       ctx.save();
       if (sim.overSyncWarning) ctx.setLineDash(TARGET_DASH);
-      ctx.strokeStyle = sim.overSyncWarning ? (c.softBossFlash ? "#FF8A65" : "#FF2A4A") : sim.R > 0.55 ? "#FFD166" : "rgba(0, 255, 209, 0.5)";
-      ctx.lineWidth = sim.overSyncWarning ? 3 : 2;
+      ctx.strokeStyle = sim.overSyncWarning
+        ? c.softBossFlash ? "#FF8A65" : "#FF2A4A"
+        : inOverdrive
+        ? "#FFD166"
+        : "rgba(0, 255, 209, 0.5)";
+      ctx.lineWidth = sim.overSyncWarning ? 3 : inOverdrive ? 2.6 : 2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, rArcRadius, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
       ctx.stroke();
