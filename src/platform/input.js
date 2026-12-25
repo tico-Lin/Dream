@@ -60,6 +60,10 @@ export class InputController {
     this._bound.pointerdown = (e) => {
       this.onPointerMode?.(e.pointerType === "touch");
       if (this._isUiTarget(e.target)) return;
+      // v1.10 Ignore secondary stray fingers so multi-touch never teleports the player core
+      if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+        return;
+      }
       const { x, y } = this._toArenaCoords(e);
       this.onMove(x, y);
 
@@ -140,6 +144,14 @@ export class InputController {
     window.addEventListener("blur", this._bound.blur);
     window.addEventListener("contextmenu", this._bound.contextmenu);
     window.addEventListener("keydown", this._bound.keydown);
+  }
+
+  resetPointerState() {
+    if (this.primaryHeld || this.activePointerId !== null) {
+      this.activePointerId = null;
+      this.primaryHeld = false;
+      this.onTether(false);
+    }
   }
 
   detach() {

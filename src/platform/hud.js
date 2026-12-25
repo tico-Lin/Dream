@@ -87,6 +87,9 @@ export class HudController {
 
     this._bannerTimer = null;
     this._shatterTimer = null;
+    this._lastScore = -1;
+    this._lastMult = "";
+    this._lastSummary = "";
     this._calibSamples = [];
     this.isCalibrating = false;
 
@@ -163,8 +166,10 @@ export class HudController {
       this.onTriggerTimeDebt?.();
     });
 
-    document.getElementById("creditsBtn").addEventListener("click", () => {
-      this.el.creditsBox.classList.toggle("open");
+    const creditsBtn = document.getElementById("creditsBtn");
+    creditsBtn?.addEventListener("click", () => {
+      const open = this.el.creditsBox.classList.toggle("open");
+      creditsBtn.setAttribute("aria-expanded", String(open));
     });
 
     // A/V Latency Calibration Modal controls
@@ -192,7 +197,7 @@ export class HudController {
       this.updateOffsetDisplay(val);
       if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 連點 6 下自動校準";
     });
-    document.getElementById("calibTapBtn")?.addEventListener("click", () => {
+    this.el.calibPulse?.addEventListener("click", () => {
       const rawMs = this.onCalibrationTap?.();
       if (typeof rawMs !== "number") return;
       this._calibSamples.push(rawMs);
@@ -236,7 +241,7 @@ export class HudController {
       this.el.pauseModal?.classList.contains("open") ||
       this.el.relicModal?.classList.contains("open") ||
       this.el.endModal?.classList.contains("open") ||
-      !this.el.titleOverlay?.classList.contains("hidden")
+      Boolean(this.el.titleOverlay && !this.el.titleOverlay.classList.contains("hidden"))
     );
   }
 
@@ -434,9 +439,21 @@ export class HudController {
   }
 
   updateLiveScore(sim) {
-    this.el.scoreVal.textContent = Math.floor(sim.score);
-    this.el.multVal.textContent = `×${sim.getMultiplier().toFixed(1)}`;
-    this.el.streakLabel.textContent = sim.getHudSummary();
+    const scoreInt = Math.floor(sim.score);
+    if (scoreInt !== this._lastScore) {
+      this._lastScore = scoreInt;
+      this.el.scoreVal.textContent = scoreInt;
+    }
+    const multStr = `×${sim.getMultiplier().toFixed(1)}`;
+    if (multStr !== this._lastMult) {
+      this._lastMult = multStr;
+      this.el.multVal.textContent = multStr;
+    }
+    const summaryStr = sim.getHudSummary();
+    if (summaryStr !== this._lastSummary) {
+      this._lastSummary = summaryStr;
+      this.el.streakLabel.textContent = summaryStr;
+    }
   }
 
   renderFull(sim) {

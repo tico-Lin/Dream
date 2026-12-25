@@ -268,6 +268,7 @@ body.show-cursor #game {
   text-align: center;
   padding: calc(24px + var(--safe-top)) calc(20px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(20px + var(--safe-left));
   background: radial-gradient(circle at center, rgba(8, 8, 11, 0.32), rgba(8, 8, 11, 0.84));
+  overflow-y: auto;
   transition: opacity 0.45s ease;
 }
 
@@ -408,6 +409,8 @@ body.show-cursor #game {
   border: 1.5px solid rgba(0, 255, 209, 0.45);
   border-radius: 16px;
   padding: 24px 20px;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
   text-align: center;
 }
 
@@ -459,6 +462,7 @@ body.show-cursor #game {
 
 .calib-slider-row input[type="range"] {
   flex: 1;
+  min-height: 44px;
   accent-color: #00FFD1;
 }
 
@@ -706,6 +710,8 @@ body.show-cursor #game {
   border: 1.5px solid rgba(0, 255, 209, 0.5);
   border-radius: 16px;
   padding: 26px 22px;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
   text-align: center;
 }
 

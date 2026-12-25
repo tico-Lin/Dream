@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#08080B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -66,7 +66,7 @@
       <button class="safe-btn" id="titleCalibBtn" type="button">🎛 影音延遲校準</button>
       <button class="safe-btn" id="titleComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
     </div>
-    <div class="title-hint">統一單鍵手感：按住牽引聚氣 (R)、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
+    <div class="title-hint">統一單鍵手感：按住牽引聚氣、放開踩拍洩壓爆破 ｜ 桌機亦支援右鍵／Space 直接踩拍</div>
   </div>
 
   <!-- Minimal All-Ages Pause Overlay (Prevents Accidental Restart & Tab-Switch Deaths) -->
@@ -96,7 +96,7 @@
       <div class="calib-tap-status" id="calibTapStatus">跟著 132 BPM 連點 6 下自動計算偏移量</div>
       <div class="calib-slider-row">
         <button class="safe-btn" id="calibMinusBtn" type="button">-5ms</button>
-        <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" />
+        <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" aria-label="影音延遲毫秒微調" />
         <button class="safe-btn" id="calibPlusBtn" type="button">+5ms</button>
       </div>
       <div class="calib-readout">目前偏移：<strong id="calibValue">0 ms</strong></div>
@@ -138,7 +138,7 @@
       <div class="end-actions">
         <button class="end-btn" id="playAgainBtn" type="button">↺ 再來一局</button>
         <button class="end-btn" id="endTitleBtn" type="button">⌂ 返回主選單</button>
-        <button class="end-btn" id="creditsBtn" type="button">★ 10代理製作名單</button>
+        <button class="end-btn" id="creditsBtn" type="button" aria-expanded="false" aria-controls="creditsBox">★ 10代理製作名單</button>
       </div>
       <ul class="credits-box" id="creditsBox">
         <li><b>1. 物理核心總監</b>：當動量、相位與噪音成為你的武器，每一幀碰撞都是對偽神的處決。</li>

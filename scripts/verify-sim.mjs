@@ -7,6 +7,7 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { FIXED_DT, N } from "../src/core/constants.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
@@ -469,4 +470,75 @@ import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
   console.log("[verify-sim] 8/8 v1.9 TRUTHFUL BEAT-LOCK, 4/4 PULSE, FLOAT CLAMP & MUTE PERSISTENCE PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.9 FULL SUITE VERIFIED HEADLESSLY!");
+// ---------------------------------------------------------------------------
+// 9. v1.10 Zero-Teleport Beat Ring, Multi-Touch Safety & Input/State Hardening
+// ---------------------------------------------------------------------------
+{
+  const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  sim.startRun("arcade");
+
+  // 9a. Malformed input resilience (setPointer, step, triggerBeatBlast)
+  const prevX = sim.mx;
+  const prevY = sim.my;
+  sim.setPointer(Number.NaN, Number.POSITIVE_INFINITY);
+  assert.equal(sim.mx, prevX, "NaN/Infinity pointer must be ignored");
+  assert.equal(sim.my, prevY);
+  sim.setPointer(-500, 9999);
+  assert.ok(sim.mx >= 0 && sim.mx <= sim.width && sim.my >= 0 && sim.my <= sim.height, "Out-of-bounds pointer must clamp");
+
+  const tBefore = sim.runTime;
+  sim.step(Number.NaN);
+  sim.step(-0.5);
+  assert.equal(sim.runTime, tBefore, "Invalid dt must not corrupt runTime");
+  assert.equal(sim.triggerBeatBlast(null), null, "Null beatPhase must fail safely");
+  assert.equal(sim.triggerBeatBlast({ distSec: Number.NaN }), null, "NaN beatPhase must fail safely");
+
+  // 9b. addFloat X/Y clamping + 32-item cap
+  sim.floats.length = 0;
+  for (let i = 0; i < 45; i++) {
+    sim.addFloat(i % 2 === 0 ? 0 : sim.width, 0, "TEST");
+  }
+  assert.ok(sim.floats.length <= 32, "Floating text queue must cap at 32 items");
+  assert.ok(sim.floats.every((f) => f.x >= 48 && f.x <= sim.width - 48 && f.y >= 56), "Floats must clamp on both X and Y");
+
+  // 9c. chooseRelic state-lock & duplicate-tap idempotency
+  sim.chooseRelic("plague");
+  assert.equal(sim.relics.length, 0, "chooseRelic must be ignored outside RELIC1/RELIC2");
+  sim.openRelicDraft("ACT2");
+  sim.chooseRelic("plague");
+  sim.chooseRelic("plague");
+  assert.equal(sim.relics.length, 1, "Double-tap chooseRelic must not duplicate relics");
+  assert.equal(sim.state, "ACT2", "chooseRelic must advance exactly once");
+
+  // 9d. Boss P3 devourPending suppresses overlapping startBossParry + extreme resize clamping
+  sim.enterBoss();
+  sim.triggerBossPhase3Devour();
+  sim.aiCounterCd = 0;
+  sim.actTime = 20;
+  for (let i = 0; i < 10; i++) sim.step(1 / 60);
+  assert.equal(sim.bossParry.active, false, "Boss parry must not trigger during P3 devourPending telegraph");
+
+  sim.uiShards.push({ id: "s1", x: 1100, y: 680, vx: 0, vy: 0, w: 80, h: 34, label: "HUD", hit: false });
+  sim.bullets.push({ x: 1200, y: 700, vx: 0, vy: 0, r: 8, color: "#FF2A4A" });
+  sim.resize(360, 780);
+  sim.resize(844, 390);
+  sim.resize(320, 320);
+  assert.ok(Number.isFinite(sim.mx) && Number.isFinite(sim.my));
+  assert.ok(sim.uiShards.every((sh) => Number.isFinite(sh.x) && sh.x >= 40 && sh.x <= sim.width - 40));
+  assert.ok(sim.bullets.every((b) => Number.isFinite(b.x) && Number.isFinite(b.y)));
+
+  // 9e. Static a11y & feel contracts (calibPulse, zoom, zero-teleport ring, multi-touch guard)
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const hudSrc = fs.readFileSync(new URL("../src/platform/hud.js", import.meta.url), "utf8");
+  const inputSrc = fs.readFileSync(new URL("../src/platform/input.js", import.meta.url), "utf8");
+  const renderSrc = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+  assert.ok(!html.includes("user-scalable=no"), "index.html must not block pinch-zoom");
+  assert.ok(html.includes('id="calibSlider"') && html.includes('aria-label="影音延遲毫秒微調"'), "calibSlider must have aria-label");
+  assert.ok(hudSrc.includes('this.el.calibPulse?.addEventListener("click"'), "Calibration tap must bind to full #calibPulse button");
+  assert.ok(inputSrc.includes("resetPointerState()"), "InputController must expose resetPointerState()");
+  assert.ok(renderSrc.includes("postPerfectFrac"), "CanvasRenderer must pin beat ring during post-beat Perfect window");
+
+  console.log("[verify-sim] 9/9 v1.10 ZERO-TELEPORT RING, MULTI-TOUCH SAFETY & STATE HARDENING PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.10 FULL SUITE VERIFIED HEADLESSLY!");

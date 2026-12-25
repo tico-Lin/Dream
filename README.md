@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.10.0 — 全齡拍點防瞬移、多指觸控保護與無障礙輸入加固
+- **拍點後半窗零瞬移鎖定**：修正 `canvas-renderer.js` 在剛過拍點（`0 <= frac <= perfectWin / BEAT_S`）時縮圈直接跳回最大半徑的視覺斷裂；現於整個 Perfect 後半窗穩穩釘住靶環再平滑重收，並以 `BEAT_S` 常數取代硬編碼倒數魔數。
+- **兒童多指防誤觸與狀態殘留清理**：`input.js` 忽略主手指按住期間的第二指誤觸座標，避免核心被瞬移進彈幕；新增 `resetPointerState()` 並於遺物／結算／暫停／校準／返回主選單切換時自動重置，杜絕放手殘留爆破。
+- **校準圓環全區觸控／鍵盤修復與橫屏無障礙**：將校準點擊事件改綁至完整 112×112 `<button id="calibPulse">`（修復外圈點不動與鍵盤 Enter 無效）、移除封鎖低視力縮放的 `user-scalable=no`、移除主選單易誤導按鍵的 `(R)` 標記、補齊 `#calibSlider` 與 `#creditsBtn` ARIA 屬性、放大滑桿至 44px 觸控高度，並為 `.overlay`／`.calib-card`／`.pause-card` 加入橫屏捲動防裁切。
+- **核心模擬邊界防呆與零冗餘寫入**：加固 `setPointer`/`step`/`triggerBeatBlast` 畸形輸入防呆、`addFloat` X/Y 雙軸夾限與 32 條上限、`chooseRelic` 狀態鎖與冪等防連點、橫豎屏 `resize()` 全實體夾限、Boss P3 `devourPending` 期間禁觸彈反，以及 `hud.updateLiveScore`／`SoundClock.updateHallucinationAudio` 狀態差值寫入；新增第 9 組無頭驗證套件（9/9 通過）。
+
 ### v1.9.0 — 誠實 132 BPM 節拍視聽閉環與靜音／零 GC 升級
 - **誠實模式判定窗＋固定甜區目標環**：消除渲染層硬寫死的 60ms 假白環，改讀當前規則模組真實 `perfectSec`（音遊大師 `±38ms`、無練街機 `±56ms`／`雙拍遺物 ±70ms`、幻覺模式 `±52ms`），並在游標內側加入固定虛線甜區目標環（「圈重疊＝放開」一眼即懂），護眼模式下將純白閃光柔化為暖金 `#FFE8A3`。
 - **三階誠實音效、4/4 小節重拍與 8-Voice 保護**：`OFF-BEAT` 獨立發出溫和乾啞單音（不再冒充 `GOOD` 誤導玩家），並依 `signedSec` 顯示極短 `◀ 太早`／`太晚 ▶` 方向提示且將浮字安全夾限於頂部 HUD 下方；`playBeat()` 加入 4/4 第 1 拍重音強弱律動，`playPerfectBlast()` 由 5 聲部瘦身為 3 聲部杜絕吃拍。

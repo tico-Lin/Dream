@@ -143,10 +143,12 @@ export class GameSimulation {
   }
 
   resize(width, height) {
-    const prevW = this.width || width;
-    const prevH = this.height || height;
-    this.width = Math.max(320, width);
-    this.height = Math.max(320, height);
+    const safeInW = Number.isFinite(width) && width > 0 ? width : this.width || 320;
+    const safeInH = Number.isFinite(height) && height > 0 ? height : this.height || 320;
+    const prevW = Math.max(1, this.width || safeInW);
+    const prevH = Math.max(1, this.height || safeInH);
+    this.width = Math.max(320, safeInW);
+    this.height = Math.max(320, safeInH);
     const sx = this.width / prevW;
     const sy = this.height / prevH;
 
@@ -163,6 +165,16 @@ export class GameSimulation {
     }
     for (const nd of this.nodes) {
       nd.dist = Math.min(this.width, this.height) * 0.25;
+      nd.x = this.width * 0.5 + Math.cos(nd.angle) * nd.dist;
+      nd.y = this.height * 0.5 + Math.sin(nd.angle) * nd.dist;
+    }
+    for (const b of this.bullets) {
+      b.x = Math.min(this.width + 60, Math.max(-60, b.x * sx));
+      b.y = Math.min(this.height + 60, Math.max(-60, b.y * sy));
+    }
+    for (const sh of this.uiShards) {
+      sh.x = Math.min(this.width - 40, Math.max(40, sh.x * sx));
+      sh.y = Math.min(this.height - 24, Math.max(56, sh.y * sy));
     }
   }
 
@@ -240,8 +252,9 @@ export class GameSimulation {
   }
 
   setPointer(x, y) {
-    this.mx = x;
-    this.my = y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.mx = Math.min(this.width, Math.max(0, x));
+    this.my = Math.min(this.height, Math.max(0, y));
   }
 
   setTether(down) {
@@ -291,8 +304,10 @@ export class GameSimulation {
   }
 
   addFloat(x, y, text, color = "#00FFD1", size = 15) {
-    const safeY = Math.max(56, Math.min(this.height - 28, y));
-    this.floats.push({ x, y: safeY, text, color, size, life: 1.0, vy: -42 });
+    const safeX = Math.max(48, Math.min(Math.max(48, this.width - 48), Number.isFinite(x) ? x : this.width * 0.5));
+    const safeY = Math.max(56, Math.min(Math.max(56, this.height - 28), Number.isFinite(y) ? y : this.height * 0.5));
+    if (this.floats.length >= 32) this.floats.shift();
+    this.floats.push({ x: safeX, y: safeY, text, color, size, life: 1.0, vy: -42 });
   }
 
   // =========================================================================
@@ -444,6 +459,8 @@ export class GameSimulation {
   }
 
   chooseRelic(relicId) {
+    if (this.state !== "RELIC1" && this.state !== "RELIC2") return;
+    if (this.hasRelic(relicId)) return;
     const pool = this.rules.getRelicPool(this);
     const relic = pool.find((r) => r.id === relicId);
     if (!relic) return;
@@ -621,6 +638,7 @@ export class GameSimulation {
    * @param {{ distSec: number, signedSec?: number }} beatPhase
    */
   triggerBeatBlast(beatPhase) {
+    if (!beatPhase || !Number.isFinite(beatPhase.distSec)) return null;
     const phys = this.getPhysicsParams();
     if (!this.isPlaying() || this.paused || this.resumeCountdown > 0 || this.blastCd > 0) return null;
     this.blastCd = phys.blastCd;
@@ -963,6 +981,8 @@ export class GameSimulation {
   // =========================================================================
 
   step(dt) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    dt = Math.min(0.1, dt);
     if (this.paused) return;
     if (this.resumeCountdown > 0) {
       this.resumeCountdown = Math.max(0, this.resumeCountdown - dt);
@@ -1206,7 +1226,7 @@ export class GameSimulation {
             }
           }
         }
-      } else if (this.aiCounterCd <= 0 && this.actTime > 6) {
+      } else if (!this.boss.devourPending && this.aiCounterCd <= 0 && this.actTime > 6) {
         const leftBias = this.aiLeftTime / Math.max(1, this.actTime);
         const pick = this.aiLastType === "pull" ? "blast" : leftBias > 0.42 ? "pull" : "blast";
         this.aiLastType = pick;

@@ -3,7 +3,7 @@
  * Reads simulation state without mutating physics; handles DPR scaling and offscreen text sampling.
  */
 
-import { N, MAX_EMBERS } from "../core/constants.js";
+import { N, MAX_EMBERS, BEAT_S } from "../core/constants.js";
 import { getComfortScales } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
@@ -44,8 +44,8 @@ export class CanvasRenderer {
   }
 
   resize(width, height, dpr = 1) {
-    this.width = width;
-    this.height = height;
+    this.width = Math.max(1, Number.isFinite(width) ? width : 1);
+    this.height = Math.max(1, Number.isFinite(height) ? height : 1);
     this.dpr = Math.min(dpr || 1, 2);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
@@ -469,7 +469,12 @@ export class CanvasRenderer {
       ctx.setLineDash(EMPTY_DASH);
       ctx.restore();
 
-      const ringR = ringMin + (1 - bp.frac) * ringSpan;
+      // v1.10 Zero-teleport beat ring: pin at ringMin through post-beat half of Perfect window
+      const postPerfectFrac = Math.min(0.45, perfectWin / BEAT_S);
+      const ringR =
+        bp.frac <= postPerfectFrac
+          ? ringMin
+          : ringMin + (1 - (bp.frac - postPerfectFrac) / (1 - postPerfectFrac)) * ringSpan;
       ctx.strokeStyle = inPerfect ? lockColor : "#00FFD1";
       ctx.lineWidth = inPerfect ? 3 : 1.8;
       ctx.beginPath();
@@ -494,7 +499,7 @@ export class CanvasRenderer {
         if (h.phantom.active) {
           ctx.save();
           ctx.strokeStyle = h.phantom.btn > 0 ? "rgba(192, 132, 252, 0.78)" : "rgba(0, 255, 209, 0.42)";
-          ctx.setLineDash([4, 4]);
+          ctx.setLineDash(TARGET_DASH);
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(h.phantom.x, h.phantom.y, 18, 0, Math.PI * 2);
@@ -537,8 +542,8 @@ export class CanvasRenderer {
 
     // v1.6 2-Beat Visual Resume Countdown (aligned to 132 BPM, zero-jump recovery)
     if (sim.isPlaying() && !sim.paused && sim.resumeCountdown > 0) {
-      const beatNum = Math.min(2, Math.max(1, Math.ceil(sim.resumeCountdown / 0.454545)));
-      const subFrac = (sim.resumeCountdown % 0.454545) / 0.454545;
+      const beatNum = Math.min(2, Math.max(1, Math.ceil(sim.resumeCountdown / BEAT_S)));
+      const subFrac = (sim.resumeCountdown % BEAT_S) / BEAT_S;
       ctx.save();
       ctx.fillStyle = "rgba(8, 8, 12, 0.36)";
       ctx.fillRect(0, 0, W, H);

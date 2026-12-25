@@ -31,6 +31,7 @@ export class SoundClock {
     this.avOffsetSec = this.avOffsetMs / 1000;
 
     // Pre-allocated zero-GC beatPhase output objects (v1.9)
+    this._lastVacuumSilent = null;
     this._beatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
     this._calibBeatPhaseOut = { index: 0, beatInBar: 0, isDownbeat: true, frac: 0, distSec: 0, signedSec: 0 };
   }
@@ -207,6 +208,7 @@ export class SoundClock {
     } catch {
       // Ignore storage quota / privacy mode errors
     }
+    this._lastVacuumSilent = null;
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
     }
@@ -220,7 +222,10 @@ export class SoundClock {
    */
   updateHallucinationAudio(h) {
     if (!this.master || !this.ctx || this.muted) return;
-    const target = h && h.vacuumSilent ? 0.04 : 0.45;
+    const silent = Boolean(h && h.vacuumSilent);
+    if (silent === this._lastVacuumSilent) return;
+    this._lastVacuumSilent = silent;
+    const target = silent ? 0.04 : 0.45;
     this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
   }
 

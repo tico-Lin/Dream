@@ -20,6 +20,7 @@ renderer.setComfortMode(comfort.enabled);
 const initialViewport = getViewportMetrics();
 
 let hud = null;
+let input = null;
 let lastCalibBeatIndex = -1;
 let victoryChordTimer = null;
 
@@ -34,6 +35,7 @@ const sim = new GameSimulation({
         break;
       case "pause_changed":
         if (evt.paused) {
+          input?.resetPointerState();
           sound.pause();
         } else {
           sound.resume();
@@ -58,12 +60,14 @@ const sim = new GameSimulation({
         hud?.showBanner(evt.tag, evt.quote);
         break;
       case "relic_draft":
+        input?.resetPointerState();
         hud?.openRelicDraft(evt.options, evt.modeId);
         break;
       case "sound":
         sound.handleSoundEvent(evt);
         break;
       case "execution_start": {
+        input?.resetPointerState();
         const pts = renderer.sampleTextTargets(evt.text, sim.width, sim.height);
         sim.setExecTargets(pts);
         clearTimeout(victoryChordTimer);
@@ -79,6 +83,7 @@ const sim = new GameSimulation({
         hud?.handleHallucinationPopup(evt);
         break;
       case "returned_to_title":
+        input?.resetPointerState();
         clearTimeout(victoryChordTimer);
         sound.updateHallucinationAudio(null);
         sound.resetOrigin();
@@ -87,6 +92,7 @@ const sim = new GameSimulation({
         hud?.showTitleOverlay();
         break;
       case "game_over":
+        input?.resetPointerState();
         sound.updateHallucinationAudio(null);
         hud?.showEndScreen(evt);
         break;
@@ -122,6 +128,7 @@ hud = new HudController({
   },
   onCalibrationToggle(open) {
     if (open) {
+      input?.resetPointerState();
       sound.unlock();
       sound.resetOrigin();
       lastCalibBeatIndex = -1;
@@ -167,7 +174,7 @@ bindViewportResize(({ width, height, dpr }) => {
   sim.resize(width, height);
 });
 
-new InputController({
+input = new InputController({
   canvas,
   onMove(x, y) {
     sim.setPointer(x, y);
@@ -254,8 +261,8 @@ function loop(ts) {
   lastTs = ts;
   acc += dt;
 
-  // Calibration metronome pulse when A/V calibration panel is open
-  if (hud?.isCalibrating) {
+  // Calibration metronome pulse when A/V calibration panel is open (silenced in hidden tabs)
+  if (hud?.isCalibrating && !document.hidden) {
     const rawBp = sound.beatPhase(true);
     if (rawBp.index !== lastCalibBeatIndex) {
       lastCalibBeatIndex = rawBp.index;
@@ -283,7 +290,7 @@ function loop(ts) {
 
   renderer.render(sim, bp, sound.muted);
   sound.updateHallucinationAudio(sim.isPlaying() ? sim.hallucination : null);
-  if (sim.isPlaying()) {
+  if (sim.isPlaying() && !sim.paused) {
     hud.updateLiveScore(sim);
   }
   requestAnimationFrame(loop);
