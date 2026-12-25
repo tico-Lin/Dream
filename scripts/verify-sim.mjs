@@ -1110,7 +1110,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.15.0"), "sw.js cache must bump to v1.15.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.16.0"), "sw.js cache must bump to v1.16.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1216,10 +1216,101 @@ import { InputController } from "../src/platform/input.js";
     const soundSrc = fs.readFileSync(new URL("../src/audio/sound-clock.js", import.meta.url), "utf8");
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
-    assert.equal(pkgSrc.version, "1.15.0", "package.json version must bump to 1.15.0");
+    assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
+    assert.equal(pkgSrc.version, "1.16.0", "package.json version must bump to 1.16.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.15 FULL SUITE VERIFIED HEADLESSLY!");
+// =========================================================================
+// 15. v1.16 World-Space Causal Range Lock (ACT II / Boss Parry) & Zero-Splice
+// =========================================================================
+{
+  // 15a. SSOT range helpers parity (default & invert relic)
+  {
+    const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim.startRun("arcade");
+    assert.equal(sim.getBlastRadius("PERFECT"), 195, "Default PERFECT blast radius = 195");
+    assert.equal(sim.getBlastRadius("GOOD"), 165, "GOOD blast radius = 165");
+    assert.equal(sim.getBlastRadius("MISS"), 145, "MISS blast radius = 145");
+    assert.equal(sim.getNodeHitRange("GOOD"), 193, "Node hit range = GOOD radius + 28");
+    assert.equal(sim.getParryRange("GOOD"), 275, "Parry range = max(GOOD radius + 110, 260)");
+    sim.relics.push({ id: "invert", name: "反相心", desc: "" });
+    assert.equal(sim.getBlastRadius("PERFECT"), 240, "Invert relic PERFECT blast radius = 240");
+    assert.equal(sim.getParryRange("PERFECT"), 350, "Invert relic PERFECT parry range = 350");
+  }
+
+  // 15b. Boss Dual-Pip Parry range lock & out-of-range causal feedback
+  {
+    const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim.startRun("arcade");
+    sim.enterBoss();
+    sim.startBossParry("pull");
+
+    // Place player far away (out of parry range)
+    sim.setPointer(50, 50);
+    sim.step(FIXED_DT);
+    assert.equal(sim.parryInRange, false, "parryInRange must be false when far from Boss");
+    sim.blastCd = 0;
+    sim.floats.length = 0;
+    const gFar = sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+    assert.equal(gFar, "PERFECT", "On-beat blast still registers PERFECT");
+    assert.equal(sim.bossParry.pipsRemaining, 2, "Out-of-range blast must not consume parry pip");
+    assert.ok(
+      sim.floats.some((f) => f.text.includes("太遠")),
+      "Out-of-range on-beat blast during Boss parry must emit causal distance hint"
+    );
+
+    // Move player inside parry range & complete 2-beat parry
+    sim.setPointer(sim.boss.x + 120, sim.boss.y);
+    sim.step(FIXED_DT);
+    assert.equal(sim.parryInRange, true, "parryInRange must be true inside SSOT parry range");
+    sim.blastCd = 0;
+    sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+    assert.equal(sim.bossParry.pipsRemaining, 1, "First in-range on-beat blast decrements pips to 1");
+    sim.blastCd = 0;
+    sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+    assert.equal(sim.bossParry.active, false, "Second in-range on-beat blast completes parry break");
+    assert.equal(sim.parryInRange, false, "parryInRange must reset after parry break");
+  }
+
+  // 15c. ACT II node hit-confirm flash & zero-NaN extreme resize / dt hardening
+  {
+    const sim = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim.startRun("arcade");
+    sim.enterAct2();
+    assert.equal(sim.nodes.length, 3, "ACT II spawns 3 resonance nodes");
+    const target = sim.nodes[0];
+    sim.setPointer(target.x, target.y);
+    sim.blastCd = 0;
+    sim.triggerBeatBlast({ distSec: 0.01, signedSec: 0.01 });
+    assert.ok(target.flash > 0, "Hitting ACT II node must trigger hit-confirm flash");
+    const prevFlash = target.flash;
+    for (let f = 0; f < 5; f++) sim.step(FIXED_DT);
+    assert.ok(target.flash < prevFlash, "Node hit-confirm flash must decay smoothly in step()");
+
+    // Extreme resize & NaN dt / pointer defense
+    sim.resize(0, NaN);
+    assert.ok(Number.isFinite(sim.width) && sim.width >= 320, "resize clamps invalid width >= 320");
+    assert.ok(Number.isFinite(sim.height) && sim.height >= 320, "resize clamps invalid height >= 320");
+    sim.setPointer(NaN, Infinity);
+    sim.step(NaN);
+    sim.step(5.0);
+    assert.ok(Number.isFinite(sim.mx) && Number.isFinite(sim.my), "Pointer remains finite after NaN inputs");
+    assert.ok(Number.isFinite(sim.R) && Number.isFinite(sim.score), "Core scalars remain finite after extreme dt");
+  }
+
+  // 15d. Static zero-splice contract & renderer world-space cue verification
+  {
+    const simSrc = fs.readFileSync(new URL("../src/core/simulation.js", import.meta.url), "utf8");
+    const renSrc = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+    assert.ok(!simSrc.includes(".splice("), "simulation.js must have zero .splice( calls");
+    assert.ok(renSrc.includes("getNodeHitRange") && renSrc.includes("sim.parryInRange"), "canvas-renderer.js must render SSOT ACT2 & Boss parry range locks");
+    assert.ok(renSrc.includes("彈反 ${sim.bossParry.pipsRemaining}"), "canvas-renderer.js must display Boss parry numeric countdown");
+  }
+
+  console.log("[verify-sim] 15/15 v1.16 WORLD-SPACE CAUSAL LOCK (ACT2/PARRY) & ZERO-SPLICE PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.16 FULL SUITE VERIFIED HEADLESSLY!");
