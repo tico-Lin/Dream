@@ -3,7 +3,7 @@
  */
 
 import { listRuleModules } from "../core/rules/index.js";
-import { getComfortScales } from "./comfort.js";
+import { getComfortScales, resolveComfortColor } from "./comfort.js";
 
 export const PB_STORAGE_KEY = "dream_pb_v1";
 export const CALIB_MIN_SAMPLES = 4;
@@ -578,7 +578,7 @@ export class HudController {
   updateCalibrationPulse(beatFrac, isDownbeat = false) {
     if (!this.isCalibrating || !this.el.calibPulse) return;
     const pal = getComfortScales(this.comfortMode).palette;
-    this.el.calibPulse.style.borderColor = isDownbeat ? "#FFD166" : pal.cyan;
+    this.el.calibPulse.style.borderColor = isDownbeat ? resolveComfortColor("#FFD166", this.comfortMode) : pal.cyan;
     if (this.comfortMode) {
       this.el.calibPulse.style.transform = "scale(1)";
       return;
@@ -736,7 +736,7 @@ export class HudController {
     }, 2600);
   }
 
-  openRelicDraft(options, modeId) {
+  openRelicDraft(options, modeId, synergyPreviews = null) {
     document.body.classList.add("show-cursor");
     if (this.el.relicKicker) {
       this.el.relicKicker.textContent =
@@ -754,8 +754,34 @@ export class HudController {
     options.forEach((rel) => {
       const card = document.createElement("button");
       card.type = "button";
-      card.className = "relic-card";
-      card.innerHTML = `<div class="relic-badge">${rel.tag}</div><div class="relic-desc">${rel.desc}</div>`;
+      const readySyns =
+        modeId === "roguelite" && synergyPreviews && Array.isArray(synergyPreviews[rel.id])
+          ? synergyPreviews[rel.id]
+          : null;
+      const hasSynergy = Boolean(readySyns && readySyns.length > 0);
+      card.className = hasSynergy ? "relic-card has-synergy" : "relic-card";
+
+      const badge = document.createElement("div");
+      badge.className = "relic-badge";
+      badge.textContent = rel.tag;
+      card.appendChild(badge);
+
+      if (hasSynergy) {
+        const synNames = readySyns.map((syn) => syn.name);
+        const synTag = document.createElement("div");
+        synTag.className = "relic-synergy-tag";
+        synTag.textContent = `★ 聯動：${synNames.join(" · ")}`;
+        card.appendChild(synTag);
+        card.setAttribute("aria-label", `${rel.tag}，立即觸發聯動：${synNames.join("、")}。${rel.desc}`);
+      } else {
+        card.setAttribute("aria-label", `${rel.tag}。${rel.desc}`);
+      }
+
+      const desc = document.createElement("div");
+      desc.className = "relic-desc";
+      desc.textContent = rel.desc;
+      card.appendChild(desc);
+
       card.addEventListener("click", () => {
         this.el.relicModal.classList.remove("open");
         document.body.classList.remove("show-cursor");
@@ -791,7 +817,7 @@ export class HudController {
     this.el.endCard.classList.toggle("defeat", !won);
     this.el.endTitle.textContent = won ? "通關成功" : modeId === "roguelite" ? `輪迴結束 · 第 ${loopCount} 輪` : "挑戰失敗";
     const pal = getComfortScales(this.comfortMode).palette;
-    this.el.endTitle.style.color = won ? "#FFD166" : pal.dangerWarn;
+    this.el.endTitle.style.color = won ? resolveComfortColor("#FFD166", this.comfortMode) : pal.dangerWarn;
     const { best, isNew } = recordPersonalBest(modeId, score);
     const { quote, metricTag } = formatEndScreenGrowth({
       won,

@@ -555,11 +555,28 @@ body.show-cursor #game {
   background: rgba(14, 18, 24, 0.92);
   border: 1.5px solid rgba(78, 205, 196, 0.45);
   border-radius: 14px;
-  padding: 18px 16px;
+  padding: 14px 16px;
+  min-height: 44px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-align: left;
   cursor: pointer;
   color: var(--text);
   transition: transform 0.18s, border-color 0.2s, box-shadow 0.2s;
+}
+
+.relic-card.has-synergy {
+  border-color: #FFD166;
+}
+
+.relic-synergy-tag {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #FFD166;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
 }
 
 .relic-card:hover {
@@ -812,6 +829,14 @@ body.show-cursor #game {
 body.comfort-mode .title-logo,
 body.comfort-mode .devour-telegraph {
   animation: none !important;
+}
+
+body.comfort-mode .relic-card.has-synergy {
+  border-color: #E0B85C;
+}
+
+body.comfort-mode .relic-synergy-tag {
+  color: #FFE8A3;
 }
 
 body.comfort-mode .overlay,
