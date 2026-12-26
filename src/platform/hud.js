@@ -190,6 +190,16 @@ export function getModalFocusTarget(focusables, activeElement, shiftKey = false)
   return idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
 }
 
+/**
+ * Pure helper (v1.43): returns true when a HUD button click came from a pointer
+ * (mouse/touch/pen, detail > 0) so focus should be released back to the arena and never
+ * hijack subsequent Spacebar Beat Blasts, while preserving keyboard/screen-reader focus (detail === 0).
+ */
+export function shouldReleaseHudButtonFocus(eventDetail) {
+  const d = Number(eventDetail);
+  return Number.isFinite(d) && d > 0;
+}
+
 export class HudController {
   constructor({
     initialModeId = "arcade",
@@ -397,12 +407,22 @@ export class HudController {
       this.setPauseOpen(false);
       this.onStart(this.selectedModeId);
     });
-    this.el.pauseBtn?.addEventListener("click", () => this.onTogglePause?.());
-    document.getElementById("pauseResumeBtn")?.addEventListener("click", () => this.onResume?.());
+    this.el.pauseBtn?.addEventListener("click", (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) e.currentTarget?.blur?.();
+      this.onTogglePause?.();
+    });
+    document.getElementById("pauseResumeBtn")?.addEventListener("click", (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) {
+        this._focusStack.length = 0;
+        e.currentTarget?.blur?.();
+      }
+      this.onResume?.();
+    });
     document.getElementById("pauseTitleBtn")?.addEventListener("click", () => this.onReturnToTitle?.());
     document.getElementById("endTitleBtn")?.addEventListener("click", () => this.onReturnToTitle?.());
 
-    this.el.muteBtn.addEventListener("click", () => {
+    this.el.muteBtn.addEventListener("click", (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) e.currentTarget?.blur?.();
       const muted = this.onToggleMute();
       this._syncMuteButton(muted);
     });
@@ -414,7 +434,8 @@ export class HudController {
     this.el.titleComfortBtn?.addEventListener("click", toggleComfort);
     this.el.pauseComfortBtn?.addEventListener("click", toggleComfort);
 
-    this.el.debtBtn?.addEventListener("click", () => {
+    this.el.debtBtn?.addEventListener("click", (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) e.currentTarget?.blur?.();
       this.onTriggerTimeDebt?.();
     });
 
@@ -425,8 +446,17 @@ export class HudController {
     });
 
     // A/V Latency Calibration Modal controls
-    const openCalib = () => this.setCalibrationOpen(true);
-    const closeCalib = () => this.setCalibrationOpen(false);
+    const openCalib = (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) e.currentTarget?.blur?.();
+      this.setCalibrationOpen(true);
+    };
+    const closeCalib = (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail) && !this._calibOpenedOverPause) {
+        this._focusStack.length = 0;
+        e.currentTarget?.blur?.();
+      }
+      this.setCalibrationOpen(false);
+    };
     this.el.calibBtn?.addEventListener("click", openCalib);
     document.getElementById("titleCalibBtn")?.addEventListener("click", openCalib);
     document.getElementById("calibCloseBtn")?.addEventListener("click", closeCalib);
@@ -513,6 +543,8 @@ export class HudController {
       this.el.bossBarWrap,
       this.el.hudBottom,
       this.el.titleOverlay,
+      this.el.hallucinationOracle,
+      this.el.actBanner,
     ];
     for (let i = 0; i < bgTargets.length; i++) {
       const target = bgTargets[i];
@@ -524,6 +556,10 @@ export class HudController {
         target.removeAttribute?.("aria-hidden");
         target.inert = false;
       }
+    }
+    if (this.el.fakePopupLayer) {
+      this.el.fakePopupLayer.setAttribute?.("aria-hidden", "true");
+      this.el.fakePopupLayer.inert = true;
     }
     if (this.el.pauseModal) {
       const hidePauseBehindCalib = activeDialog === this.el.calibModal && this.el.pauseModal.classList.contains("open");
@@ -564,7 +600,9 @@ export class HudController {
     if (this.isCalibrating) {
       if (!wasOpen) {
         this._calibOpenedOverPause = Boolean(this.el.pauseModal?.classList.contains("open"));
-        if (document.activeElement) this._focusStack.push(document.activeElement);
+        if (document.activeElement && document.activeElement !== document.body) {
+          this._focusStack.push(document.activeElement);
+        }
       }
       this._syncCalibrationAudioUi();
       document.body.classList.add("show-cursor");
@@ -647,7 +685,7 @@ export class HudController {
       this.el.pauseBtn.setAttribute("aria-pressed", String(isPaused));
     }
     if (isPaused) {
-      if (!this.isCalibrating && !wasOpen && document.activeElement) {
+      if (!this.isCalibrating && !wasOpen && document.activeElement && document.activeElement !== document.body) {
         this._focusStack.push(document.activeElement);
       }
       document.body.classList.add("show-cursor");

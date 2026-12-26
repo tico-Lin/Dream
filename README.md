@@ -67,6 +67,15 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.43.0 — 根除 HUD 按鈕焦點劫持 `Space` 爆破 × 補齊背景浮層模態無障礙隔離（零新介面、WCAG 2.1 相容）
+- **根除桌面／鍵盤「HUD 焦點劫持 Space 爆破」陷阱（`src/platform/hud.js`）**：
+  - 新增純函式 `shouldReleaseHudButtonFocus(eventDetail)`，依據瀏覽器標準區分**指標點擊（滑鼠／觸控／手寫筆，`detail > 0`）**與**鍵盤／輔助技術觸發（`Tab`/`Enter`/`Space`/VoiceOver/TalkBack，`detail === 0`）**。
+  - 在局中以滑鼠點擊頂部 `.safe-controls` 按鈕（`⏸ 暫停`、`🔊 132 BPM`、`⏳ 借拍`、`🎛 延遲`）或暫停選單的 `▶ 繼續遊戲` 時，主動釋放按鈕焦點且不將按鈕推入 `_focusStack`，徹底杜絕點完按鈕或繼續遊戲後按 `Space` 踩拍卻反而重新暫停／靜音／誤借拍的致命節奏中斷；同時完整保留鍵盤無障礙導航與焦點還原契約。
+- **補齊模態對話框背景浮層無障礙隔離（`src/platform/hud.js`）**：
+  - `_syncModalIsolation()` 將 `hallucinationOracle`（`aria-live="polite"`）與 `actBanner`（`role="status"`）納入 4 種彈窗（暫停／延遲校準／選遺物／結算）開啟時的 `aria-hidden="true"` + `inert = true` 隔離清單，並冪等鎖定 `fakePopupLayer` 永久維持 `aria-hidden="true"`，防止螢幕閱讀器在開啟彈窗時被背景浮層搶話干擾。
+- **自動化驗證與離線快取**：
+  - 新增 `scripts/verify-v143.mjs`（Suite 42a–42e，6 項端對端無頭斷言），涵蓋 `shouldReleaseHudButtonFocus`、真實 `HudController` + `InputController` 滑鼠點 HUD 後 `Space` 爆破不劫持、鍵盤 `detail === 0` 焦點歸位與校準彈窗 `Space` 隔離、巢狀彈窗與 4 彈窗 `aria-hidden`/`inert` 隔離、`fakePopupLayer` 永久隱藏保護及 `.safe-controls` 4 鍵契約；同步更新 `sw.js`（`dream-heresy132-v1.43.0`）與 `package.json`（`1.43.0`）。
+
 ### v1.42.0 — 真實 Kuramoto 相位物理原語 × 消滅跨模式 3 處幽靈 `R` 回彈（零新介面、零 GC 物理因果閉環）
 - **新增單趟 `O(N)` 零 GC 相位物理原語（`src/core/simulation.js`）**：修正先前每幀 `step()` 均由 132 顆振子相位 `this.pth[i]` 重算同調率 `this.R`，導致規則模組直接改寫 `sim.R` 在下一幀（~16ms）即彈回原值的因果失真缺陷。現於 `GameSimulation` 統一抽離 `_updateOrderParam()`、`_syncOverSyncWarning()`、`scatterPhase(targetR, syncWarning)`（正交軸鏡像反射、單調降 `R` 誤差 `<= 2/N`、保留平均相位 `psi` 並以遞增序號 `_phaseScatterSeq` 杜絕同幀粒子索引 aliasing）與 `alignPhase(alpha, maxR, syncWarning)`（單調朝穩定錨點收斂，且內建安全天花板 `maxR` 防護）；`step()` 嚴格僅重算序參量，完整保留過載警告上升沿音效。
 - **全面修復跨模式 3 處幽靈 `sim.R` 寫入（`src/core/rules/roguelite-mode.js`、`src/core/rules/hallucination-mode.js`）**：
