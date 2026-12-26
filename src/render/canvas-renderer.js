@@ -14,6 +14,7 @@ import {
   CUE_TOP_SAFE_Y,
   CUE_BOTTOM_SAFE_Y,
   CUE_FLIP_HYSTERESIS_PX,
+  computeBossParryLabelY,
   computeDevourAnchorCoords,
 } from "../core/constants.js";
 import { getComfortScales, resolveComfortColor } from "../platform/comfort.js";
@@ -585,7 +586,7 @@ export class CanvasRenderer {
         ctx.font = "700 13px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
         ctx.fillStyle = inRange ? (soft ? pal.core : pal.cyan) : resolveComfortColor("#FFD166", soft);
-        const labelY = Math.max(-by + 64, -pipDist - 12);
+        const labelY = computeBossParryLabelY(by, pipDist, W);
         const labelText = inRange
           ? `彈反 ${sim.bossParry.pipsRemaining}`
           : `靠近 · 彈反 ${sim.bossParry.pipsRemaining}`;
