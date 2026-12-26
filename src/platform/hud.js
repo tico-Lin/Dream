@@ -117,6 +117,19 @@ export function formatModePbText(modeId, pbMap = loadPersonalBests()) {
   return `★ 最高紀錄：${Math.floor(val).toLocaleString("en-US")} 分`;
 }
 
+/**
+ * Pure helper (v1.25): compute the next focusable element inside an open modal dialog
+ * for Tab / Shift+Tab keyboard focus trapping (WCAG 2.1 dialog contract).
+ */
+export function getModalFocusTarget(focusables, activeElement, shiftKey = false) {
+  if (!Array.isArray(focusables) || focusables.length === 0) return null;
+  const idx = focusables.indexOf(activeElement);
+  if (shiftKey) {
+    return idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1];
+  }
+  return idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
+}
+
 export class HudController {
   constructor({
     initialModeId = "arcade",
@@ -153,6 +166,7 @@ export class HudController {
     this.isMuted = Boolean(initialMuted);
 
     this.el = {
+      gameCanvas: document.getElementById("game"),
       heartsWrap: document.getElementById("heartsWrap"),
       scoreVal: document.getElementById("scoreVal"),
       multVal: document.getElementById("multVal"),
@@ -225,6 +239,7 @@ export class HudController {
     this._renderModePills();
     this._syncModePb(this.selectedModeId);
     this._bindButtons();
+    this._bindFocusTrap();
     this.updateOffsetDisplay(initialOffsetMs);
     this.setComfortMode(this.comfortMode);
     this._syncMuteButton(initialMuted);
@@ -399,6 +414,70 @@ export class HudController {
         handleCalibTap();
       }
     });
+    this.el.calibPulse?.addEventListener("click", (e) => {
+      // Assistive tech (VoiceOver / TalkBack / Switch Control) dispatches synthetic click (detail === 0)
+      if (e.detail === 0) handleCalibTap();
+    });
+  }
+
+  _getActiveDialog() {
+    if (this.isCalibrating && this.el.calibModal) return this.el.calibModal;
+    if (this.el.pauseModal?.classList.contains("open")) return this.el.pauseModal;
+    if (this.el.relicModal?.classList.contains("open")) return this.el.relicModal;
+    if (this.el.endModal?.classList.contains("open")) return this.el.endModal;
+    return null;
+  }
+
+  _syncModalIsolation() {
+    const activeDialog = this._getActiveDialog();
+    const isolateBg = Boolean(activeDialog);
+    const bgTargets = [
+      this.el.gameCanvas,
+      this.el.hudTop,
+      this.el.bossBarWrap,
+      this.el.hudBottom,
+      this.el.titleOverlay,
+    ];
+    for (let i = 0; i < bgTargets.length; i++) {
+      const target = bgTargets[i];
+      if (!target) continue;
+      if (isolateBg) {
+        target.setAttribute?.("aria-hidden", "true");
+        target.inert = true;
+      } else {
+        target.removeAttribute?.("aria-hidden");
+        target.inert = false;
+      }
+    }
+    if (this.el.pauseModal) {
+      const hidePauseBehindCalib = activeDialog === this.el.calibModal && this.el.pauseModal.classList.contains("open");
+      if (hidePauseBehindCalib) {
+        this.el.pauseModal.setAttribute?.("aria-hidden", "true");
+        this.el.pauseModal.inert = true;
+      } else {
+        this.el.pauseModal.removeAttribute?.("aria-hidden");
+        this.el.pauseModal.inert = false;
+      }
+    }
+  }
+
+  _bindFocusTrap() {
+    if (typeof document === "undefined" || !document.addEventListener) return;
+    this._onDialogKeydown = (e) => {
+      if (e.key !== "Tab" && e.code !== "Tab") return;
+      const dialog = this._getActiveDialog();
+      if (!dialog || !dialog.querySelectorAll) return;
+      const raw = dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      const focusables = [];
+      for (let i = 0; i < raw.length; i++) {
+        if (!raw[i].hidden) focusables.push(raw[i]);
+      }
+      const next = getModalFocusTarget(focusables, document.activeElement, Boolean(e.shiftKey));
+      if (!next) return;
+      e.preventDefault();
+      next.focus?.();
+    };
+    document.addEventListener("keydown", this._onDialogKeydown);
   }
 
   setCalibrationOpen(open) {
@@ -423,6 +502,7 @@ export class HudController {
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
       if (wasOpen) this._focusStack.pop()?.focus?.();
     }
+    this._syncModalIsolation();
     this.onCalibrationToggle?.(this.isCalibrating);
   }
 
@@ -482,6 +562,7 @@ export class HudController {
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
       if (wasOpen) this._focusStack.pop()?.focus?.();
     }
+    this._syncModalIsolation();
   }
 
   onRunStarted(modeId) {
@@ -489,6 +570,9 @@ export class HudController {
     clearTimeout(this._shatterTimer);
     this.el.actBanner?.classList.remove("show");
     document.body.classList.remove("show-cursor");
+    this._focusStack.length = 0;
+    this.el.creditsBox?.classList.remove("open");
+    document.getElementById("creditsBtn")?.setAttribute("aria-expanded", "false");
     this.el.titleOverlay.classList.add("hidden");
     this.el.endModal.classList.remove("open");
     this.el.relicModal.classList.remove("open");
@@ -513,6 +597,9 @@ export class HudController {
     this.el.actBanner?.classList.remove("show");
     this.el.titleOverlay?.classList.remove("hidden");
     this._syncModePb(this.selectedModeId);
+    this._focusStack.length = 0;
+    this.el.creditsBox?.classList.remove("open");
+    document.getElementById("creditsBtn")?.setAttribute("aria-expanded", "false");
     this.el.endModal?.classList.remove("open");
     this.el.relicModal?.classList.remove("open");
     this.el.hudBottom?.classList.add("hidden");
@@ -624,11 +711,14 @@ export class HudController {
       card.addEventListener("click", () => {
         this.el.relicModal.classList.remove("open");
         document.body.classList.remove("show-cursor");
+        this._syncModalIsolation();
         this.onChooseRelic(rel.id);
       });
       this.el.relicGrid.appendChild(card);
     });
+    this._focusStack.length = 0;
     this.el.relicModal.classList.add("open");
+    this._syncModalIsolation();
     this.el.relicGrid.querySelector(".relic-card")?.focus?.();
   }
 
@@ -651,9 +741,11 @@ export class HudController {
     this.el.endSeed.textContent = `${modeName} // ${pbTag} // SEED #${seed}`;
     if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
     if (this.el.pauseBtn) this.el.pauseBtn.style.display = "none";
+    this._focusStack.length = 0;
     this.setPauseOpen(false);
     this.clearHallucinationUI();
     this.el.endModal.classList.add("open");
+    this._syncModalIsolation();
     document.getElementById("playAgainBtn")?.focus?.();
   }
 

@@ -94,10 +94,11 @@ export class InputController {
     this._bound.pointerup = (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (e.pointerId === this.activePointerId && this.primaryHeld) {
-        this._dispatchMove(e);
         this.activePointerId = null;
         this.primaryHeld = false;
         this.onTether(false);
+        if (this.isModalOpen?.()) return;
+        this._dispatchMove(e);
         this.onBlast();
       }
     };
@@ -127,6 +128,7 @@ export class InputController {
         else this.onTogglePause?.();
         return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === "KeyP" && !e.repeat) {
         e.preventDefault();
         this.onTogglePause?.();
