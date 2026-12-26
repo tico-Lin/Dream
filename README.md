@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.28.0 — 護眼減動模式全畫布／HUD 色票 SSOT 淨化與零 GC `globalAlpha` 渲染（全齡光敏保護閉環）
+- **補齊護眼模式殘留高刺激原色破口（`src/platform/comfort.js`、`src/render/canvas-renderer.js`、`src/platform/hud.js`）**：修正先前開啟「護眼減動」後，進入 Boss P3 與夢魘幻覺模式仍會直接繪出未受控高飽和螢光紅／螢光青／刺眼純白（`#FF2A2A`、`#FF2A4A`、`#FF3B3B`、`#00FFD1`、`#F8FFFF` 與 `rgba(255, 42, ...)`）的無障礙契約缺口。現於 `comfort.js` 抽出凍結零 GC 色票單一真理來源 `COMFORT_PALETTES` 與動態色值映射器 `resolveComfortColor()`，在護眼模式下將孢子網格、P3 星盤／頭目本體／彈反警戒環／吞噬紅束、游標核心／真空相位線／倒數大字、動態彈幕／波紋／餘燼／浮字，以及 DOM 校準脈動圈與敗北標題全數轉為低眩光高對比暖珊瑚（`#FF8A65`／`#E89B72`）、暖米金（`#FFE8A3`）與柔薄荷（`#4ECDC4`），在深色背景維持 WCAG AAA 亮度辨識度；標準模式維持 100% 原始賽博霓虹視覺不變。
+- **消除 60Hz 熱路徑每幀 `rgba()` 字串配置（`src/render/canvas-renderer.js`）**：將原先於 16×9 孢子網格、星盤外環、Boss 易傷核心與 P3 吞噬光束中每幀呼叫 `.toFixed()` 拼接 `rgba(...)` 的字串配置，全面改為靜態凍結色票搭配 `ctx.globalAlpha`（繪畢立即歸 `1`），同步降低行動端 GC 壓力。
+- **無頭驗證擴充（27/27）**：新增 `scripts/verify-v128.mjs`（並同步通過本地 27 套全檢），以 Mock Canvas2D 攔截全情境繪製呼叫，驗證 `comfortMode = true` 零漏網高刺激原色且 `globalAlpha` 必復位、`comfortMode = false` 保留原始霓虹色、無殘留熱路徑 `rgba(255, 42, ...)` 樣板字串與 HUD 色票連動，同步更新 `sw.js` 快取與 `package.json` 至 `v1.28.0`。
+
 ### v1.27.0 — Boss P2 護盾物理／視覺 SSOT 對齊與殘量弧線進度（零新介面因果清晰化）
 - **消除頭目二階段 18px 穿盾無傷假象（`src/core/constants.js`、`src/core/simulation.js`）**：修正先前粒子撞擊頭目判定半徑寫死 `< 58px`，卻在渲染層於 `76px` 繪製青色護盾環導致粒子穿過護盾卻零碰撞的物理／視覺失真。現抽出單一真理來源常數 `BOSS_BODY_HIT_R = 58`、`BOSS_P2_SHIELD_MAX = 260`、`BOSS_SHIELD_R = 76` 與 `sim.getBossHitRadius()`，**僅在 Boss P2 護盾啟用期間**以 `76px` 精準攔截高速粒子（P1、P2 破盾後與 P3 維持 `58px` 本體判定，絕不偷改全階段難度），並於撞盾瞬間發射零 GC 青色碎屑回饋（無高頻頻閃）。
 - **護盾殘量弧線進度與護眼色域（`src/render/canvas-renderer.js`）**：導出純函式 `computeBossShieldRatio(shield, maxShield)`（嚴格防禦 `NaN`／`0`／超額溢出），將原先永遠滿圈的 360° 靜態護盾改為「低透明底軌＋按剩餘比例縮減的青色進度弧」（護眼模式自動柔和為 `#4ECDC4`），讓小朋友、長輩與硬核玩家一眼看清每次甩擊粒子的破盾進度。
