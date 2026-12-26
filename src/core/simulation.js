@@ -20,8 +20,11 @@ import {
   BOSS_P2_SHIELD_MAX,
   BOSS_SHIELD_R,
   UI_ARMOR_WORDS,
+  CUE_TOP_SAFE_Y,
+  MAX_FLOATS,
   computeBlastFloatY,
   computeDevourAnchorCoords,
+  resolveNonOverlappingFloatY,
   generateSeed132,
 } from "./constants.js";
 import { getRuleModule } from "./rules/index.js";
@@ -434,8 +437,26 @@ export class GameSimulation {
 
   addFloat(x, y, text, color = "#00FFD1", size = 15) {
     const safeX = Math.max(48, Math.min(Math.max(48, this.width - 48), Number.isFinite(x) ? x : this.width * 0.5));
-    const safeY = Math.max(56, Math.min(Math.max(56, this.height - 28), Number.isFinite(y) ? y : this.height * 0.5));
-    if (this.floats.length >= 32) this.floats.shift();
+    const rawY = Math.max(
+      CUE_TOP_SAFE_Y,
+      Math.min(Math.max(CUE_TOP_SAFE_Y, this.height - 28), Number.isFinite(y) ? y : this.height * 0.5)
+    );
+    const safeY = resolveNonOverlappingFloatY(safeX, rawY, this.floats, this.height);
+    if (this.floats.length >= MAX_FLOATS) {
+      const recycled = this.floats[0];
+      for (let i = 0; i < MAX_FLOATS - 1; i++) {
+        this.floats[i] = this.floats[i + 1];
+      }
+      recycled.x = safeX;
+      recycled.y = safeY;
+      recycled.text = text;
+      recycled.color = color;
+      recycled.size = size;
+      recycled.life = 1.0;
+      recycled.vy = -42;
+      this.floats[MAX_FLOATS - 1] = recycled;
+      return;
+    }
     this.floats.push({ x: safeX, y: safeY, text, color, size, life: 1.0, vy: -42 });
   }
 
