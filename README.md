@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.39.0 — 敵彈「菱形＋深色外框」全齡形狀雙重編碼 × 護眼色票全覆蓋（零新介面、零 GC 彈幕辨識升級）
+- **敵彈全面升級 45° 銳利菱形＋高對比深色外框（`src/render/canvas-renderer.js`）**：修正先前 132 顆友方粒子與敵方子彈皆為無描邊實心圓且共用金／青／橘色系、在激戰彈幕中敵我不分的痛點。抽出零 GC 純函式 `drawEnemyBullet()`（等面積縮放 `BULLET_DIAMOND_SCALE = 1.25`，菱形面積 $3.125r^2 \approx \pi r^2$ 不欺騙圓形判定框），搭配高對比深色外框（`rgba(8, 8, 12, 0.92)`）與菱形內芯，不靠文字教學即可讓小朋友直覺「圓圓吸、尖尖閃」，同時為銀髮族、色覺辨識障礙玩家與硬核彈幕讀盤帶來 4 大模式全幀即時辨識收益；迴圈外單次設定筆畫狀態，零 `save()`/`restore()` 與零 60Hz 物件配置。
+- **補齊敵彈色系護眼映射（`src/platform/comfort.js`）**：於 `resolveComfortColor()` 補上頭目琥珀金彈（`#FFB703` → `#E0B85C`）與夢魘幻覺／頭目紅彈（`#FF3B6B`、`#FF6B6B` → `#FF8A65`），確保全 4 模式敵彈在護眼減動模式下 100% 維持低眩光高對比。
+- **無頭驗證擴充（Suite 38a–38f）**：新增 `scripts/verify-v139.mjs`，覆蓋 `drawEnemyBullet()` 菱形幾何／深色描邊／零 `arc()`／異常半徑與 `NaN` 防呆、完整 `CanvasRenderer.render()` 敵菱形友圓形雙重編碼驗證、`resolveComfortColor()` 全敵彈色票護眼覆蓋、4 模式無頭彈幕生成相容性，以及 `sw.js`／`package.json`／`.safe-controls` 4 鍵與 `README.md` 版本同步檢查。
+
 ### v1.38.0 — 輪迴肉鴿流派聯動 0ms 橫幅蒸發修復 × 精準新解鎖偵測（單一合併橫幅，零排隊佇列）
 - **修復肉鴿流派聯動橫幅同幀被連蓋 3 次而 0ms 蒸發的爽感斷層（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`）**：修正先前在 `chooseRelic()` 湊出流派聯動後，`onRelicAcquired()` 發出的 `流派聯動` 橫幅在同一同步幀內立刻被 `enterAct2()`／`enterBoss()` 的預設關卡橫幅與 `onStageEnter()` 的異變橫幅連續覆寫，導致全齡玩家選完閃金卡片卻完全看不到聯動慶祝的真實缺陷。現依奧卡姆剃刀拒絕過度設計的橫幅排隊佇列，抽出純函式 `getNewlyUnlockedSynergies()` 與 `formatRogueliteStageBanner()`，於肉鴿模式宣告 `emitsStageBanner: true` 並將新解鎖聯動與新關卡異變無縫合併為**單一原子橫幅**（零新增 DOM、零新按鈕、零 60Hz GC，其他三大模式維持原本單一關卡橫幅不受影響）。
 - **精準位元遮罩新解鎖偵測，杜絕舊聯動重複誤報（`src/core/rules/roguelite-mode.js`）**：修正原先只要 `synergies.length > 0` 就無條件重播最後一組舊聯動的缺陷，改由每局隔離的 `_announcedRelicMask` 差集精準比對，僅在本次選卡確實湊成新聯動（含單卡同時觸發雙聯動）時呈現聯動標記，後續選取無關強化卡絕不重複彈出舊聯動。
