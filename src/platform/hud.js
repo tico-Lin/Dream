@@ -118,6 +118,52 @@ export function formatModePbText(modeId, pbMap = loadPersonalBests()) {
   return `★ 最高紀錄：${Math.floor(val).toLocaleString("en-US")} 分`;
 }
 
+export function formatEndScreenGrowth({
+  won,
+  modeId,
+  score = 0,
+  best = 0,
+  isNew = false,
+  prevBest = 0,
+  maxStreak = 0,
+  rhythmRank = null,
+  avgAbsMs = null,
+  breaksLanded = 0,
+} = {}) {
+  const safeScore = Math.max(0, Math.floor(Number(score) || 0));
+  const safePrev = Math.max(0, Math.floor(Number(prevBest) || 0));
+  const safeBest = Math.max(safeScore, Math.floor(Number(best) || 0));
+  const safeMaxStreak = Math.max(0, Math.floor(Number(maxStreak) || 0));
+
+  let quote = won
+    ? "節奏完全掌握在你手裡！"
+    : "差一點就抓到節拍了，再試一次吧！";
+
+  if (isNew && safePrev > 0 && safeScore > safePrev) {
+    quote = `★ 突破個人紀錄！比上次多 +${(safeScore - safePrev).toLocaleString("en-US")} 分！`;
+  } else if (isNew && safePrev === 0 && !won && safeScore > 0) {
+    quote = "已寫下首筆個人紀錄，再挑戰更高分吧！";
+  } else if (!isNew && safeBest > 0 && safeScore > 0) {
+    const gap = safeBest - safeScore;
+    if (gap > 0 && gap / safeBest <= 0.15) {
+      quote = `只差 ${gap.toLocaleString("en-US")} 分就破紀錄，再挑戰一次！`;
+    }
+  }
+
+  const parts = [];
+  if (modeId === "rhythm" && rhythmRank) {
+    const msStr = Number.isFinite(avgAbsMs) ? ` ±${Math.round(avgAbsMs)}ms` : "";
+    parts.push(`[${rhythmRank}]${msStr}`);
+  } else if (modeId === "hallucination" && Number(breaksLanded) > 0) {
+    parts.push(`破防 ${Math.floor(breaksLanded)} 次`);
+  }
+  if (safeMaxStreak > 0) {
+    parts.push(`最高連拍 ${safeMaxStreak}`);
+  }
+
+  return { quote, metricTag: parts.join(" · ") };
+}
+
 /**
  * Pure helper (v1.25): compute the next focusable element inside an open modal dialog
  * for Tab / Shift+Tab keyboard focus trapping (WCAG 2.1 dialog contract).
@@ -724,24 +770,51 @@ export class HudController {
     this.el.relicGrid.querySelector(".relic-card")?.focus?.();
   }
 
-  showEndScreen({ won, modeId, modeName, loopCount, accuracyPct, score, perfects, runTime, seed }) {
+  showEndScreen({
+    won,
+    modeId,
+    modeName,
+    loopCount,
+    accuracyPct,
+    score,
+    perfects,
+    runTime,
+    seed,
+    maxStreak = 0,
+    rhythmRank = null,
+    avgAbsMs = null,
+    breaksLanded = 0,
+    prevBest = 0,
+  }) {
     document.body.classList.add("show-cursor");
     this.el.hudBottom.classList.add("hidden");
     this.el.endCard.classList.toggle("defeat", !won);
     this.el.endTitle.textContent = won ? "通關成功" : modeId === "roguelite" ? `輪迴結束 · 第 ${loopCount} 輪` : "挑戰失敗";
     const pal = getComfortScales(this.comfortMode).palette;
     this.el.endTitle.style.color = won ? "#FFD166" : pal.dangerWarn;
-    this.el.endQuote.textContent = won
-      ? "節奏完全掌握在你手裡！"
-      : "差一點就抓到節拍了，再試一次吧！";
+    const { best, isNew } = recordPersonalBest(modeId, score);
+    const { quote, metricTag } = formatEndScreenGrowth({
+      won,
+      modeId,
+      score,
+      best,
+      isNew,
+      prevBest,
+      maxStreak,
+      rhythmRank,
+      avgAbsMs,
+      breaksLanded,
+    });
+    this.el.endQuote.textContent = quote;
     this.el.stScore.textContent = score;
     this.el.stPerf.textContent = accuracyPct !== null ? `${accuracyPct.toFixed(1)}%` : perfects;
     const mins = Math.floor(runTime / 60);
     const secs = Math.floor(runTime % 60).toString().padStart(2, "0");
     this.el.stTime.textContent = `${mins}:${secs}`;
-    const { best, isNew } = recordPersonalBest(modeId, score);
     const pbTag = isNew ? `NEW PB ${best}` : `PB ${best}`;
-    this.el.endSeed.textContent = `${modeName} // ${pbTag} // SEED #${seed}`;
+    this.el.endSeed.textContent = metricTag
+      ? `${modeName} // ${metricTag} // ${pbTag} // SEED #${seed}`
+      : `${modeName} // ${pbTag} // SEED #${seed}`;
     if (this.el.debtBtn) this.el.debtBtn.style.display = "none";
     if (this.el.pauseBtn) this.el.pauseBtn.style.display = "none";
     this._focusStack.length = 0;

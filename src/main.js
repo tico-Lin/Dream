@@ -8,7 +8,7 @@ import { GameSimulation } from "./core/simulation.js";
 import { SoundClock } from "./audio/sound-clock.js";
 import { CanvasRenderer } from "./render/canvas-renderer.js";
 import { InputController } from "./platform/input.js";
-import { HudController } from "./platform/hud.js";
+import { HudController, loadPersonalBests } from "./platform/hud.js";
 import { bindViewportResize, getViewportMetrics } from "./platform/viewport.js";
 import { ComfortController } from "./platform/comfort.js";
 
@@ -116,7 +116,8 @@ hud = new HudController({
     clearTimeout(victoryChordTimer);
     sound.unlock();
     sound.resetOrigin();
-    sim.startRun(modeId);
+    const prevBest = Number(loadPersonalBests()[modeId]) || 0;
+    sim.startRun(modeId, prevBest);
   },
   onToggleMute() {
     sound.unlock();
