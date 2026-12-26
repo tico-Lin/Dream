@@ -1,10 +1,12 @@
 /**
  * Endless Roguelite Mode (輪迴肉鴿).
  * Enforces the 3 True Zero-Grind Roguelite Principles:
- * 1. Rewrite physical / arena boundary conditions (no flat stat bloat).
- * 2. Equivalent drawback on every relic.
- * 3. Multiplicative synergies between relics + Endless Loop escalation.
+ * 1. Rewrite physical / arena boundary conditions (12 build-defining relics, no flat bloat).
+ * 2. Equivalent drawback on every relic + 5 dynamic Room Mutators per stage.
+ * 3. 6 Multiplicative Synergies between relics + Endless Loop escalation.
  */
+
+import { BEAT_S, N, computeBlastFloatY } from "../constants.js";
 
 export const ROGUELITE_RELICS = Object.freeze([
   {
@@ -37,6 +39,36 @@ export const ROGUELITE_RELICS = Object.freeze([
     tag: "🦷噬界載",
     desc: "【強化】介面碎片撞擊頭目傷害 ×2.0；【代價】頭目彈幕速度變快 1.25×。",
   },
+  {
+    id: "tesla_arc",
+    tag: "⚡電弧鏈",
+    desc: "【強化】PERFECT 爆破放出連鎖閃電直接電擊節點／頭目並消彈；【代價】聚氣洩壓更快。",
+  },
+  {
+    id: "vortex_singularity",
+    tag: "🌀黑洞井",
+    desc: "【強化】牽引半徑擴大至 205px 並大幅減慢周邊彈幕；【代價】爆破冷卻變長（0.24s）。",
+  },
+  {
+    id: "chrono_dilation",
+    tag: "⏳慢時鐘",
+    desc: "【強化】高能量（≥65%）時全場彈幕進入 0.62× 子彈時間；【代價】過載門檻降至 94%。",
+  },
+  {
+    id: "shatter_prism",
+    tag: "💎稜鏡裂",
+    desc: "【強化】PERFECT 清除彈幕時化為追蹤稜鏡衝擊波重創敵人；【代價】GOOD 不再推開彈幕。",
+  },
+  {
+    id: "overclock_heart",
+    tag: "🔥超頻心",
+    desc: "【強化】血量 ≤ 2 時爆破威力 ×2.0、吸能半徑 +40px；【代價】生命上限降為 4。",
+  },
+  {
+    id: "orbital_mines",
+    tag: "💣軌道雷",
+    desc: "【強化】每 4 拍在游標埋設共振地雷（最多 3 顆）觸碰清彈炸敵；【代價】粒子直撞傷害略降。",
+  },
 ]);
 
 export const ROGUELITE_SYNERGIES = Object.freeze([
@@ -58,13 +90,115 @@ export const ROGUELITE_SYNERGIES = Object.freeze([
     requires: ["blood_tempo", "glass_sync"],
     desc: "R > 0.72 踩出 PERFECT 觸發額外 ×1.5 乘法處決",
   },
+  {
+    id: "storm_reactor",
+    name: "雷暴反應爐",
+    requires: ["tesla_arc", "echo_chain"],
+    desc: "每次撞牆震波同步釋放連鎖閃電追擊場上敵人",
+  },
+  {
+    id: "event_horizon",
+    name: "事件視界",
+    requires: ["vortex_singularity", "chrono_dilation"],
+    desc: "高能牽引時直接蒸發進入黑洞範圍的彈幕並轉化為分數",
+  },
+  {
+    id: "prism_barrage",
+    name: "稜鏡雷海",
+    requires: ["shatter_prism", "orbital_mines"],
+    desc: "軌道地雷引爆時追加雙倍稜鏡衝擊波貫穿節點與頭目",
+  },
 ]);
+
+export const ROGUELITE_MUTATORS = Object.freeze([
+  {
+    id: "grav_pulse",
+    name: "引力脈動",
+    desc: "每逢重拍全場粒子向中心脈衝加速，利於爆發撞擊",
+  },
+  {
+    id: "hyper_tempo",
+    name: "超頻彈雨",
+    desc: "彈幕提速 1.18×，但所有爆破傷害與得分提升至 1.35×",
+  },
+  {
+    id: "overcharge_arena",
+    name: "高能場域",
+    desc: "粒子更快同調聚氣，輕鬆維持高能反擊區間",
+  },
+  {
+    id: "treasure_surge",
+    name: "黃金餘燼",
+    desc: "重拍 PERFECT 額外獲得雙倍高分與雙倍餘燼爆發",
+  },
+  {
+    id: "mirror_walls",
+    name: "鏡面彈壁",
+    desc: "場地四壁彈性大幅強化（0.95），全場化為高速彈珠台",
+  },
+]);
+
+function pickRoomMutator(prevId = null) {
+  const pool = ROGUELITE_MUTATORS;
+  const idx = Math.floor(Math.random() * pool.length);
+  const picked = pool[idx];
+  if (prevId && picked.id === prevId) {
+    return pool[(idx + 1) % pool.length];
+  }
+  return picked;
+}
+
+function strikeEnemyWithTesla(sim, fromX, fromY, dmg, color = "#9BF6FF") {
+  let tx = null;
+  let ty = null;
+  if (sim.state === "ACT2" && sim.nodes.length > 0) {
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0, len = sim.nodes.length; i < len; i++) {
+      const d = Math.hypot(sim.nodes[i].x - fromX, sim.nodes[i].y - fromY);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    const nd = sim.nodes[bestIdx];
+    tx = nd.x;
+    ty = nd.y;
+    nd.hp -= dmg;
+    nd.flash = 0.16;
+    if (nd.hp <= 0) {
+      sim._swapRemove(sim.nodes, bestIdx);
+      sim.score += 180;
+      sim.addFloat(nd.x, nd.y, "⚡ 雷擊粉碎！", "#9BF6FF", 17);
+    }
+  } else if (sim.state === "BOSS" && sim.boss.active) {
+    tx = sim.boss.x;
+    ty = sim.boss.y;
+    sim.damageBoss(dmg);
+  } else if (sim.state === "ACT1" && sim.act1Targets && sim.act1Targets.length > 0) {
+    const tgt = sim.act1Targets[0];
+    tx = tgt.x;
+    ty = tgt.y;
+    sim._swapRemove(sim.act1Targets, 0);
+    sim.act1TargetsBroken = (sim.act1TargetsBroken || 0) + 1;
+    sim.score += 90 * sim.getMultiplier();
+    sim.addFloat(tx, ty, "⚡ 雷擊目標！", "#9BF6FF", 16);
+  }
+
+  if (tx !== null && sim.teslaArcs) {
+    if (sim.teslaArcs.length >= 12) sim._swapRemove(sim.teslaArcs, 0);
+    sim.teslaArcs.push({ x1: fromX, y1: fromY, x2: tx, y2: ty, color, life: 0.24 });
+    sim.spawnEmbers(tx, ty, 8, color, 240);
+  }
+}
+
+const ROGUELITE_TIMING_WINDOWS = Object.freeze({ perfectSec: 0.056, goodSec: 0.125 });
 
 export const RogueliteRuleModule = {
   id: "roguelite",
   name: "輪迴肉鴿",
   shortTag: "ROGUELITE",
-  subtitle: "高風險高回報能力組合 · 連攜加成 · 無盡挑戰",
+  subtitle: "12 種質變能力 · 6 組流派聯動 · 每幕異變場域 · 無盡輪迴",
   allowsRelics: true,
   showCalibrationByDefault: false,
 
@@ -73,41 +207,78 @@ export const RogueliteRuleModule = {
     sim.maxHp = 5;
     sim.hp = 5;
     sim._wallEchoCd = 0;
+    sim.orbitalMines = [];
+    sim.teslaArcs = [];
+    sim.roomMutator = pickRoomMutator(null);
+  },
+
+  onStageEnter(sim, stage) {
+    if (sim.orbitalMines) sim.orbitalMines.length = 0;
+    if (sim.teslaArcs) sim.teslaArcs.length = 0;
+    const prevId = sim.roomMutator ? sim.roomMutator.id : null;
+    sim.roomMutator = pickRoomMutator(prevId);
+    const mut = sim.roomMutator;
+    const stageName = stage === "BOSS" ? "頭目戰" : stage === "ACT2" ? "第二關" : "第一關";
+    sim.emit("banner", {
+      tag: `${stageName} · 異變【${mut.name}】`,
+      quote: mut.desc,
+    });
   },
 
   onRelicAcquired(sim, relicId) {
     if (relicId === "blood_tempo") {
-      sim.maxHp = 3;
-      sim.hp = Math.min(sim.hp, 3);
+      sim.maxHp = Math.min(sim.maxHp, 3);
+      sim.hp = Math.min(sim.hp, sim.maxHp);
+    } else if (relicId === "overclock_heart") {
+      sim.maxHp = Math.min(sim.maxHp, 4);
+      sim.hp = Math.min(sim.hp, sim.maxHp);
     }
     const synergies = this.getActiveSynergies(sim);
     if (synergies.length > 0) {
       const latest = synergies[synergies.length - 1];
       sim.emit("banner", {
-        tag: `SYNERGY // ${latest.name}`,
+        tag: `流派聯動 // ${latest.name}`,
         quote: latest.desc,
       });
     }
   },
 
   getTimingWindows() {
-    return {
-      perfectSec: 0.056,
-      goodSec: 0.125,
-    };
+    return ROGUELITE_TIMING_WINDOWS;
   },
 
   getPhysicsParams(sim) {
     const loopSpeed = 1 + (sim.loopCount - 1) * 0.08;
     const overdrive = sim.hasRelic("devour_overdrive") ? 1.25 : 1.0;
+    const mutId = sim.roomMutator ? sim.roomMutator.id : null;
+    const mutSpeed = mutId === "hyper_tempo" ? 1.18 : 1.0;
+    const chronoSlow = sim.hasRelic("chrono_dilation") && sim.R >= 0.65 ? 0.62 : 1.0;
+    const overclockActive = sim.hasRelic("overclock_heart") && sim.hp <= 2;
+
+    let haloRadius = sim.hasRelic("anti_grav") ? 115 : 140;
+    if (sim.hasRelic("vortex_singularity")) haloRadius = Math.max(haloRadius, 205);
+    if (overclockActive) haloRadius += 40;
+
+    let blastCd = 0.14;
+    if (sim.hasRelic("echo_chain")) blastCd = Math.max(blastCd, 0.22);
+    if (sim.hasRelic("vortex_singularity")) blastCd = Math.max(blastCd, 0.24);
+
+    let overSyncThreshold = 0.985;
+    if (sim.hasRelic("glass_sync")) overSyncThreshold = Math.min(overSyncThreshold, 0.90);
+    if (sim.hasRelic("chrono_dilation")) overSyncThreshold = Math.min(overSyncThreshold, 0.94);
+
+    let wallBounce = sim.hasRelic("zero_damp") ? 0.94 : 0.72;
+    if (mutId === "mirror_walls") wallBounce = Math.max(wallBounce, 0.92);
+
     return {
       damp: sim.hasRelic("zero_damp") ? 0.992 : 0.92,
-      wallBounce: sim.hasRelic("zero_damp") ? 0.94 : 0.72,
+      wallBounce,
       centerPull: sim.hasRelic("anti_grav") ? -42 : 28,
-      haloRadius: sim.hasRelic("anti_grav") ? 115 : 140,
-      blastCd: sim.hasRelic("echo_chain") ? 0.22 : 0.14,
-      overSyncThreshold: sim.hasRelic("glass_sync") ? 0.90 : 0.985,
-      bulletSpeedScale: loopSpeed * overdrive,
+      haloRadius,
+      blastCd,
+      overSyncThreshold,
+      bulletSpeedScale: loopSpeed * overdrive * mutSpeed,
+      bulletTimeScale: chronoSlow,
     };
   },
 
@@ -120,8 +291,19 @@ export const RogueliteRuleModule = {
   },
 
   hasSynergy(sim, synId) {
-    const syn = ROGUELITE_SYNERGIES.find((s) => s.id === synId);
-    return Boolean(syn && syn.requires.every((id) => sim.hasRelic(id)));
+    for (let i = 0, len = ROGUELITE_SYNERGIES.length; i < len; i++) {
+      const syn = ROGUELITE_SYNERGIES[i];
+      if (syn.id !== synId) continue;
+      for (let j = 0; j < syn.requires.length; j++) {
+        if (!sim.hasRelic(syn.requires[j])) return false;
+      }
+      return true;
+    }
+    return false;
+  },
+
+  getExtraMultiplier(sim) {
+    return sim.roomMutator?.id === "hyper_tempo" ? 1.35 : 1.0;
   },
 
   computeBlastPower(sim, grade, basePower) {
@@ -132,15 +314,144 @@ export const RogueliteRuleModule = {
     if (sim.hasRelic("glass_sync") && sim.R > 0.72) {
       power *= 1.8;
     }
+    if (sim.hasRelic("overclock_heart") && sim.hp <= 2) {
+      power *= 2.0;
+    }
+    if (sim.roomMutator?.id === "hyper_tempo") {
+      power *= 1.35;
+    }
     // Multiplicative Synergy: 血色臨界 (blood_tempo + glass_sync)
     if (grade === "PERFECT" && sim.R > 0.72 && this.hasSynergy(sim, "crimson_threshold")) {
       power *= 1.5;
-      sim.addFloat(sim.mx, sim.my - 52, "【血色臨界】×1.5!", "#FF4D6D", 15);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 22), "【血色臨界】×1.5!", "#FF4D6D", 15);
     }
     return power;
   },
 
-  onBeatBlast(sim, grade) {
+  onBeatTick(sim, beatIdx) {
+    if (!sim.isPlaying() || sim.isInWarmup()) return;
+    const isDownbeat = (beatIdx & 3) === 0;
+
+    // Room Mutator: 引力脈動 — pulse particles inward on every downbeat
+    if (isDownbeat && sim.roomMutator?.id === "grav_pulse") {
+      const cx = sim.width * 0.5;
+      const cy = sim.height * 0.5;
+      for (let i = 0; i < N; i += 2) {
+        const dx = cx - sim.px[i];
+        const dy = cy - sim.py[i];
+        const d = Math.hypot(dx, dy) + 1;
+        sim.pvx[i] += (dx / d) * 140;
+        sim.pvy[i] += (dy / d) * 140;
+      }
+    }
+
+    // Relic: 💣軌道雷 — deploy up to 3 orbital resonance mines on every downbeat
+    if (isDownbeat && sim.hasRelic("orbital_mines")) {
+      if (!sim.orbitalMines) sim.orbitalMines = [];
+      if (sim.orbitalMines.length >= 3) sim._swapRemove(sim.orbitalMines, 0);
+      const safeW = Number.isFinite(sim.width) && sim.width > 0 ? Math.max(320, sim.width) : 1280;
+      const safeH = Number.isFinite(sim.height) && sim.height > 0 ? Math.max(320, sim.height) : 720;
+      const mxClamped = Math.max(36, Math.min(safeW - 36, Number.isFinite(sim.mx) ? sim.mx : safeW * 0.5));
+      const myClamped = Math.max(64, Math.min(safeH - 64, Number.isFinite(sim.my) ? sim.my : safeH * 0.5));
+      sim.orbitalMines.push({
+        x: mxClamped,
+        y: myClamped,
+        r: 22,
+        blastR: 120,
+        life: BEAT_S * 8,
+      });
+    }
+  },
+
+  onStep(sim, dt) {
+    if (!sim.isPlaying()) return;
+
+    // Room Mutator: 高能場域 — gently boosts Kuramoto coupling K
+    if (sim.roomMutator?.id === "overcharge_arena") {
+      sim.K = Math.max(sim.K, 2.35);
+    }
+
+    // Relic: 🌀黑洞井 — slows bullets inside halo while tethering; Synergy 事件視界 vaporizes them at high R
+    if (sim.hasRelic("vortex_singularity") && sim.tetherDown) {
+      const haloR = sim.getHaloRadius();
+      const eventHorizon = sim.R >= 0.65 && this.hasSynergy(sim, "event_horizon");
+      const slowFactor = Math.pow(0.55, dt * 8);
+      for (let i = sim.bullets.length - 1; i >= 0; i--) {
+        const b = sim.bullets[i];
+        const d = Math.hypot(b.x - sim.mx, b.y - sim.my);
+        if (d < haloR) {
+          if (eventHorizon) {
+            sim.spawnEmbers(b.x, b.y, 4, "#9BF6FF", 160);
+            sim._swapRemove(sim.bullets, i);
+            sim.score += 18 * sim.getMultiplier();
+          } else {
+            b.vx *= slowFactor;
+            b.vy *= slowFactor;
+          }
+        }
+      }
+    }
+
+    // Relic: 💣軌道雷 — proximity detonation on bullets, nodes, or boss
+    if (sim.orbitalMines && sim.orbitalMines.length > 0) {
+      const prismBarrage = this.hasSynergy(sim, "prism_barrage");
+      for (let i = sim.orbitalMines.length - 1; i >= 0; i--) {
+        const m = sim.orbitalMines[i];
+        m.life -= dt;
+        if (m.life <= 0) {
+          sim._swapRemove(sim.orbitalMines, i);
+          continue;
+        }
+        let triggered = false;
+        for (let k = sim.bullets.length - 1; k >= 0; k--) {
+          if (Math.hypot(sim.bullets[k].x - m.x, sim.bullets[k].y - m.y) < m.r + sim.bullets[k].r + 10) {
+            triggered = true;
+            break;
+          }
+        }
+        if (!triggered && sim.state === "ACT2" && sim.nodes.length > 0) {
+          for (let k = sim.nodes.length - 1; k >= 0; k--) {
+            if (Math.hypot(sim.nodes[k].x - m.x, sim.nodes[k].y - m.y) < m.r + 28) {
+              triggered = true;
+              break;
+            }
+          }
+        }
+        if (!triggered && sim.state === "BOSS" && sim.boss.active && Math.hypot(sim.boss.x - m.x, sim.boss.y - m.y) < 88) {
+          triggered = true;
+        }
+        if (triggered) {
+          sim._swapRemove(sim.orbitalMines, i);
+          const blastR = prismBarrage ? m.blastR * 1.35 : m.blastR;
+          sim.rings.push({ x: m.x, y: m.y, r: 12, maxR: blastR, color: prismBarrage ? "#FFD166" : "#4ECDC4", life: 0.85 });
+          sim.spawnEmbers(m.x, m.y, 16, "#FFD166", 280);
+          for (let k = sim.bullets.length - 1; k >= 0; k--) {
+            if (Math.hypot(sim.bullets[k].x - m.x, sim.bullets[k].y - m.y) < blastR) {
+              sim._swapRemove(sim.bullets, k);
+            }
+          }
+          const mineDmg = prismBarrage ? 190 : 95;
+          if (sim.state === "BOSS" && sim.boss.active) {
+            sim.damageBoss(mineDmg);
+            sim.addFloat(m.x, m.y - 16, prismBarrage ? "💎 稜鏡雷爆!" : "💣 地雷引爆!", "#FFD166", 14);
+            if (!sim.isPlaying() || !sim.boss.active) break;
+          } else if (sim.state === "ACT2" && sim.nodes.length > 0) {
+            strikeEnemyWithTesla(sim, m.x, m.y, mineDmg, "#FFD166");
+          }
+        }
+      }
+    }
+
+    // Fade Tesla lightning arcs
+    if (sim.teslaArcs && sim.teslaArcs.length > 0) {
+      for (let i = sim.teslaArcs.length - 1; i >= 0; i--) {
+        sim.teslaArcs[i].life -= dt;
+        if (sim.teslaArcs[i].life <= 0) sim._swapRemove(sim.teslaArcs, i);
+      }
+    }
+  },
+
+  onBeatBlast(sim, grade, beatPhase) {
     // blood_tempo disables streak healing as its drawback
     if (
       !sim.hasRelic("blood_tempo") &&
@@ -150,7 +461,47 @@ export const RogueliteRuleModule = {
       sim.hp < sim.maxHp
     ) {
       sim.hp++;
-      sim.addFloat(sim.mx, sim.my - 48, "♥ 生命回復 +1", "#FF6B8A", 14);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 22), "♥ 生命回復 +1", "#FF6B8A", 14);
+    }
+
+    // Room Mutator: 黃金餘燼 — double burst bonus on downbeat PERFECT
+    if (grade === "PERFECT" && beatPhase?.isDownbeat && sim.roomMutator?.id === "treasure_surge") {
+      sim.score += 120 * sim.getMultiplier();
+      sim.spawnEmbers(sim.mx, sim.my, 18, "#FFD166", 340);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 36), "✦ 黃金餘燼 +120", "#FFD166", 14);
+    }
+
+    // Relic: ⚡電弧鏈 — PERFECT chains lightning to enemy & clears nearby bullets
+    if (grade === "PERFECT" && sim.hasRelic("tesla_arc")) {
+      strikeEnemyWithTesla(sim, sim.mx, sim.my, 85 * (1 + sim.R * 0.6), "#9BF6FF");
+      for (let i = sim.bullets.length - 1; i >= 0; i--) {
+        if (Math.hypot(sim.bullets[i].x - sim.mx, sim.bullets[i].y - sim.my) < 96) {
+          sim._swapRemove(sim.bullets, i);
+        }
+      }
+      // Drawback: discharging arc drains 8% resonance R
+      sim.R = Math.max(0.12, sim.R - 0.08);
+      const stillWarn = sim.R >= sim.getPhysicsParams().overSyncThreshold - 0.10;
+      sim.overSyncWarning = stillWarn;
+      sim._wasOverSyncWarning = stillWarn;
+    }
+
+    // Relic: 💎稜鏡裂 — PERFECT refracts bullets inside blast radius into homing prism strikes
+    // (Leaves bullet removal to simulation.js so v1.17 Overdrive Counter still triggers intact)
+    if (grade === "PERFECT" && sim.hasRelic("shatter_prism") && sim.isPlaying()) {
+      const blastR = sim.getBlastRadius("PERFECT");
+      let prisms = 0;
+      for (let i = sim.bullets.length - 1; i >= 0; i--) {
+        const b = sim.bullets[i];
+        if (Math.hypot(b.x - sim.mx, b.y - sim.my) < blastR) {
+          prisms++;
+          sim.spawnEmbers(b.x, b.y, 4, "#FFD166", 200);
+        }
+      }
+      if (prisms > 0) {
+        strikeEnemyWithTesla(sim, sim.mx, sim.my, prisms * 42, "#FFD166");
+        sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 22), `💎 稜鏡貫穿 ×${prisms}`, "#FFD166", 14);
+      }
     }
   },
 
@@ -183,7 +534,10 @@ export const RogueliteRuleModule = {
       }
     }
 
-    if (sim.state === "BOSS" && sim.boss.active) {
+    // Synergy: 雷暴反應爐 (tesla_arc + echo_chain) chains lightning from every wall shockwave
+    if (this.hasSynergy(sim, "storm_reactor")) {
+      strikeEnemyWithTesla(sim, x, y, 48, "#9BF6FF");
+    } else if (sim.state === "BOSS" && sim.boss.active) {
       if (Math.hypot(sim.boss.x - x, sim.boss.y - y) < rad + 60) {
         sim.damageBoss(hasResonance ? 34 : 20);
       }
@@ -230,6 +584,7 @@ export const RogueliteRuleModule = {
   getHudSummary(sim) {
     const synCount = this.getActiveSynergies(sim).length;
     const synText = synCount > 0 ? ` · 聯動 ${synCount}` : "";
-    return `LOOP ${sim.loopCount}${synText} · 連拍 ${sim.streak}`;
+    const mutText = sim.roomMutator ? ` · 【${sim.roomMutator.name}】` : "";
+    return `LOOP ${sim.loopCount}${mutText}${synText} · 連拍 ${sim.streak}`;
   },
 };

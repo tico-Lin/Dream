@@ -90,7 +90,10 @@ export function resolveComfortColor(color, soft) {
     case "#FF3B3B":
       return COMFORT_PALETTES.comfort.danger;
     case "#00FFD1":
+    case "#9BF6FF":
       return COMFORT_PALETTES.comfort.cyan;
+    case "#FFD166":
+      return "#E0B85C";
     case "#FFFFFF":
     case "#F8FFFF":
       return COMFORT_PALETTES.comfort.core;
