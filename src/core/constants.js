@@ -12,6 +12,9 @@ export const MAX_EMBERS = 256;
 export const SHARD_PULL_EXTRA_R = 75;
 export const SHARD_IMPACT_SPEED = 190;
 export const SHARD_BOSS_HIT_R = 76;
+export const BOSS_BODY_HIT_R = 58;
+export const BOSS_P2_SHIELD_MAX = 260;
+export const BOSS_SHIELD_R = 76;
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 

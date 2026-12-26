@@ -11,6 +11,9 @@ import {
   SHARD_PULL_EXTRA_R,
   SHARD_IMPACT_SPEED,
   SHARD_BOSS_HIT_R,
+  BOSS_BODY_HIT_R,
+  BOSS_P2_SHIELD_MAX,
+  BOSS_SHIELD_R,
   UI_ARMOR_WORDS,
   generateSeed132,
 } from "./constants.js";
@@ -116,6 +119,7 @@ export class GameSimulation {
       angle: 0,
       ringCount: 3,
       shield: 0,
+      maxShield: 0,
       vulnerable: false,
       flash: 0,
       laserAngle: 0,
@@ -225,6 +229,17 @@ export class GameSimulation {
 
   getShardPullRange() {
     return this.getHaloRadius() + SHARD_PULL_EXTRA_R;
+  }
+
+  /**
+   * Single Source of Truth for particle-to-boss collision radius.
+   * Aligns with the 76px cyan shield ring ONLY while Boss P2 shield is active,
+   * preserving the 58px core body hitbox in P1, P2-unshielded, and P3.
+   */
+  getBossHitRadius() {
+    return this.boss.phase === 2 && Number.isFinite(this.boss.shield) && this.boss.shield > 0
+      ? BOSS_SHIELD_R
+      : BOSS_BODY_HIT_R;
   }
 
   getActiveSynergies() {
@@ -426,6 +441,7 @@ export class GameSimulation {
     this.boss.phase = 1;
     this.boss.ringCount = 3;
     this.boss.shield = 0;
+    this.boss.maxShield = 0;
     this.boss.vulnerable = false;
     this.boss.flash = 0;
     this.boss.laserAngle = 0;
@@ -616,6 +632,7 @@ export class GameSimulation {
     this.boss.phase = 1;
     this.boss.ringCount = 3;
     this.boss.shield = 0;
+    this.boss.maxShield = 0;
     this.boss.vulnerable = false;
     this.boss.devourTelegraphTimer = 0;
     this.boss.devourPending = false;
@@ -643,6 +660,7 @@ export class GameSimulation {
     // v1.5: 0.5s HUD Devour Telegraph before shards tear off screen
     this.boss.phase = 3;
     this.boss.shield = 0;
+    this.boss.maxShield = 0;
     this.boss.devourTelegraphTimer = 0.5;
     this.boss.devourPending = true;
     this.bossParry.active = false;
@@ -1060,7 +1078,8 @@ export class GameSimulation {
       this.rules.onBossDefeated(this);
     } else if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.65) {
       this.boss.phase = 2;
-      this.boss.shield = 260;
+      this.boss.maxShield = BOSS_P2_SHIELD_MAX;
+      this.boss.shield = BOSS_P2_SHIELD_MAX;
       this.shake = 14;
       this.hitstop = 0.06;
       this.emit("banner", {
@@ -1360,14 +1379,17 @@ export class GameSimulation {
             }
           }
         } else if (this.state === "BOSS" && this.boss.active) {
-          if (Math.hypot(this.px[i] - this.boss.x, this.py[i] - this.boss.y) < 58) {
+          const bossHitR = this.getBossHitRadius();
+          if (Math.hypot(this.px[i] - this.boss.x, this.py[i] - this.boss.y) < bossHitR) {
             const overMult = this.hasRelic("devour_overdrive") ? 2.0 : 1.0;
             const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R) * overMult;
-            if (this.boss.phase === 2 && this.boss.shield > 0) {
+            if (this.boss.phase === 2 && Number.isFinite(this.boss.shield) && this.boss.shield > 0) {
               this.boss.shield -= dmg * 1.4;
+              this.spawnEmbers(this.px[i], this.py[i], 3, "#00FFD1", 190);
               if (this.boss.shield <= 0) {
                 this.boss.shield = 0;
                 this.hitstop = 0.05;
+                this.spawnEmbers(this.boss.x, this.boss.y, 18, "#00FFD1", 320);
                 this.addFloat(this.boss.x, this.boss.y - 60, "護盾擊破！", "#00FFD1", 18);
               }
             } else {
