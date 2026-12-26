@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.35.0 — 同拍浮字智慧防重疊分層 × 全模式防指腹／安全區閉環（零新介面清晰化）
+- **同拍浮字智慧防重疊與零 `shift()` 物件回收（`src/core/constants.js`、`src/core/simulation.js`）**：修正先前在單拍爆發同時觸發 `★ 重拍 PERFECT!`、`⚡ 反擊 ×N`、`♥ 生命回復 +1`、`💎 稜鏡貫穿` 或音遊 `EARLY/LATE`＋音符命中時，多筆浮字因共用相同偏移量直接疊成一團亂碼的閱讀痛點。現抽出零 GC 純函式 `resolveNonOverlappingFloatY()`（`FLOAT_MIN_SEP_Y = 20`、`FLOAT_X_BAND = 112`、`FLOAT_FRESH_LIFE = 0.72`），於 `GameSimulation.addFloat()` 統一執行向上自動分層、觸及頂部安全線（`CUE_TOP_SAFE_Y = 64`）自動向下翻轉，並將滿 32 筆上限由 `shift()` 改為原地物件回收復用，零新增 DOM、零新按鈕、60Hz 零額外 GC 負擔。
+- **全模式防指腹遮擋與 320px 頭目彈反安全區收口（`src/core/rules/arcade-mode.js`、`src/core/rules/hallucination-mode.js`、`src/render/canvas-renderer.js`）**：補齊街機模式回血浮字（`sim.my - 48`）與夢魘幻覺模式 5 處測謊／孢子／借拍／屍體彈反硬編碼偏移，全數接入 `computeBlastFloatY()`，使四大模式 100% 具備行動端指腹閃避與頂端翻轉；同步抽出 `computeBossParryLabelY()`，於 `<= 640px` 窄螢幕自動將頭目雙拍彈反提示淨空抬升至 `112px`（避開 `108px` 疊高頭目血條），並將 `ArcadeRuleModule.getActiveSynergies()` 收斂為凍結 `EMPTY_LIST` 單例。
+- **無頭驗證擴充（34/34）**：新增 `scripts/verify-v135.mjs`（Suite 34a–34f），覆蓋 `resolveNonOverlappingFloatY()` 向上分層／頂端翻轉／水平帶隔離／舊浮字不干擾、320×568 行動端同幀四連浮字零重疊實測、四大模式零硬編碼 `sim.my -` 防指腹閉環、`computeBossParryLabelY()` 窄屏／桌機淨空、`MAX_FLOATS = 32` 原地物件回收零 `shift()` 與凍結單例，以及 `v1.35.0` 快取與版本同步。
+
 ### v1.34.0 — 肉鴿 3 選 1 流派聯動即時預告 × 60Hz 零 GC 位元遮罩快取 × 護眼色票收尾
 - **肉鴿 3 選 1 卡片即時聯動預告（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`、`src/main.js`、`src/platform/hud.js`、`styles/main.css`）**：針對 `v1.33.0` 擴充至 12 遺物／6 組流派聯動後選卡需死背配對的痛點，新增純函式 `getReadySynergyPreviews()`；依奧卡姆剃刀僅在「選下即立刻完成聯動」時，於該強化卡渲染單行靜態徽章（`★ 聯動：聯動名`）與清晰讀屏 `aria-label`（零動畫、零未湊對劇透文字牆、零新 HUD 按鈕），並補齊 `.relic-card` `min-height: 44px`、`min-width: 0`、`overflow-wrap: anywhere` 與 `body.comfort-mode` 柔金覆寫，兼顧 320px 窄螢幕可讀性與全齡構築爽感。
 - **消除 60Hz 熱路徑重複 `filter()`／閉包配置（`src/core/rules/roguelite-mode.js`、`src/core/rules/rhythm-mode.js`、`src/core/simulation.js`）**：為肉鴿 12 遺物導入每局實例隔離的 12-bit 位元遮罩快取（`syncSynergyCache`），使 `getActiveSynergies()` 與 `getHudSummary()` 於 60Hz 穩態回傳同一凍結陣列且零配置；同步將 `sim.hasRelic()` 改為無閉包 `for` 迴圈、`rhythm-mode.js` 空清單改為 `EMPTY_LIST` 凍結單例，並補齊 `hud.js` 校準重拍與通關標題的護眼 `#FFD166` 映射。
