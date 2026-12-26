@@ -23,6 +23,30 @@ export const SHARD_BOTTOM_SAFE_Y = 24; // 17px half-height + 7px margin
 export const CUE_TOP_SAFE_Y = 64;
 export const CUE_BOTTOM_SAFE_Y = 20;
 export const CUE_FLIP_HYSTERESIS_PX = 24;
+export const BLAST_FLOAT_OFFSET_DESKTOP = 26;
+export const BLAST_FLOAT_OFFSET_TOUCH = 56; // clears 33px touch R-arc & thumb pad
+
+/**
+ * Pure, zero-GC Y-placement helper for beat judgment & tactical floats.
+ * Clears the expanded 33px touch energy arc / thumb on mobile, and flips cleanly
+ * below the cursor when tapping near the top HUD safe floor (CUE_TOP_SAFE_Y = 64).
+ */
+export function computeBlastFloatY(my, height, touchInput = false, extraOffset = 0) {
+  const safeH = Number.isFinite(height) && height > 0 ? height : 720;
+  const safeMy = Number.isFinite(my) ? my : safeH * 0.5;
+  const safeExtra = Number.isFinite(extraOffset) && extraOffset > 0 ? extraOffset : 0;
+  const offset = (touchInput ? BLAST_FLOAT_OFFSET_TOUCH : BLAST_FLOAT_OFFSET_DESKTOP) + safeExtra;
+  const maxY = Math.max(CUE_TOP_SAFE_Y, safeH - 28);
+  const above = safeMy - offset;
+  if (above >= CUE_TOP_SAFE_Y) {
+    return Math.min(maxY, above);
+  }
+  const below = safeMy + offset;
+  if (below <= maxY) {
+    return Math.max(CUE_TOP_SAFE_Y, below);
+  }
+  return Math.min(maxY, Math.max(CUE_TOP_SAFE_Y, above));
+}
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 

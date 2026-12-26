@@ -219,6 +219,7 @@ input = new InputController({
   },
   onPointerMode(isTouch) {
     renderer.setTouchMode(isTouch);
+    sim.setTouchMode(isTouch);
   },
   isModalOpen() {
     return Boolean(hud?.hasOpenModal());
