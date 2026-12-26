@@ -67,6 +67,16 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.30.0 — 全齡個人最佳即時回饋、最高連拍與模式結算成長指標（零新介面黏著度閉環）
+- **局中突破個人最佳即時回饋（`src/core/simulation.js`、`src/main.js`）**：開局時由 `loadPersonalBests()` 帶入該模式既有最佳分數 `prevBestScore`；當已有紀錄（`prevBestScore > 0`）且本局分數首次超越時，於頂部安全區下方（`y >= 84`）觸發嚴格僅此一次的護眼暖金浮字 `★ 突破個人紀錄！`（`#FFD166`）與輕柔單聲部 `safetyVent` 提示音（零粒子、零震動、零音軌超標），首局玩家不受干擾。
+- **全模式最高連拍與結算成長指標（`src/core/simulation.js`、`src/platform/hud.js`）**：追蹤全模式峰值連拍 `maxStreak`，並在 `finishGame()` 一併送出原本已算好卻未接入結算畫面的節奏評級 `rhythmRank`／平均誤差 `avgAbsMs`（`Rhythm`）與破防次數 `breaksLanded`（`Hallucination`）。透過純函式 `formatEndScreenGrowth()` 直接復用既有 `#endQuote` 與 `#endSeed` 呈現破紀錄增幅（`+N 分`）、差 `<= 15%` 破紀錄的「再試一次」鼓勵語與模式成長指標，零新增 DOM 節點與按鈕。
+- **無頭驗證擴充（29/29）**：新增 `scripts/verify-v130.mjs`（Suite 29a–29e），驗證 `maxStreak` 累計／斷連保留／開局重置、局中 PB 單次觸發與護眼色票、四模式結算遙測欄位、`formatEndScreenGrowth()` 純函式邊界條件，並同步更新 `sw.js` 快取與 `package.json` 至 `v1.30.0`。
+
+### v1.29.0 — 頂端安全區幾何對齊：防閃爍遲滯翻轉過載提示與 Boss P3 碎片邊界 SSOT（手機／窄螢幕操作清晰化）
+- **「放開洩壓！」頂端智慧翻轉＋24px 遲滯防閃爍（`src/core/constants.js`、`src/render/canvas-renderer.js`）**：修正先前在手機觸控（`cueOffset = 51`）或桌機靠近螢幕上方時，`cueY = Math.max(64, sim.my - cueOffset)` 會將警示文字硬夾在 `y = 64px` 而直接壓在游標外環／指腹上的遮擋痛點。現抽出零 GC 純函式 `computeOverloadCuePlacement()`（搭配預配置 `_cuePlacement` 復用物件），當上方空間不足頂部安全線（`64px`）時自動翻轉至游標下方並保留完整視覺間距，同時導入 `24px` 遲滯緩衝帶（`CUE_FLIP_HYSTERESIS_PX`），徹底杜絕手指停在臨界高度微抖時產生 30–60Hz 上下跳動閃爍，完整守住護眼低閃爍契約。
+- **Boss P3 介面碎片（`uiShards`）三處邊界 SSOT 統一（`src/core/constants.js`、`src/core/simulation.js`）**：統一原先互相打架的三處邊界——初始生成（`y = 44`）、`resize()`（`x ∈ [40, W-40]`、`y ≥ 56`）與 `step()` 撞牆反彈（`x ∈ [54, W-54]`、`y ≥ 24`），全面收斂至 `SHARD_W = 96`、`SHARD_H = 34`、`SHARD_MARGIN_X = 54`、`SHARD_TOP_SAFE_Y = 64` 與 `SHARD_BOTTOM_SAFE_Y = 24`（零 DOM 依賴、索引迴圈零 GC），消除 320px 窄螢幕左右 8px 裁切與碎片鑽進頂部 HUD 死角點不到的問題。
+- **無頭驗證擴充（28/28）**：新增 `scripts/verify-v129.mjs`（並同步通過本地 28 套全檢），實測桌機／觸控全區間零重疊翻轉、`24px` 遲滯帶零跳動防閃爍與預配置物件零 GC 復用、320px 窄螢幕與極端寬高下 `_completeBossPhase3Devour()`／`resize()`／`step()` 三處 `uiShards` 邊界 100% 一致性，以及護眼模式色票零漏網，同步更新 `sw.js` 快取與 `package.json` 至 `v1.29.0`。
+
 ### v1.28.0 — 護眼減動模式全畫布／HUD 色票 SSOT 淨化與零 GC `globalAlpha` 渲染（全齡光敏保護閉環）
 - **補齊護眼模式殘留高刺激原色破口（`src/platform/comfort.js`、`src/render/canvas-renderer.js`、`src/platform/hud.js`）**：修正先前開啟「護眼減動」後，進入 Boss P3 與夢魘幻覺模式仍會直接繪出未受控高飽和螢光紅／螢光青／刺眼純白（`#FF2A2A`、`#FF2A4A`、`#FF3B3B`、`#00FFD1`、`#F8FFFF` 與 `rgba(255, 42, ...)`）的無障礙契約缺口。現於 `comfort.js` 抽出凍結零 GC 色票單一真理來源 `COMFORT_PALETTES` 與動態色值映射器 `resolveComfortColor()`，在護眼模式下將孢子網格、P3 星盤／頭目本體／彈反警戒環／吞噬紅束、游標核心／真空相位線／倒數大字、動態彈幕／波紋／餘燼／浮字，以及 DOM 校準脈動圈與敗北標題全數轉為低眩光高對比暖珊瑚（`#FF8A65`／`#E89B72`）、暖米金（`#FFE8A3`）與柔薄荷（`#4ECDC4`），在深色背景維持 WCAG AAA 亮度辨識度；標準模式維持 100% 原始賽博霓虹視覺不變。
 - **消除 60Hz 熱路徑每幀 `rgba()` 字串配置（`src/render/canvas-renderer.js`）**：將原先於 16×9 孢子網格、星盤外環、Boss 易傷核心與 P3 吞噬光束中每幀呼叫 `.toFixed()` 拼接 `rgba(...)` 的字串配置，全面改為靜態凍結色票搭配 `ctx.globalAlpha`（繪畢立即歸 `1`），同步降低行動端 GC 壓力。
