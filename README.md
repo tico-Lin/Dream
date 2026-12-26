@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.41.0 — 音遊大師 132 BPM 真實音畫零漂移 × 誠實準度分母 × 無配置保序音符壓縮（零新介面手感收口）
+- **修復音遊大師 `hitstop` 造成的 132 BPM 譜面縮圈音畫漂移（`src/core/simulation.js`、`src/core/rules/rhythm-mode.js`）**：修正先前每次踩出 `PERFECT` 觸發 `45–55ms` 打擊頓幀（`hitstop`）時，`step()` 提早返回導致譜面音符縮圈（`note.timeLeft`）跟著凍結、但 `SoundClock` 仍持續走時，連踩 3 拍就會讓縮圈比真實鼓點慢 `135–165ms` 的致命音畫失步問題。現新增 `onAudioClockStep(sim, dt)` 鉤子並置於 `paused`／`resumeCountdown` 之後、`hitstop` 之前，保留純視覺／物理頓幀爽感的同時，讓所有譜面縮圈嚴格對齊真實 132 BPM 鼓點（零漂移、每幀嚴格僅扣減一次、暫停與 2 拍復拍倒數仍 100% 凍結）。
+- **修正 `getAccuracyPct()` 漏計 `notesMissed` 的誠實準度漏洞（`src/core/rules/rhythm-mode.js`）**：抽出純函式 `computeRhythmAccuracyPct(st)`，將過期未擊中的譜面漏拍數（`st.notesMissed`）納入分母（`judged + notesMissed`，與點擊失誤 `st.miss` 嚴格互斥不雙計），杜絕放空漏掉數十顆音符卻仍拿到 `100.0% [S+]` 的假評級，恢復音遊大師真實含金量與全齡正向進步目標。
+- **消除模擬熱路徑最後 2 處 `splice()` 並維持譜面引導虛線順序（`src/core/rules/rhythm-mode.js`）**：將過期音符清理改為單趟雙指標原地壓縮（`notes.length = writeIdx`），命中音符移除改為零配置保序搬移 `removeNoteOrdered()`，兼顧 60fps 零 GC 與 osu! 風格引導虛線嚴格 FIFO 順序不斷裂。
+- **無頭驗證擴充（Suite 40a–40f）**：新增 `scripts/verify-v141.mjs`，覆蓋 5 連 `PERFECT` 頓幀期間譜面零漂移與非雙倍扣減、`paused`/`resumeCountdown` 嚴格凍結、`computeRhythmAccuracyPct()` 全中／混漏／全漏／零輸入／`NaN` 誠實斷言、攔截 `Array.prototype.splice` 零呼叫與 FIFO 引導順序守恆、異常 `dt`/`timeLeft` 與跨局重置防呆，以及 `v1.41.0` 快取與頂欄 4 按鈕契約。
+
 ### v1.40.0 — Boss P3 碎片擊殺 P0 崩潰修復 × `damageBoss` 非有限值防軟鎖 × 受傷浮字防指腹遮擋（單檔高危收口）
 - **修復 Boss 第三階段介面碎片擊殺頭目時的 P0 迴圈崩潰與幽靈橫幅（`src/core/simulation.js`）**：修正先前在 Boss P3 甩出介面碎片（`uiShards`）直接擊殺頭目時，`damageBoss()` 觸發 `onBossDefeated()` 清空 `this.uiShards = []`，但快取了 `len` 的 `for` 迴圈繼續讀取下一筆 `undefined.alive` 導致遊戲在通關最高潮當場拋出 `TypeError` 凍結的重大漏洞；同步為迴圈與「護盾全破 · 2× 傷害」橫幅補上 `this.state === "BOSS" && this.boss.active` 守衛，並將 `aliveCount++` 移至撞擊判定之後，確保破甲同幀即時生效且擊殺後絕不誤發幽靈橫幅。
 - **補齊 `damageBoss()` 非有限值／負值防軟鎖與彈反擊殺後幽靈判定守衛（`src/core/simulation.js`）**：於 `damageBoss(amount)` 開頭加入 `!Number.isFinite(amount) || amount <= 0` 守衛，徹底杜絕 `NaN`/`Infinity`/負值傷害污染 `boss.hp` 與 `score` 造成無法通關的軟鎖；同步於雙拍彈反擊殺後的 `dBoss < radius + 68` 分支補上 `this.state === "BOSS" && this.boss.active` 檢查，防止已擊殺頭目誤觸「外環擊破！」。

@@ -46,6 +46,29 @@ const CHART_BOSS = Object.freeze([
   { nx: 0.50, ny: 0.76 },
 ]);
 
+function removeNoteOrdered(notes, idx) {
+  const last = notes.length - 1;
+  for (let i = idx; i < last; i++) {
+    notes[i] = notes[i + 1];
+  }
+  notes.length = last;
+}
+
+/**
+ * Pure helper (v1.41): honest Rhythm Master accuracy including expired beatmap notes
+ * (notesMissed) in the denominator so ignored notes cannot yield a fake 100.0% [S+].
+ */
+export function computeRhythmAccuracyPct(st) {
+  if (!st) return 0.0;
+  const judged = Number.isFinite(st.judged) && st.judged > 0 ? st.judged : 0;
+  const missed = Number.isFinite(st.notesMissed) && st.notesMissed > 0 ? st.notesMissed : 0;
+  const total = judged + missed;
+  if (total <= 0) return 0.0;
+  const perfect = Number.isFinite(st.perfect) && st.perfect > 0 ? st.perfect : 0;
+  const good = Number.isFinite(st.good) && st.good > 0 ? st.good : 0;
+  return (perfect * 100 + good * 60) / total;
+}
+
 function clampNotePos(nx, ny, width, height) {
   const safeW = Number.isFinite(width) && width > 0 ? Math.max(320, width) : 1280;
   const safeH = Number.isFinite(height) && height > 0 ? Math.max(320, height) : 720;
@@ -178,23 +201,29 @@ export const RhythmRuleModule = {
     });
   },
 
-  onStep(sim, dt) {
+  onAudioClockStep(sim, dt) {
     if (!sim.isPlaying() || !sim.rhythmNotes || sim.rhythmNotes.length === 0) return;
+    const notes = sim.rhythmNotes;
     const { goodSec } = this.getTimingWindows(sim);
     const missCutoff = -(goodSec + 0.05);
-    for (let i = sim.rhythmNotes.length - 1; i >= 0; i--) {
-      const note = sim.rhythmNotes[i];
+    let writeIdx = 0;
+    let anyMissed = false;
+    for (let i = 0, len = notes.length; i < len; i++) {
+      const note = notes[i];
       note.timeLeft -= dt;
-      if (note.timeLeft < missCutoff) {
-        sim.rhythmNotes.splice(i, 1);
+      if (!Number.isFinite(note.timeLeft) || note.timeLeft < missCutoff) {
         this._ensureRhythmStats(sim);
         sim.rhythmStats.notesMissed++;
         sim.streak = 0;
         sim.perfectStreak = 0;
         sim.addFloat(note.x, computeBlastFloatY(note.y, sim.height, sim.touchInput, 16), "MISS", "rgba(255,140,140,0.85)", 12);
-        sim.emit("hud_dirty");
+        anyMissed = true;
+        continue;
       }
+      notes[writeIdx++] = note;
     }
+    if (writeIdx !== notes.length) notes.length = writeIdx;
+    if (anyMissed) sim.emit("hud_dirty");
   },
 
   onBeatBlast(sim, grade, beatPhase) {
@@ -241,7 +270,7 @@ export const RhythmRuleModule = {
       }
       if (bestIdx !== -1) {
         const hitNote = sim.rhythmNotes[bestIdx];
-        sim.rhythmNotes.splice(bestIdx, 1);
+        removeNoteOrdered(sim.rhythmNotes, bestIdx);
         st.notesHit++;
         const isAccent = hitNote.kind === "accent";
         const noteBonus = (isAccent ? 120 : 75) * (grade === "PERFECT" ? 1.35 : 1.0);
@@ -307,10 +336,7 @@ export const RhythmRuleModule = {
   },
 
   getAccuracyPct(sim) {
-    const st = sim.rhythmStats;
-    if (!st || st.judged === 0) return 0.0;
-    const pts = st.perfect * 100 + st.good * 60;
-    return pts / st.judged;
+    return computeRhythmAccuracyPct(sim.rhythmStats);
   },
 
   getRank(acc) {

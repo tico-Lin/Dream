@@ -1430,6 +1430,9 @@ export class GameSimulation {
       this.resumeCountdown = Math.max(0, this.resumeCountdown - dt);
       return;
     }
+    if (this.isPlaying() && typeof this.rules.onAudioClockStep === "function") {
+      this.rules.onAudioClockStep(this, dt);
+    }
     if (this.hitstop > 0) {
       this.hitstop = Math.max(0, this.hitstop - dt);
       return;
