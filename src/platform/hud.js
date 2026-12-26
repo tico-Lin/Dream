@@ -3,6 +3,7 @@
  */
 
 import { listRuleModules } from "../core/rules/index.js";
+import { getComfortScales } from "./comfort.js";
 
 export const PB_STORAGE_KEY = "dream_pb_v1";
 export const CALIB_MIN_SAMPLES = 4;
@@ -530,7 +531,8 @@ export class HudController {
 
   updateCalibrationPulse(beatFrac, isDownbeat = false) {
     if (!this.isCalibrating || !this.el.calibPulse) return;
-    this.el.calibPulse.style.borderColor = isDownbeat ? "#FFD166" : "#00FFD1";
+    const pal = getComfortScales(this.comfortMode).palette;
+    this.el.calibPulse.style.borderColor = isDownbeat ? "#FFD166" : pal.cyan;
     if (this.comfortMode) {
       this.el.calibPulse.style.transform = "scale(1)";
       return;
@@ -727,7 +729,8 @@ export class HudController {
     this.el.hudBottom.classList.add("hidden");
     this.el.endCard.classList.toggle("defeat", !won);
     this.el.endTitle.textContent = won ? "通關成功" : modeId === "roguelite" ? `輪迴結束 · 第 ${loopCount} 輪` : "挑戰失敗";
-    this.el.endTitle.style.color = won ? "#FFD166" : "#FF2A2A";
+    const pal = getComfortScales(this.comfortMode).palette;
+    this.el.endTitle.style.color = won ? "#FFD166" : pal.dangerWarn;
     this.el.endQuote.textContent = won
       ? "節奏完全掌握在你手裡！"
       : "差一點就抓到節拍了，再試一次吧！";
