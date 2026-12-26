@@ -3,7 +3,15 @@
  * Reads simulation state without mutating physics; handles DPR scaling and offscreen text sampling.
  */
 
-import { N, MAX_EMBERS, BEAT_S, SHARD_PULL_EXTRA_R, SHARD_IMPACT_SPEED } from "../core/constants.js";
+import {
+  N,
+  MAX_EMBERS,
+  BEAT_S,
+  SHARD_PULL_EXTRA_R,
+  SHARD_IMPACT_SPEED,
+  BOSS_P2_SHIELD_MAX,
+  BOSS_SHIELD_R,
+} from "../core/constants.js";
 import { getComfortScales } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
@@ -21,6 +29,17 @@ const CURSOR_RING_TOUCH = Object.freeze({ ringMin: 24, ringSpan: 52, rArcRadius:
  */
 export function getCursorRingMetrics(touchInput) {
   return touchInput ? CURSOR_RING_TOUCH : CURSOR_RING_DESKTOP;
+}
+
+/**
+ * Pure clamped [0, 1] ratio for Boss P2 shield progress arc.
+ * Guards NaN, Infinity, <= 0, and overflow values so Canvas2D arcs stay finite.
+ */
+export function computeBossShieldRatio(shield, maxShield = BOSS_P2_SHIELD_MAX) {
+  if (!Number.isFinite(shield) || !Number.isFinite(maxShield) || maxShield <= 0 || shield <= 0) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, shield / maxShield));
 }
 
 export class CanvasRenderer {
@@ -410,11 +429,20 @@ export class CanvasRenderer {
         }
       }
       if (sim.boss.phase === 2 && sim.boss.shield > 0) {
-        ctx.strokeStyle = "#00FFD1";
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 76, 0, Math.PI * 2);
-        ctx.stroke();
+        const shieldRatio = computeBossShieldRatio(sim.boss.shield, sim.boss.maxShield || BOSS_P2_SHIELD_MAX);
+        if (shieldRatio > 0) {
+          ctx.strokeStyle = c.softBossFlash ? "rgba(78, 205, 196, 0.16)" : "rgba(0, 255, 209, 0.16)";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, BOSS_SHIELD_R, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = c.softBossFlash ? "#4ECDC4" : "#00FFD1";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, BOSS_SHIELD_R, -Math.PI / 2, -Math.PI / 2 + shieldRatio * Math.PI * 2);
+          ctx.stroke();
+        }
       }
       if (sim.boss.vulnerable) {
         ctx.fillStyle = c.softBossFlash
