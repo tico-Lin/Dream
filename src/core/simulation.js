@@ -11,6 +11,11 @@ import {
   SHARD_PULL_EXTRA_R,
   SHARD_IMPACT_SPEED,
   SHARD_BOSS_HIT_R,
+  SHARD_W,
+  SHARD_H,
+  SHARD_MARGIN_X,
+  SHARD_TOP_SAFE_Y,
+  SHARD_BOTTOM_SAFE_Y,
   BOSS_BODY_HIT_R,
   BOSS_P2_SHIELD_MAX,
   BOSS_SHIELD_R,
@@ -65,7 +70,10 @@ export class GameSimulation {
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
+    this.maxStreak = 0;
     this.perfectStreak = 0;
+    this.prevBestScore = 0;
+    this._pbBroken = false;
     this.relics = [];
     this.rhythmStats = null;
     this.hallucination = null;
@@ -185,9 +193,12 @@ export class GameSimulation {
       b.x = Math.min(this.width + 60, Math.max(-60, b.x * sx));
       b.y = Math.min(this.height + 60, Math.max(-60, b.y * sy));
     }
-    for (const sh of this.uiShards) {
-      sh.x = Math.min(this.width - 40, Math.max(40, sh.x * sx));
-      sh.y = Math.min(this.height - 24, Math.max(56, sh.y * sy));
+    const maxShardX = Math.max(SHARD_MARGIN_X, this.width - SHARD_MARGIN_X);
+    const maxShardY = Math.max(SHARD_TOP_SAFE_Y, this.height - SHARD_BOTTOM_SAFE_Y);
+    for (let i = 0, len = this.uiShards.length; i < len; i++) {
+      const sh = this.uiShards[i];
+      sh.x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, sh.x * sx));
+      sh.y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, sh.y * sy));
     }
   }
 
@@ -390,7 +401,7 @@ export class GameSimulation {
   // State Transitions
   // =========================================================================
 
-  startRun(modeId) {
+  startRun(modeId, prevBestScore = 0) {
     if (modeId) this.rules = getRuleModule(modeId);
 
     this.state = "ACT1";
@@ -409,7 +420,10 @@ export class GameSimulation {
     this.score = 0;
     this.perfects = 0;
     this.streak = 0;
+    this.maxStreak = 0;
     this.perfectStreak = 0;
+    this.prevBestScore = Number.isFinite(prevBestScore) && prevBestScore > 0 ? Math.floor(prevBestScore) : 0;
+    this._pbBroken = false;
     this.relics = [];
     this.rhythmStats = null;
     this.hallucination = null;
@@ -488,6 +502,9 @@ export class GameSimulation {
     this.lastVentAmount = 0;
     this.lastCounterHits = 0;
     this.lastDownbeatBonus = false;
+    this.maxStreak = 0;
+    this.prevBestScore = 0;
+    this._pbBroken = false;
     this.hitstop = 0;
     this.shake = 0;
     this.chroma = 0;
@@ -689,23 +706,27 @@ export class GameSimulation {
 
     const W = this.width;
     const H = this.height;
+    const maxShardX = Math.max(SHARD_MARGIN_X, W - SHARD_MARGIN_X);
+    const maxShardY = Math.max(SHARD_TOP_SAFE_Y, H - SHARD_BOTTOM_SAFE_Y);
     this.uiShards = [];
     const coords = [
-      { x: Math.min(140, W * 0.25), y: 44, label: "♥ 生命條" },
-      { x: W * 0.5, y: 74, label: "頭目血條" },
-      { x: Math.max(W - 180, W * 0.75), y: 44, label: this.relics[0] ? this.relics[0].tag : "分數欄" },
+      { x: Math.min(140, W * 0.25), y: SHARD_TOP_SAFE_Y, label: "♥ 生命條" },
+      { x: W * 0.5, y: Math.max(SHARD_TOP_SAFE_Y, 74), label: "頭目血條" },
+      { x: Math.max(W - 180, W * 0.75), y: SHARD_TOP_SAFE_Y, label: this.relics[0] ? this.relics[0].tag : "分數欄" },
       { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "節拍器" },
     ];
     for (let idx = 0, len = UI_ARMOR_WORDS.length; idx < len; idx++) {
       const item = UI_ARMOR_WORDS[idx];
       const c = coords[idx];
+      const sx = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, c.x));
+      const sy = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, c.y));
       this.uiShards.push({
-        x: c.x,
-        y: c.y,
-        vx: (this.boss.x - c.x) * 0.45,
-        vy: (this.boss.y - c.y) * 0.45,
-        w: 96,
-        h: 34,
+        x: sx,
+        y: sy,
+        vx: (this.boss.x - sx) * 0.45,
+        vy: (this.boss.y - sy) * 0.45,
+        w: SHARD_W,
+        h: SHARD_H,
         word: item.word,
         counter: item.counter,
         label: c.label,
@@ -753,12 +774,26 @@ export class GameSimulation {
       this.rules.id === "rhythm" && typeof this.rules.getAccuracyPct === "function"
         ? this.rules.getAccuracyPct(this)
         : null;
+    const rhythmRank =
+      accuracyPct !== null && typeof this.rules.getRank === "function"
+        ? this.rules.getRank(accuracyPct)
+        : null;
+    const avgAbsMs =
+      this.rhythmStats && this.rhythmStats.judged > 0
+        ? Math.round(this.rhythmStats.totalAbsMs / this.rhythmStats.judged)
+        : null;
+    const breaksLanded = this.hallucination ? this.hallucination.breaksLanded : null;
     this.emit("game_over", {
       won,
       modeId: this.rules.id,
       modeName: this.rules.name,
       loopCount: this.loopCount,
       accuracyPct,
+      rhythmRank,
+      avgAbsMs,
+      breaksLanded,
+      maxStreak: this.maxStreak,
+      prevBest: this.prevBestScore,
       score: Math.floor(this.score),
       perfects: this.perfects,
       runTime: this.runTime,
@@ -818,6 +853,7 @@ export class GameSimulation {
       basePower = isDownbeatBonus ? 2.5 * 1.25 : 2.5;
       this.perfects++;
       this.streak++;
+      if (this.streak > this.maxStreak) this.maxStreak = this.streak;
       this.perfectStreak++;
       this.hitstop = isDownbeatBonus ? 0.055 : 0.045;
       this.invuln = Math.max(this.invuln, 0.14);
@@ -1407,6 +1443,11 @@ export class GameSimulation {
     if (this.R > 0.65) {
       this.score += dt * 12 * this.getMultiplier();
     }
+    if (!this._pbBroken && this.prevBestScore > 0 && Math.floor(this.score) > this.prevBestScore) {
+      this._pbBroken = true;
+      this.addFloat(this.width * 0.5, Math.max(84, this.height * 0.24), "★ 突破個人紀錄！", "#FFD166", 18);
+      this.emit("sound", { name: "safetyVent" });
+    }
 
     const nextOverSync = this.R >= phys.overSyncThreshold - 0.10;
     if (nextOverSync && !this._wasOverSyncWarning) {
@@ -1531,18 +1572,20 @@ export class GameSimulation {
         sh.x += sh.vx * dt;
         sh.y += sh.vy * dt;
 
-        if (sh.x < 54) {
-          sh.x = 54;
+        const maxShardX = Math.max(SHARD_MARGIN_X, W - SHARD_MARGIN_X);
+        const maxShardY = Math.max(SHARD_TOP_SAFE_Y, H - SHARD_BOTTOM_SAFE_Y);
+        if (sh.x < SHARD_MARGIN_X) {
+          sh.x = SHARD_MARGIN_X;
           sh.vx = Math.abs(sh.vx) * bounce;
-        } else if (sh.x > W - 54) {
-          sh.x = W - 54;
+        } else if (sh.x > maxShardX) {
+          sh.x = maxShardX;
           sh.vx = -Math.abs(sh.vx) * bounce;
         }
-        if (sh.y < 24) {
-          sh.y = 24;
+        if (sh.y < SHARD_TOP_SAFE_Y) {
+          sh.y = SHARD_TOP_SAFE_Y;
           sh.vy = Math.abs(sh.vy) * bounce;
-        } else if (sh.y > H - 24) {
-          sh.y = H - 24;
+        } else if (sh.y > maxShardY) {
+          sh.y = maxShardY;
           sh.vy = -Math.abs(sh.vy) * bounce;
         }
 
