@@ -118,6 +118,12 @@ export class GameSimulation {
     this.rings = [];
     this.floats = [];
     this.uiShards = [];
+    this.rhythmNotes = [];
+    this.act1Targets = [];
+    this.act1TargetsBroken = 0;
+    this.orbitalMines = [];
+    this.teslaArcs = [];
+    this.roomMutator = null;
 
     // Boss《第132號偽神》
     this.boss = {
@@ -202,6 +208,31 @@ export class GameSimulation {
       const sh = this.uiShards[i];
       sh.x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, sh.x * sx));
       sh.y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, sh.y * sy));
+    }
+    const minObjX = Math.min(72, this.width * 0.2);
+    const maxObjX = Math.max(minObjX, this.width - minObjX);
+    const minObjY = Math.min(92, this.height * 0.25);
+    const maxObjY = Math.max(minObjY, this.height - 64);
+    const clampX = (v) => Math.min(maxObjX, Math.max(minObjX, Number.isFinite(v) ? v * sx : this.width * 0.5));
+    const clampY = (v) => Math.min(maxObjY, Math.max(minObjY, Number.isFinite(v) ? v * sy : this.height * 0.5));
+    for (let i = 0, len = this.rhythmNotes.length; i < len; i++) {
+      this.rhythmNotes[i].x = clampX(this.rhythmNotes[i].x);
+      this.rhythmNotes[i].y = clampY(this.rhythmNotes[i].y);
+    }
+    for (let i = 0, len = this.act1Targets.length; i < len; i++) {
+      this.act1Targets[i].x = clampX(this.act1Targets[i].x);
+      this.act1Targets[i].y = clampY(this.act1Targets[i].y);
+    }
+    for (let i = 0, len = this.orbitalMines.length; i < len; i++) {
+      this.orbitalMines[i].x = clampX(this.orbitalMines[i].x);
+      this.orbitalMines[i].y = clampY(this.orbitalMines[i].y);
+    }
+    for (let i = 0, len = this.teslaArcs.length; i < len; i++) {
+      const a = this.teslaArcs[i];
+      a.x1 = Math.min(this.width, Math.max(0, Number.isFinite(a.x1) ? a.x1 * sx : this.width * 0.5));
+      a.y1 = Math.min(this.height, Math.max(0, Number.isFinite(a.y1) ? a.y1 * sy : this.height * 0.5));
+      a.x2 = Math.min(this.width, Math.max(0, Number.isFinite(a.x2) ? a.x2 * sx : this.width * 0.5));
+      a.y2 = Math.min(this.height, Math.max(0, Number.isFinite(a.y2) ? a.y2 * sy : this.height * 0.5));
     }
   }
 
@@ -452,6 +483,12 @@ export class GameSimulation {
     this.rings = [];
     this.floats = [];
     this.uiShards = [];
+    this.rhythmNotes = [];
+    this.act1Targets = [];
+    this.act1TargetsBroken = 0;
+    this.orbitalMines = [];
+    this.teslaArcs = [];
+    this.roomMutator = null;
     this.aiLeftTime = 0;
     this.aiRightCount = 0;
     this.aiCounterCd = 6;
@@ -485,9 +522,15 @@ export class GameSimulation {
     this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 第一關` });
+    const startQuote =
+      this.rules.id === "rhythm"
+        ? "音符縮圈到靶心瞬間放開爆破，演奏 132 BPM 旋律！"
+        : this.roomMutator
+        ? `本幕異變【${this.roomMutator.name}】：${this.roomMutator.desc}`
+        : "按住吸能量、放開爆破，擊碎場上能量靶心通關！";
     this.emit("banner", {
-      tag: `${this.rules.shortTag} · 第一關`,
-      quote: this.rules.id === "rhythm" ? "純技術模式：跟著 132 BPM 踩準每一拍！" : "跟著 132 BPM 節拍，按住吸能量、放開爆破。",
+      tag: this.roomMutator ? `${this.rules.shortTag} · 【${this.roomMutator.name}】` : `${this.rules.shortTag} · 第一關`,
+      quote: startQuote,
     });
     this.emit("hud_dirty");
   }
@@ -522,6 +565,12 @@ export class GameSimulation {
     this.rings = [];
     this.floats = [];
     this.uiShards = [];
+    this.rhythmNotes = [];
+    this.act1Targets = [];
+    this.act1TargetsBroken = 0;
+    this.orbitalMines = [];
+    this.teslaArcs = [];
+    this.roomMutator = null;
     this.aiWarnTimer = 0;
     this.boss.active = false;
     this.boss.flash = 0;
@@ -552,6 +601,10 @@ export class GameSimulation {
     this.state = nextState === "ACT2" ? "RELIC1" : "RELIC2";
     this._pendingNextState = nextState;
     this.bullets.length = 0;
+    this.act1Targets.length = 0;
+    this.rhythmNotes.length = 0;
+    this.orbitalMines.length = 0;
+    this.teslaArcs.length = 0;
     this.tetherDown = false;
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
@@ -635,8 +688,15 @@ export class GameSimulation {
         flash: 0,
       });
     }
+    this.act1Targets.length = 0;
+    this.rhythmNotes.length = 0;
+    this.orbitalMines.length = 0;
+    this.teslaArcs.length = 0;
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 第二關` });
     this.emit("banner", { tag: "第二關 · 能量節點", quote: "靠近旋轉節點，踩拍爆破將它們全數擊破！" });
+    if (typeof this.rules.onStageEnter === "function") {
+      this.rules.onStageEnter(this, "ACT2");
+    }
     this.emit("hud_dirty");
   }
 
@@ -664,8 +724,15 @@ export class GameSimulation {
     this.bossParry.timer = 0;
     this.bossParry.pipsRemaining = 0;
     this.parryInRange = false;
+    this.act1Targets.length = 0;
+    this.rhythmNotes.length = 0;
+    this.orbitalMines.length = 0;
+    this.teslaArcs.length = 0;
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 頭目戰` });
     this.emit("banner", { tag: "頭目戰 · 第 132 號核心", quote: "善用重拍爆破與雙拍彈反，擊破頭目核心！" });
+    if (typeof this.rules.onStageEnter === "function") {
+      this.rules.onStageEnter(this, "BOSS");
+    }
     this.emit("hud_dirty");
   }
 
@@ -749,6 +816,10 @@ export class GameSimulation {
     this.lastVentAmount = 0;
     this.bullets.length = 0;
     this.uiShards = [];
+    this.rhythmNotes = [];
+    this.act1Targets = [];
+    this.orbitalMines = [];
+    this.teslaArcs = [];
     this.boss.active = false;
     this.boss.devourPending = false;
     this.boss.devourTelegraphTimer = 0;
@@ -925,6 +996,7 @@ export class GameSimulation {
       this._wasOverSyncWarning = stillWarn;
     }
     this.rules.onBeatBlast(this, grade, beatPhase);
+    if (!this.isPlaying()) return grade;
 
     this.rings.push({
       x: this.mx,
@@ -978,7 +1050,7 @@ export class GameSimulation {
           if (canOverdriveCounter) counterHits++;
           this.spawnEmbers(b.x, b.y, 4, canOverdriveCounter ? "#FFD166" : "#00FFD1", 160);
           this._swapRemove(this.bullets, i);
-        } else {
+        } else if (!this.hasRelic("shatter_prism")) {
           b.vx = ((b.x - this.mx) / (d + 1)) * 280;
           b.vy = ((b.y - this.my) / (d + 1)) * 280;
         }
@@ -1030,6 +1102,23 @@ export class GameSimulation {
         const spd = 820 * (grade === "PERFECT" ? 1.45 : 1.0);
         sh.vx = (toBx / bd) * spd;
         sh.vy = (toBy / bd) * spd;
+      }
+    }
+
+    if (this.state === "ACT1" && this.act1Targets.length > 0) {
+      const targetRange = this.getNodeHitRange(grade);
+      for (let i = this.act1Targets.length - 1; i >= 0; i--) {
+        const tgt = this.act1Targets[i];
+        if (Math.hypot(tgt.x - this.mx, tgt.y - this.my) < targetRange) {
+          this._swapRemove(this.act1Targets, i);
+          this.act1TargetsBroken++;
+          this.score += 80 * this.getMultiplier();
+          this.hitstop = Math.max(this.hitstop, 0.045);
+          this.shake = Math.max(this.shake, 8);
+          this.spawnEmbers(tgt.x, tgt.y, 18, "#FFD166", 280);
+          this.rings.push({ x: tgt.x, y: tgt.y, r: 12, maxR: 78, color: "#FFD166", life: 0.85 });
+          this.addFloat(tgt.x, tgt.y, `★ 目標擊破 (${Math.min(3, this.act1TargetsBroken)}/3)`, "#FFD166", 16);
+        }
       }
     }
 
@@ -1188,20 +1277,45 @@ export class GameSimulation {
           6,
           "#FFB703"
         );
+        if (beatIdx % 4 === 0 && this.rules.id !== "rhythm" && this.act1Targets.length < 2) {
+          const minX = Math.min(72, W * 0.2);
+          const maxX = Math.max(minX, W - minX);
+          const minY = Math.min(92, H * 0.25);
+          const maxY = Math.max(minY, H - 56);
+          const ang = (beatIdx * 1.15) % (Math.PI * 2);
+          const rad = Math.min(W, H) * 0.27;
+          const tx = Math.max(minX, Math.min(maxX, W * 0.5 + Math.cos(ang) * rad));
+          const ty = Math.max(minY, Math.min(maxY, H * 0.5 + Math.sin(ang) * rad));
+          this.act1Targets.push({ x: tx, y: ty, r: 22, pulse: 0 });
+        }
       }
     } else if (this.state === "ACT2") {
       if (beatIdx % 2 === 0 && this.nodes.length > 0) {
         const nd = this.nodes[beatIdx % this.nodes.length];
-        for (let k = -1; k <= 1; k++) {
-          const a = Math.atan2(this.my - nd.y, this.mx - nd.x) + k * 0.36;
-          this._spawnBulletSafe(
-            nd.x,
-            nd.y,
-            Math.cos(a) * 225 * spdScale,
-            Math.sin(a) * 225 * spdScale,
-            6,
-            "#00FFD1"
-          );
+        if (beatIdx % 4 === 2) {
+          for (let k = 0; k < 4; k++) {
+            const a = nd.angle + (k * Math.PI) / 2;
+            this._spawnBulletSafe(
+              nd.x,
+              nd.y,
+              Math.cos(a) * 215 * spdScale,
+              Math.sin(a) * 215 * spdScale,
+              6,
+              "#FFD166"
+            );
+          }
+        } else {
+          for (let k = -1; k <= 1; k++) {
+            const a = Math.atan2(this.my - nd.y, this.mx - nd.x) + k * 0.36;
+            this._spawnBulletSafe(
+              nd.x,
+              nd.y,
+              Math.cos(a) * 225 * spdScale,
+              Math.sin(a) * 225 * spdScale,
+              6,
+              "#00FFD1"
+            );
+          }
         }
       }
     } else if (this.state === "BOSS" && this.boss.active) {
@@ -1422,7 +1536,8 @@ export class GameSimulation {
           const bossHitR = this.getBossHitRadius();
           if (Math.hypot(this.px[i] - this.boss.x, this.py[i] - this.boss.y) < bossHitR) {
             const overMult = this.hasRelic("devour_overdrive") ? 2.0 : 1.0;
-            const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R) * overMult;
+            const minePenalty = this.hasRelic("orbital_mines") ? 0.75 : 1.0;
+            const dmg = Math.min(35, (spd * spd) / 14000) * (1 + this.R) * overMult * minePenalty;
             if (this.boss.phase === 2 && Number.isFinite(this.boss.shield) && this.boss.shield > 0) {
               this.boss.shield -= dmg * 1.4;
               this.spawnEmbers(this.px[i], this.py[i], 3, "#00FFD1", 190);
@@ -1467,18 +1582,19 @@ export class GameSimulation {
     if (this.state === "ACT2") {
       for (let i = 0, len = this.nodes.length; i < len; i++) {
         const nd = this.nodes[i];
-        nd.angle += 0.65 * dt;
+        const orbitVel = nd.hp < nd.maxHp * 0.5 ? -0.82 : 0.65;
+        nd.angle += orbitVel * dt;
         nd.x = W * 0.5 + Math.cos(nd.angle) * nd.dist;
         nd.y = H * 0.5 + Math.sin(nd.angle) * nd.dist;
         if (nd.flash > 0) nd.flash = Math.max(0, nd.flash - dt);
       }
-      if (this.nodes.length === 0 || (this.loopCount === 1 && this.score >= 850)) {
+      if (this.nodes.length === 0 || (this.loopCount === 1 && this.score >= 1200)) {
         this.rules.onAct2Complete(this);
         return;
       }
     }
 
-    if (this.state === "ACT1" && (this.actTime >= 45 || this.score >= 300)) {
+    if (this.state === "ACT1" && (this.actTime >= 45 || this.score >= 300 || this.act1TargetsBroken >= 3)) {
       this.rules.onAct1Complete(this);
       return;
     }
@@ -1616,10 +1732,11 @@ export class GameSimulation {
       }
     }
 
+    const bTimeScale = phys.bulletTimeScale ?? 1.0;
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
+      b.x += b.vx * dt * bTimeScale;
+      b.y += b.vy * dt * bTimeScale;
       if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) {
         this._swapRemove(this.bullets, i);
         continue;
