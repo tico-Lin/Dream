@@ -334,7 +334,7 @@ export const HallucinationRuleModule = {
       // FAIL: 2× penalty + R reset + #6 Occult Oracle
       const oracle = `「抖了 ${h.jitter.toFixed(1)}px。上個夢你也在這拍說謊。」`;
       h.oracleText = oracle;
-      sim.R = 0.15;
+      sim.scatterPhase(0.15, true);
       sim.emit("hallucination_oracle", {
         text: oracle,
         mode: "fail",
@@ -420,7 +420,11 @@ export const HallucinationRuleModule = {
     const h = sim.hallucination;
     if (h && h.deadParry) {
       // #7 Dead Parry: auto-parry bullets when completely motionless
-      sim.R = Math.min(0.95, sim.R + 0.08);
+      const safeCap = Math.min(0.95, sim.getPhysicsParams().overSyncThreshold - 0.04);
+      if (sim.R < safeCap) {
+        const alpha = Math.min(0.24, (safeCap - sim.R) / Math.max(0.25, 1 - sim.R));
+        sim.alignPhase(alpha, safeCap, true);
+      }
       sim.score += 90;
       sim.spawnEmbers(bullet.x, bullet.y, 16, "#00FFD1", 280);
       sim.addFloat(bullet.x, computeBlastFloatY(bullet.y, sim.height, sim.touchInput, 0), "屍體彈反！", "#00FFD1", 15);

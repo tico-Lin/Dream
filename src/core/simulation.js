@@ -29,6 +29,20 @@ import {
 } from "./constants.js";
 import { getRuleModule } from "./rules/index.js";
 
+const TAU = Math.PI * 2;
+const PHASE_STRIDE = 7; // gcd(7, 132) === 1 for full single-pass oscillator coverage
+
+function wrapTau(a) {
+  const d = a % TAU;
+  return d < 0 ? d + TAU : d;
+}
+
+function wrapPi(a) {
+  let d = (a + Math.PI) % TAU;
+  if (d < 0) d += TAU;
+  return d - Math.PI;
+}
+
 export class GameSimulation {
   /**
    * @param {object} options
@@ -90,6 +104,7 @@ export class GameSimulation {
     this.lastCounterHits = 0;
     this.lastDownbeatBonus = false;
     this.psi = 0;
+    this._phaseScatterSeq = 0;
     this.K = 1.6;
     this.T = 0.25;
     this.hitstop = 0;
@@ -492,6 +507,7 @@ export class GameSimulation {
     this.hallucination = null;
     this.gyroJitter = 0;
     this.R = 0.35;
+    this._phaseScatterSeq = 0;
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
@@ -939,6 +955,84 @@ export class GameSimulation {
     return Math.max(this.getBlastRadius(grade) + 110, 260);
   }
 
+  _updateOrderParam() {
+    let sc = 0;
+    let ss = 0;
+    for (let i = 0; i < N; i++) {
+      const t = Number.isFinite(this.pth[i]) ? wrapTau(this.pth[i]) : 0;
+      this.pth[i] = t;
+      sc += Math.cos(t);
+      ss += Math.sin(t);
+    }
+    this.R = Math.hypot(sc, ss) / N;
+    this.psi = Math.atan2(ss, sc);
+    return this.R;
+  }
+
+  _syncOverSyncWarning() {
+    const stillWarn = this.R >= this.getPhysicsParams().overSyncThreshold - 0.10;
+    this.overSyncWarning = stillWarn;
+    this._wasOverSyncWarning = stillWarn;
+  }
+
+  /**
+   * Monotonically scatter Kuramoto oscillator phases so R drops to targetR (err <= 2/N).
+   * Single-pass O(N) orthogonal reflection across psi: zero GC, preserves psi, anti-aliased.
+   */
+  scatterPhase(targetR, syncWarning = true) {
+    this._updateOrderParam();
+    const r0 = this.R;
+    const tR = Math.max(0, Math.min(r0, Number.isFinite(targetR) ? targetR : r0));
+    if (r0 <= tR + 1e-6) {
+      if (syncWarning) this._syncOverSyncWarning();
+      return r0;
+    }
+    const psi = this.psi;
+    let cCur = r0 * N;
+    const cTarget = tR * N;
+    const seq = this._phaseScatterSeq++;
+    const seed = (((Math.floor(this.runTime * 60) + seq * 19) % N) + N) % N;
+    for (let k = 0; k < N && cCur > cTarget; k++) {
+      const idx = (seed + k * PHASE_STRIDE) % N;
+      const d = wrapPi(this.pth[idx] - psi);
+      const cd = Math.cos(d);
+      if (cd <= 0) continue;
+      const drop = 2 * cd;
+      if (cCur - drop < 0) continue;
+      this.pth[idx] = wrapTau(psi + Math.PI - d);
+      cCur -= drop;
+    }
+    this._updateOrderParam();
+    if (syncWarning) this._syncOverSyncWarning();
+    return this.R;
+  }
+
+  /**
+   * Monotonically align Kuramoto oscillator phases toward psi (or stable anchor if R < 1e-3).
+   * Enforces a hard safety ceiling maxR so defensive parries never trigger self-overload.
+   */
+  alignPhase(alpha, maxR = 1.0, syncWarning = true) {
+    const a = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 0));
+    const cap = Number.isFinite(maxR) ? Math.max(0, Math.min(1, maxR)) : 1.0;
+    this._updateOrderParam();
+    if (a <= 0 || this.R >= cap) {
+      if (syncWarning) this._syncOverSyncWarning();
+      return this.R;
+    }
+    const anchor = this.R >= 1e-3 ? this.psi : (Number.isFinite(this.pth[0]) ? this.pth[0] : 0);
+    const keep = 1 - a;
+    for (let i = 0; i < N; i++) {
+      const d = wrapPi(this.pth[i] - anchor);
+      this.pth[i] = wrapTau(anchor + d * keep);
+    }
+    this._updateOrderParam();
+    if (cap < 1 && this.R > cap) {
+      this.scatterPhase(cap, false);
+    }
+    if (syncWarning) this._syncOverSyncWarning();
+    return this.R;
+  }
+
   triggerBeatBlast(beatPhase) {
     if (!beatPhase || !Number.isFinite(beatPhase.distSec)) return null;
     const phys = this.getPhysicsParams();
@@ -1022,16 +1116,8 @@ export class GameSimulation {
         this.pth[idx] = (this.pth[idx] + Math.PI * (0.65 + (i % 5) * 0.14)) % (Math.PI * 2);
       }
       // Recompute R immediately after venting and sync overSyncWarning on the same frame
-      let vsc = 0;
-      let vss = 0;
-      for (let i = 0; i < N; i++) {
-        vsc += Math.cos(this.pth[i]);
-        vss += Math.sin(this.pth[i]);
-      }
-      this.R = Math.hypot(vsc, vss) / N;
-      const stillWarn = this.R >= phys.overSyncThreshold - 0.10;
-      this.overSyncWarning = stillWarn;
-      this._wasOverSyncWarning = stillWarn;
+      this._updateOrderParam();
+      this._syncOverSyncWarning();
     }
     this.rules.onBeatBlast(this, grade, beatPhase);
     if (!this.isPlaying()) return grade;
@@ -1475,14 +1561,7 @@ export class GameSimulation {
     this.T = 0.22 + Math.min(1.4, this.handSpeed / 900);
 
     // Kuramoto Order Parameter R
-    let sc = 0;
-    let ss = 0;
-    for (let i = 0; i < N; i++) {
-      sc += Math.cos(this.pth[i]);
-      ss += Math.sin(this.pth[i]);
-    }
-    this.R = Math.hypot(sc, ss) / N;
-    this.psi = Math.atan2(ss, sc);
+    this._updateOrderParam();
 
     const phys = this.getPhysicsParams();
     const haloR = phys.haloRadius;

@@ -67,6 +67,14 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.42.0 — 真實 Kuramoto 相位物理原語 × 消滅跨模式 3 處幽靈 `R` 回彈（零新介面、零 GC 物理因果閉環）
+- **新增單趟 `O(N)` 零 GC 相位物理原語（`src/core/simulation.js`）**：修正先前每幀 `step()` 均由 132 顆振子相位 `this.pth[i]` 重算同調率 `this.R`，導致規則模組直接改寫 `sim.R` 在下一幀（~16ms）即彈回原值的因果失真缺陷。現於 `GameSimulation` 統一抽離 `_updateOrderParam()`、`_syncOverSyncWarning()`、`scatterPhase(targetR, syncWarning)`（正交軸鏡像反射、單調降 `R` 誤差 `<= 2/N`、保留平均相位 `psi` 並以遞增序號 `_phaseScatterSeq` 杜絕同幀粒子索引 aliasing）與 `alignPhase(alpha, maxR, syncWarning)`（單調朝穩定錨點收斂，且內建安全天花板 `maxR` 防護）；`step()` 嚴格僅重算序參量，完整保留過載警告上升沿音效。
+- **全面修復跨模式 3 處幽靈 `sim.R` 寫入（`src/core/rules/roguelite-mode.js`、`src/core/rules/hallucination-mode.js`）**：
+  - 輪迴肉鴿 `⚡電弧鏈`（`tesla_arc`）：`PERFECT` 放電改為真實散射相位 `sim.scatterPhase(Math.max(0.12, sim.R - 0.08), true)`，洩壓效果與 `overSyncWarning` 跨幀真實生效。
+  - 夢魘幻覺測謊失敗（`_resolvePolygraph`）：改為真實散射 `sim.scatterPhase(0.15, true)`，能量條不再 16ms 假掉落後反彈。
+  - 夢魘幻覺屍體彈反（`onBulletHit`）：改為真實對齊 `sim.alignPhase(alpha, safeCap, true)`，將上限鎖定於 `overSyncThreshold - 0.04`（`0.92 < 0.96`），讓全齡玩家靠靜止彈反真實集氣卻絕不會因防禦成功而自爆過載。
+- **無頭驗證擴充（Suite 41a–41f）**：新增 `scripts/verify-v142.mjs`，覆蓋 `scatterPhase()` 多幀持久降 `R` 與同幀反 aliasing、`tesla_arc` 跨幀真實洩壓與 `overSyncWarning` 同幀同步、夢魘測謊失敗真實降 `R` 與屍體彈反真實升 `R` 兼連彈零自爆過載、超低 `R < 1e-3` 錨點穩定與 `NaN`/負值/超範圍防呆，以及 `v1.42.0` 快取與頂欄 4 按鈕靜態契約。
+
 ### v1.41.0 — 音遊大師 132 BPM 真實音畫零漂移 × 誠實準度分母 × 無配置保序音符壓縮（零新介面手感收口）
 - **修復音遊大師 `hitstop` 造成的 132 BPM 譜面縮圈音畫漂移（`src/core/simulation.js`、`src/core/rules/rhythm-mode.js`）**：修正先前每次踩出 `PERFECT` 觸發 `45–55ms` 打擊頓幀（`hitstop`）時，`step()` 提早返回導致譜面音符縮圈（`note.timeLeft`）跟著凍結、但 `SoundClock` 仍持續走時，連踩 3 拍就會讓縮圈比真實鼓點慢 `135–165ms` 的致命音畫失步問題。現新增 `onAudioClockStep(sim, dt)` 鉤子並置於 `paused`／`resumeCountdown` 之後、`hitstop` 之前，保留純視覺／物理頓幀爽感的同時，讓所有譜面縮圈嚴格對齊真實 132 BPM 鼓點（零漂移、每幀嚴格僅扣減一次、暫停與 2 拍復拍倒數仍 100% 凍結）。
 - **修正 `getAccuracyPct()` 漏計 `notesMissed` 的誠實準度漏洞（`src/core/rules/rhythm-mode.js`）**：抽出純函式 `computeRhythmAccuracyPct(st)`，將過期未擊中的譜面漏拍數（`st.notesMissed`）納入分母（`judged + notesMissed`，與點擊失誤 `st.miss` 嚴格互斥不雙計），杜絕放空漏掉數十顆音符卻仍拿到 `100.0% [S+]` 的假評級，恢復音遊大師真實含金量與全齡正向進步目標。

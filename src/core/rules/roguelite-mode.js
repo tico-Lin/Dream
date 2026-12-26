@@ -644,11 +644,8 @@ export const RogueliteRuleModule = {
           sim._swapRemove(sim.bullets, i);
         }
       }
-      // Drawback: discharging arc drains 8% resonance R
-      sim.R = Math.max(0.12, sim.R - 0.08);
-      const stillWarn = sim.R >= sim.getPhysicsParams().overSyncThreshold - 0.10;
-      sim.overSyncWarning = stillWarn;
-      sim._wasOverSyncWarning = stillWarn;
+      // Drawback: discharging arc genuinely scatters Kuramoto phases (-8% R)
+      sim.scatterPhase(Math.max(0.12, sim.R - 0.08), true);
     }
 
     // Relic: 💎稜鏡裂 — PERFECT refracts bullets inside blast radius into homing prism strikes
