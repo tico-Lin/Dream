@@ -13,7 +13,7 @@ import { CanvasRenderer, getCursorRingMetrics } from "../src/render/canvas-rende
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
 import { MUTE_STORAGE_KEY, SoundClock } from "../src/audio/sound-clock.js";
-import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest, formatModePbText, computeTopStackOffsets, HUD_STACK_GAP_PX } from "../src/platform/hud.js";
+import { PB_STORAGE_KEY, CALIB_MIN_SAMPLES, calcRobustOffsetMs, loadPersonalBests, recordPersonalBest, formatModePbText, computeTopStackOffsets, computeBossHpRatio, HudController, HUD_STACK_GAP_PX } from "../src/platform/hud.js";
 import { InputController } from "../src/platform/input.js";
 
 // =========================================================================
@@ -1111,7 +1111,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.22.0"), "sw.js cache must bump to v1.22.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.23.0"), "sw.js cache must bump to v1.23.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1218,7 +1218,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.22.0", "package.json version must bump to 1.22.0");
+    assert.equal(pkgSrc.version, "1.23.0", "package.json version must bump to 1.23.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1841,9 +1841,131 @@ import { InputController } from "../src/platform/input.js";
   // Ensure syncTopStackOffsets is NEVER invoked inside 60Hz updateLiveScore()
   const liveScoreMatch = hudSrc.match(/updateLiveScore\(sim\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(liveScoreMatch && !liveScoreMatch[0].includes("syncTopStackOffsets"), "syncTopStackOffsets must never run inside 60Hz updateLiveScore()");
-  assert.ok(swSrc.includes("dream-heresy132-v1.22.0"), "sw.js cache version must match v1.22.0");
+  assert.ok(swSrc.includes("dream-heresy132-v1.23.0"), "sw.js cache version must match v1.23.0");
 
   console.log("[verify-sim] 21/21 v1.22 ZERO-OVERLAP TOP HUD STACK & NARROW-SCREEN ANTI-CLIP PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.22 FULL SUITE VERIFIED HEADLESSLY!");
+// ── Suite 22: v1.23 Coalesced HUD Dirty Flush, Incremental Zero-FSL Diff & scaleX Boss Bar ──
+{
+  // 22a. Pure computeBossHpRatio() boundary & non-finite safety
+  assert.equal(computeBossHpRatio(2250, 4500), 0.5);
+  assert.equal(computeBossHpRatio(0, 4500), 0);
+  assert.equal(computeBossHpRatio(-120, 4500), 0);
+  assert.equal(computeBossHpRatio(9999, 4500), 1);
+  assert.equal(computeBossHpRatio(Number.NaN, 4500), 0);
+  assert.equal(computeBossHpRatio(1000, 0), 0);
+  assert.equal(computeBossHpRatio(1000, Number.POSITIVE_INFINITY), 0);
+
+  // 22b. Headless Mock DOM: 30 rapid Boss hits must cause ZERO extra heart/relic rebuilds and ZERO FSL (getBoundingClientRect)
+  const prevDoc = globalThis.document;
+  try {
+    let rectReads = 0;
+    let heartRebuilds = 0;
+    let relicWrites = 0;
+    const makeEl = (id = "") => {
+      const classes = new Set();
+      let inner = "";
+      const el = {
+        id,
+        style: {},
+        textContent: "",
+        children: [],
+        attrs: {},
+        dataset: {},
+        classList: {
+          add(c) { classes.add(c); },
+          remove(c) { classes.delete(c); },
+          toggle(c, f) { if (f === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (f) classes.add(c); else classes.delete(c); return classes.has(c); },
+          contains(c) { return classes.has(c); },
+        },
+        addEventListener() {},
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        appendChild(child) { this.children.push(child); },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        getBoundingClientRect() { rectReads++; return { bottom: 56, height: 30 }; },
+        get innerHTML() { return inner; },
+        set innerHTML(v) {
+          inner = String(v);
+          if (id === "heartsWrap" && inner === "") {
+            heartRebuilds++;
+            this.children.length = 0;
+          }
+          if (id === "hudRelics") relicWrites++;
+        },
+      };
+      return el;
+    };
+    const byId = new Map();
+    const hudTopEl = makeEl("hudTop");
+    const docRoot = { style: { setProperty() {} } };
+    globalThis.document = {
+      documentElement: docRoot,
+      body: makeEl("body"),
+      activeElement: null,
+      title: "",
+      getElementById(id) {
+        if (!byId.has(id)) byId.set(id, makeEl(id));
+        return byId.get(id);
+      },
+      querySelector(sel) {
+        return sel === ".hud-top" ? hudTopEl : null;
+      },
+      createElement(tag) {
+        return makeEl(tag);
+      },
+    };
+
+    const hud23 = new HudController({ initialModeId: "arcade" });
+    const sim23 = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+    sim23.startRun("arcade");
+    sim23.enterBoss();
+
+    // First full render on Boss entry
+    hud23.renderFull(sim23);
+    const rectsAfterEntry = rectReads;
+    const heartsAfterEntry = heartRebuilds;
+    const relicsAfterEntry = relicWrites;
+    assert.equal(heartsAfterEntry, 1, "Initial renderFull must build hearts once");
+
+    // 30 rapid Boss HP hits (same player HP, same relics)
+    for (let i = 1; i <= 30; i++) {
+      sim23.boss.hp = Math.max(100, sim23.boss.hp - 50);
+      hud23.renderFull(sim23);
+    }
+    assert.equal(heartRebuilds, heartsAfterEntry, "30 Boss HP updates must NOT rebuild heartsWrap DOM");
+    assert.equal(relicWrites, relicsAfterEntry, "30 Boss HP updates must NOT rewrite hudRelics innerHTML");
+    assert.equal(rectReads, rectsAfterEntry, "30 Boss HP updates must trigger ZERO getBoundingClientRect() FSL calls");
+
+    const bossFillEl = byId.get("bossFill");
+    assert.ok(String(bossFillEl.style.transform || "").startsWith("scaleX("), "Boss HP bar must animate via compositor-only scaleX()");
+    assert.equal(bossFillEl.style.width, undefined, "Boss HP bar must not mutate layout-triggering style.width");
+
+    // Player loses 1 HP (same maxHp): updates existing heart spans in-place with ZERO DOM rebuilds & ZERO FSL
+    sim23.hp = sim23.maxHp - 1;
+    hud23.renderFull(sim23);
+    assert.equal(heartRebuilds, heartsAfterEntry, "Same-maxHp damage must update heart spans in-place without rebuilding DOM");
+    assert.equal(rectReads, rectsAfterEntry, "In-place heart update must not trigger getBoundingClientRect() FSL");
+
+    // Adding a relic structurally changes top HUD -> triggers exactly 1 hudRelics write & 1 stack sync
+    sim23.relics.push({ id: "twin", tag: "◎寬容環", desc: "" });
+    hud23.renderFull(sim23);
+    assert.equal(relicWrites, relicsAfterEntry + 1, "Adding a relic must update hudRelics once");
+    assert.ok(rectReads > rectsAfterEntry, "Structural relic change must re-sync top HUD stack offsets");
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+
+  // 22c. Static contracts for rAF coalescing in main.js, GPU scaleX in main.css & v1.23.0 version sync
+  const main23 = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const css23 = fs.readFileSync(new URL("../styles/main.css", import.meta.url), "utf8");
+  assert.ok(/case "hud_dirty":\s*hudDirty\s*=\s*true;/.test(main23), "main.js must coalesce hud_dirty into a per-frame boolean flag");
+  assert.ok(/if\s*\(hudDirty\)\s*\{\s*hudDirty\s*=\s*false;\s*hud\?\.renderFull\(sim\);/.test(main23), "main.js must flush hudDirty at most once per rAF");
+  assert.ok(/\.boss-fill\s*\{[\s\S]*?transform-origin:\s*left center;[\s\S]*?transition:\s*transform 0\.08s linear;/.test(css23), ".boss-fill must use GPU transform: scaleX()");
+
+  console.log("[verify-sim] 22/22 v1.23 COALESCED HUD DIRTY FLUSH, ZERO-FSL DIFF & SCALEX BOSS BAR PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.23 FULL SUITE VERIFIED HEADLESSLY!");
