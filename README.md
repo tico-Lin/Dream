@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.25.0 — 全齡鍵盤焦點陷阱、背景朗讀隔離與彈窗輸入防誤觸（零新介面無障礙強化）
+- **對話框鍵盤焦點陷阱與背景螢幕閱讀器隔離（`src/platform/hud.js`）**：補齊四大 `aria-modal="true"` 對話框（暫停、影音校準、強化 3 選 1、結算）的 WCAG 2.1 契約——導出純函式 `getModalFocusTarget()` 實作 `Tab`／`Shift+Tab` 循環焦點陷阱，開啟對話框時自動對背景畫布、HUD 與標題層套用 `aria-hidden="true"` 與 `inert = true`（關閉後還原）；同步修正開局與返回主選單時的 `_focusStack` 殘留焦點洩漏與製作資訊收合重置，並為 `#calibPulse` 補上 `click (e.detail === 0)` 合成點擊回退，完整支援 VoiceOver、TalkBack 與開關控制校準。
+- **彈窗放開防誤觸爆破與系統組合鍵放行（`src/platform/input.js`）**：修復按住畫布期間開啟彈窗後放開手指／滑鼠（`pointerup`）仍觸發游標瞬移與爆破的邊界漏網，現於彈窗開啟時僅安全解除牽引狀態不觸發爆破；同步於 `keydown` 排除 `Ctrl`／`Meta`／`Alt` 組合鍵，避免攔截桌機 `Ctrl+P`／`Cmd+P` 等系統快捷鍵。
+- **無頭驗證擴充（24/24）**：於 `scripts/verify-sim.mjs` 新增第 24 套驗證，涵蓋 `getModalFocusTarget()` 正反向循環、Mock DOM 實測 `Tab`/`Shift+Tab` 焦點鎖定、背景 `aria-hidden`/`inert` 隔離、`_focusStack` 淨空、`#calibPulse` 合成點擊防雙重觸發，以及 `InputController` 彈窗 `pointerup` 閘門與系統組合鍵放行，同步更新 `sw.js` 快取與 `package.json` 至 `v1.25.0`。
+
 ### v1.24.0 — Boss P3 碎片牽引射程 SSOT 對齊與高速撞擊視覺回饋（零新介面終局清晰化）
 - **消除 Boss 最終階段「看得到牽引線卻吸不動／吸得到卻沒連線」的因果失真（`src/core/constants.js`、`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：修正先前物理模擬使用動態半徑 `haloR + 75`（預設 `215px`、持有「◎寬容環」遺物為 `260px`），而渲染層牽引虛線卻寫死 `d < 240` 導致的物理／視覺脫鉤。現統一由常數 `SHARD_PULL_EXTRA_R`、`SHARD_IMPACT_SPEED`、`SHARD_BOSS_HIT_R` 與單一真相方法 `sim.getShardPullRange()` 驅動，確保全模式、全遺物下「有連線即吸得動」。
 - **零新圖層的高速撞擊就緒回饋與護眼柔和化（`src/render/canvas-renderer.js`）**：當碎片被甩至超過破甲速度門檻（`> 190 px/s`）時，直接透過既有碎片框的暖金底色與加粗金框（`3.2px`，護眼模式自動沿用柔和 `#FFE8A3` 無頻閃）即時提示「已達破防速度，可撞擊頭目」，同時在護眼模式下柔化 P3 吞噬紅束透明度，零額外 UI、零 GC 負擔。
