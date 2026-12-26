@@ -23,6 +23,7 @@ const TARGET_DASH = [4, 4];
 const DEVOUR_DASH = [8, 6];
 const SHARD_DASH = [6, 5];
 const EMPTY_DASH = [];
+const NOTE_SEQ_LABELS = Object.freeze(["", "1", "2", "3", "4", "5", "6", "7", "8"]);
 const CURSOR_RING_DESKTOP = Object.freeze({ ringMin: 11, ringSpan: 44, rArcRadius: 18, cueOffset: 33 });
 const CURSOR_RING_TOUCH = Object.freeze({ ringMin: 24, ringSpan: 52, rArcRadius: 33, cueOffset: 51 });
 
@@ -264,7 +265,7 @@ export class CanvasRenderer {
       ctx.strokeStyle = pal.dangerWarn;
       ctx.globalAlpha = (isDownbeat ? 0.22 : 0.14) + beatFlash * 0.18;
     } else if (isDownbeat) {
-      ctx.strokeStyle = "#FFD166";
+      ctx.strokeStyle = resolveComfortColor("#FFD166", soft);
       ctx.globalAlpha = 0.22 + beatFlash * 0.24;
     } else if (isAct2) {
       ctx.strokeStyle = "#4ECDC4";
@@ -287,7 +288,7 @@ export class CanvasRenderer {
       const dotR = isActive ? (muted ? (isDown ? 6.5 : 5.2) : (isDown ? 4.8 : 3.8)) : isDown ? 3 : 2.2;
       ctx.fillStyle = isActive
         ? isDown
-          ? "#FFD166"
+          ? resolveComfortColor("#FFD166", soft)
           : pal.cyan
         : muted
         ? "rgba(255, 255, 255, 0.26)"
@@ -301,7 +302,7 @@ export class CanvasRenderer {
     ctx.strokeStyle = sim.overSyncWarning
       ? pal.danger
       : sim.R > 0.78
-      ? "#FFD166"
+      ? resolveComfortColor("#FFD166", soft)
       : "rgba(212, 175, 55, 0.35)";
     ctx.lineWidth = sim.overSyncWarning ? (c.softBossFlash ? 3.2 : 3.5 + beatFlash * 2) : 2.5;
     ctx.beginPath();
@@ -326,6 +327,153 @@ export class CanvasRenderer {
       ctx.beginPath();
       ctx.arc(sim.px[i], sim.py[i], sim.state === "EXEC" ? 3.2 : 2.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Act I Energy Target Orbs (v1.33 active spatial goal for all ages)
+    if (sim.state === "ACT1" && sim.act1Targets && sim.act1Targets.length > 0) {
+      const hitRange = sim.getNodeHitRange ? sim.getNodeHitRange("GOOD") : 193;
+      const lockCol = soft ? pal.core : pal.cyan;
+      for (let i = 0, len = sim.act1Targets.length; i < len; i++) {
+        const tgt = sim.act1Targets[i];
+        const inRange = Math.hypot(tgt.x - sim.mx, tgt.y - sim.my) < hitRange;
+        if (inRange) {
+          ctx.save();
+          ctx.setLineDash(TARGET_DASH);
+          ctx.strokeStyle = pal.cyanTether;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sim.mx, sim.my);
+          ctx.lineTo(tgt.x, tgt.y);
+          ctx.stroke();
+          ctx.setLineDash(EMPTY_DASH);
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.translate(tgt.x, tgt.y);
+        ctx.rotate(sim.runTime * 1.4);
+        ctx.strokeStyle = inRange ? lockCol : resolveComfortColor("#FFD166", soft);
+        ctx.lineWidth = inRange ? 3 : 2.2;
+        const r = Math.max(4, (Number.isFinite(tgt.r) ? tgt.r : 22) + beatFlash * 5);
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r, 0);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Rhythm Master Beatmap Notes (v1.33 132 BPM Approach Circles + Guide Path + In-Range Lock)
+    if (sim.rhythmNotes && sim.rhythmNotes.length > 0) {
+      const noteHitRange = (sim.getBlastRadius ? sim.getBlastRadius("GOOD") : 165) + 46;
+      const goldCol = resolveComfortColor("#FFD166", soft);
+      if (sim.rhythmNotes.length > 1) {
+        ctx.save();
+        ctx.setLineDash(TARGET_DASH);
+        ctx.strokeStyle = pal.cyanTether;
+        ctx.globalAlpha = soft ? 0.35 : 0.45;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0, len = sim.rhythmNotes.length; i < len; i++) {
+          const n = sim.rhythmNotes[i];
+          if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
+          if (!started) {
+            ctx.moveTo(n.x, n.y);
+            started = true;
+          } else {
+            ctx.lineTo(n.x, n.y);
+          }
+        }
+        if (started) ctx.stroke();
+        ctx.setLineDash(EMPTY_DASH);
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.font = "700 14px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let i = 0, len = sim.rhythmNotes.length; i < len; i++) {
+        const note = sim.rhythmNotes[i];
+        if (!Number.isFinite(note.x) || !Number.isFinite(note.y)) continue;
+        const isAccent = note.kind === "accent";
+        const inRange = Math.hypot(note.x - sim.mx, note.y - sim.my) <= noteHitRange;
+        const col = isAccent ? goldCol : pal.cyan;
+        const safeLead = Number.isFinite(note.leadTime) && note.leadTime > 0.01 ? note.leadTime : 0.9;
+        const safeTime = Number.isFinite(note.timeLeft) ? note.timeLeft : 0;
+        const fracLeft = Math.max(0, Math.min(1, safeTime / safeLead));
+        const approachR = Math.max(22, 22 + fracLeft * 38);
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = soft ? 0.45 + (1 - fracLeft) * 0.4 : 0.35 + (1 - fracLeft) * 0.65;
+        ctx.lineWidth = isAccent ? 2.8 : 2.0;
+        ctx.beginPath();
+        ctx.arc(note.x, note.y, approachR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = inRange ? 0.96 : 0.82;
+        ctx.lineWidth = inRange ? 3.2 : (isAccent ? 3.0 : 2.2);
+        ctx.beginPath();
+        ctx.arc(note.x, note.y, 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = col;
+        const label = isAccent ? "★" : (NOTE_SEQ_LABELS[note.seq] || "");
+        ctx.fillText(label, note.x, note.y);
+      }
+      ctx.textBaseline = "alphabetic";
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    // Roguelite Orbital Mines & Tesla Arcs (v1.33 visual build identity, WCAG eye-safe)
+    if (sim.orbitalMines && sim.orbitalMines.length > 0) {
+      const goldCol = resolveComfortColor("#FFD166", soft);
+      for (let i = 0, len = sim.orbitalMines.length; i < len; i++) {
+        const m = sim.orbitalMines[i];
+        if (!Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+        const safeR = Number.isFinite(m.r) && m.r > 0 ? m.r : 22;
+        ctx.save();
+        ctx.setLineDash(TARGET_DASH);
+        ctx.strokeStyle = pal.cyanTether;
+        ctx.globalAlpha = soft ? 0.35 : 0.45;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, safeR + 12, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash(EMPTY_DASH);
+        ctx.globalAlpha = soft ? 0.8 : 0.9;
+        ctx.strokeStyle = goldCol;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, Math.max(4, 10 + beatFlash * 4), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+    }
+    if (sim.teslaArcs && sim.teslaArcs.length > 0) {
+      ctx.save();
+      for (let i = 0, len = sim.teslaArcs.length; i < len; i++) {
+        const arc = sim.teslaArcs[i];
+        if (!Number.isFinite(arc.x1) || !Number.isFinite(arc.y1) || !Number.isFinite(arc.x2) || !Number.isFinite(arc.y2)) continue;
+        const safeLife = Number.isFinite(arc.life) ? arc.life : 0;
+        const bend = soft ? 0 : Math.sin(arc.x1 * 0.1 + arc.y2 * 0.1) * 10;
+        const mx = (arc.x1 + arc.x2) * 0.5 + bend;
+        const my = (arc.y1 + arc.y2) * 0.5 - bend;
+        ctx.strokeStyle = resolveComfortColor(arc.color, soft);
+        ctx.globalAlpha = Math.max(0, Math.min(soft ? 0.72 : 1, safeLife * 4));
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(arc.x1, arc.y1);
+        ctx.lineTo(mx, my);
+        ctx.lineTo(arc.x2, arc.y2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
     }
 
     // Act II Resonance Nodes (v1.16 world-space range lock & hit-confirm flash)
@@ -425,7 +573,7 @@ export class CanvasRenderer {
           ctx.translate(px, py);
           ctx.rotate(ang + Math.PI / 4);
           ctx.fillStyle = pipCol;
-          ctx.strokeStyle = "#FFD166";
+          ctx.strokeStyle = resolveComfortColor("#FFD166", soft);
           ctx.lineWidth = 2;
           ctx.fillRect(-7, -7, 14, 14);
           ctx.strokeRect(-7, -7, 14, 14);
@@ -436,7 +584,7 @@ export class CanvasRenderer {
         ctx.save();
         ctx.font = "700 13px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillStyle = inRange ? (soft ? pal.core : pal.cyan) : "#FFD166";
+        ctx.fillStyle = inRange ? (soft ? pal.core : pal.cyan) : resolveComfortColor("#FFD166", soft);
         const labelY = Math.max(-by + 64, -pipDist - 12);
         const labelText = inRange
           ? `彈反 ${sim.bossParry.pipsRemaining}`
@@ -444,7 +592,7 @@ export class CanvasRenderer {
         ctx.fillText(labelText, 0, labelY);
         ctx.restore();
       } else if (sim.aiWarnTimer > 0) {
-        ctx.strokeStyle = sim.aiWarnType === "pull" ? pal.dangerWarn : "#FFD166";
+        ctx.strokeStyle = sim.aiWarnType === "pull" ? pal.dangerWarn : resolveComfortColor("#FFD166", soft);
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(0, 0, 70 + sim.aiWarnTimer * 60, 0, Math.PI * 2);
@@ -557,7 +705,7 @@ export class CanvasRenderer {
         ctx.save();
         ctx.translate(sh.x, sh.y);
         ctx.fillStyle = armed ? "rgba(66, 28, 6, 0.94)" : "rgba(38, 6, 8, 0.92)";
-        ctx.strokeStyle = armed ? (c.softBossFlash ? "#FFE8A3" : "#FFD166") : "rgba(255, 232, 163, 0.78)";
+        ctx.strokeStyle = armed ? (c.softBossFlash ? "#FFE8A3" : resolveComfortColor("#FFD166", soft)) : "rgba(255, 232, 163, 0.78)";
         ctx.lineWidth = armed ? 3.2 : 2;
         ctx.beginPath();
         if (ctx.roundRect) {
@@ -638,7 +786,7 @@ export class CanvasRenderer {
         ctx.fill();
       }
       ctx.setLineDash(TARGET_DASH);
-      ctx.strokeStyle = inPerfect ? (isDownbeat ? "#FFD166" : lockColor) : pal.cyanRing;
+      ctx.strokeStyle = inPerfect ? (isDownbeat ? resolveComfortColor("#FFD166", soft) : lockColor) : pal.cyanRing;
       ctx.lineWidth = inPerfect ? 2.4 : 1.2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
@@ -678,7 +826,7 @@ export class CanvasRenderer {
       ctx.strokeStyle = sim.overSyncWarning
         ? pal.danger
         : inOverdrive
-        ? "#FFD166"
+        ? resolveComfortColor("#FFD166", soft)
         : pal.cyanSoft;
       ctx.lineWidth = sim.overSyncWarning ? 3.2 : inOverdrive ? 2.6 : 2;
       ctx.beginPath();

@@ -19,6 +19,7 @@ const BASS_ACT1 = [58, 58, 69, 65];
 const BASS_ACT2 = [68, 68, 82, 73];
 const BASS_P3 = [82, 77, 82, 98];
 const ACCENT_CHORDS = [264, 330, 396, 528];
+const PENTATONIC_HZ = [264, 297, 330, 396, 440, 528, 594, 660];
 // 4/4 contour: Beat 1 bright bell (792->660), Beats 2&4 snappy backbeat (440->330), Beat 3 mid-pulse (528->396)
 const BEAT_PULSE_START = [792, 440, 528, 440];
 const BEAT_PULSE_END = [660, 330, 396, 330];
@@ -467,6 +468,9 @@ export class SoundClock {
       case "victoryChord":
         this.playVictoryChord();
         break;
+      case "rhythmNote":
+        this.playRhythmNote(evt.step, evt.accent);
+        break;
       default:
         break;
     }
@@ -758,6 +762,21 @@ export class SoundClock {
       safeStop(car);
       release();
     }
+  }
+
+  playRhythmNote(step = 0, accent = false) {
+    const idx = Number.isFinite(step) ? Math.abs(Math.floor(step)) & 7 : 0;
+    const freq = PENTATONIC_HZ[idx];
+    const gScale = this.comfortMode ? 0.72 : 1;
+    this._playSimpleTone(
+      this.comfortMode ? "sine" : "triangle",
+      freq,
+      accent ? freq * 1.005 : null,
+      (accent ? 0.24 : 0.18) * gScale,
+      accent ? 0.24 : 0.16,
+      accent ? 0.26 : 0.18,
+      false
+    );
   }
 
   playVictoryChord() {
