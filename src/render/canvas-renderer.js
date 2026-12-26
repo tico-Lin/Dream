@@ -3,7 +3,7 @@
  * Reads simulation state without mutating physics; handles DPR scaling and offscreen text sampling.
  */
 
-import { N, MAX_EMBERS, BEAT_S } from "../core/constants.js";
+import { N, MAX_EMBERS, BEAT_S, SHARD_PULL_EXTRA_R, SHARD_IMPACT_SPEED } from "../core/constants.js";
 import { getComfortScales } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
@@ -439,7 +439,8 @@ export class CanvasRenderer {
         anchors[3].x = W * 0.5;
         anchors[3].y = H - 44;
         ctx.save();
-        ctx.strokeStyle = `rgba(255, 42, 74, ${(0.35 + pullProg * 0.6).toFixed(2)})`;
+        const beamAlpha = (0.35 + pullProg * 0.6) * (c.softBossFlash ? 0.55 : 1);
+        ctx.strokeStyle = `rgba(255, 42, 74, ${beamAlpha.toFixed(2)})`;
         ctx.lineWidth = 2 + pullProg * 3;
         ctx.setLineDash(DEVOUR_DASH);
         for (let i = 0; i < 4; i++) {
@@ -453,15 +454,19 @@ export class CanvasRenderer {
       }
     }
 
-    // Phase-3 Devoured UI Armor Shards
+    // Phase-3 Devoured UI Armor Shards (v1.24 SSOT pull range & armed-speed feedback)
     if (sim.state === "BOSS" && sim.boss.phase === 3) {
+      const shardPullRange = sim.getShardPullRange ? sim.getShardPullRange() : sim.getHaloRadius() + SHARD_PULL_EXTRA_R;
       for (let i = 0, len = sim.uiShards.length; i < len; i++) {
         const sh = sim.uiShards[i];
         if (!sh.alive) continue;
         const d = Math.hypot(sh.x - sim.mx, sh.y - sim.my);
-        if (d < 240) {
+        const armed = Math.hypot(sh.vx, sh.vy) > SHARD_IMPACT_SPEED;
+        if (d < shardPullRange) {
           ctx.save();
-          ctx.strokeStyle = "rgba(255, 232, 163, 0.72)";
+          ctx.strokeStyle = armed
+            ? (c.softBossFlash ? "rgba(255, 232, 163, 0.88)" : "rgba(255, 209, 102, 0.95)")
+            : "rgba(255, 232, 163, 0.72)";
           ctx.setLineDash(SHARD_DASH);
           ctx.lineWidth = sim.tetherDown ? 2.5 : 1.5;
           ctx.beginPath();
@@ -473,9 +478,9 @@ export class CanvasRenderer {
 
         ctx.save();
         ctx.translate(sh.x, sh.y);
-        ctx.fillStyle = "rgba(38, 6, 8, 0.92)";
-        ctx.strokeStyle = "#FFE8A3";
-        ctx.lineWidth = 2;
+        ctx.fillStyle = armed ? "rgba(66, 28, 6, 0.94)" : "rgba(38, 6, 8, 0.92)";
+        ctx.strokeStyle = armed ? (c.softBossFlash ? "#FFE8A3" : "#FFD166") : "rgba(255, 232, 163, 0.78)";
+        ctx.lineWidth = armed ? 3.2 : 2;
         ctx.beginPath();
         if (ctx.roundRect) {
           ctx.roundRect(-sh.w / 2, -sh.h / 2, sh.w, sh.h, 8);
