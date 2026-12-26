@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { FIXED_DT, N, BEAT_S } from "../src/core/constants.js";
+import { FIXED_DT, N, BEAT_S, SHARD_PULL_EXTRA_R, SHARD_IMPACT_SPEED, SHARD_BOSS_HIT_R } from "../src/core/constants.js";
 import { CanvasRenderer, getCursorRingMetrics } from "../src/render/canvas-renderer.js";
 import { GameSimulation } from "../src/core/simulation.js";
 import { COMFORT_STORAGE_KEY, ComfortController, getComfortScales } from "../src/platform/comfort.js";
@@ -1111,7 +1111,7 @@ import { InputController } from "../src/platform/input.js";
   assert.ok(main13.includes("if (sim.isPlaying() && !sim.paused)") && main13.includes("bp.index >= 0"), "main.js must auto-pause on mid-run calibration and guard bp.index >= 0");
   assert.ok(css13.includes("animation: devourPull 0.2s infinite alternate"), "devour-telegraph must stay <=3Hz (0.2s alternate = 2.5Hz)");
   assert.ok(css13.includes("body.comfort-mode .boss-bar-wrap"), "comfort-mode must suppress boss-bar-wrap transitions");
-  assert.ok(sw13.includes("dream-heresy132-v1.23.0"), "sw.js cache must bump to v1.23.0");
+  assert.ok(sw13.includes("dream-heresy132-v1.24.0"), "sw.js cache must bump to v1.24.0");
 
   console.log("[verify-sim] 13/14 v1.14 UNBIASED CALIBRATION, CROSS-MODE ZERO-GC & INPUT/WCAG HARDENING PASS");
 }
@@ -1218,7 +1218,7 @@ import { InputController } from "../src/platform/input.js";
     const pkgSrc = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.ok(soundSrc.includes("playSafetyVent()") && soundSrc.includes('case "safetyVent":'), "SoundClock must implement safetyVent");
     assert.ok(soundSrc.includes("BEAT_PULSE_START"), "SoundClock must include audible mid-range 132Hz-harmonic beat pulse");
-    assert.equal(pkgSrc.version, "1.23.0", "package.json version must bump to 1.23.0");
+    assert.equal(pkgSrc.version, "1.24.0", "package.json version must bump to 1.24.0");
   }
 
   console.log("[verify-sim] 14/14 v1.15 ALL-AGES CAUSAL CONSISTENCY (SAFETY VENT & INTERACTIVE WARMUP) PASS");
@@ -1841,7 +1841,7 @@ import { InputController } from "../src/platform/input.js";
   // Ensure syncTopStackOffsets is NEVER invoked inside 60Hz updateLiveScore()
   const liveScoreMatch = hudSrc.match(/updateLiveScore\(sim\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(liveScoreMatch && !liveScoreMatch[0].includes("syncTopStackOffsets"), "syncTopStackOffsets must never run inside 60Hz updateLiveScore()");
-  assert.ok(swSrc.includes("dream-heresy132-v1.23.0"), "sw.js cache version must match v1.23.0");
+  assert.ok(swSrc.includes("dream-heresy132-v1.24.0"), "sw.js cache version must match v1.24.0");
 
   console.log("[verify-sim] 21/21 v1.22 ZERO-OVERLAP TOP HUD STACK & NARROW-SCREEN ANTI-CLIP PASS");
 }
@@ -1968,4 +1968,106 @@ import { InputController } from "../src/platform/input.js";
   console.log("[verify-sim] 22/22 v1.23 COALESCED HUD DIRTY FLUSH, ZERO-FSL DIFF & SCALEX BOSS BAR PASS");
 }
 
-console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.23 FULL SUITE VERIFIED HEADLESSLY!");
+// ── Suite 23: v1.24 Boss P3 Shard Pull Range SSOT Alignment & Armed-Speed Feedback ──
+{
+  // 23a. SSOT getShardPullRange() across default & twin relic
+  const sim24 = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  sim24.startRun("arcade");
+  assert.equal(sim24.getShardPullRange(), 140 + SHARD_PULL_EXTRA_R, "Default shard pull range must be 140 + 75 = 215");
+  sim24.relics.push({ id: "twin", tag: "◎寬容環", desc: "" });
+  assert.equal(sim24.getShardPullRange(), 185 + SHARD_PULL_EXTRA_R, "Twin relic shard pull range must be 185 + 75 = 260");
+
+  // 23b. Physics + CanvasRenderer SSOT alignment in the old 225..240 & 240..260 mismatch zones
+  const renderP3Shard = (simInst, comfortMode = false) => {
+    const dashedLines = [];
+    const strokes = [];
+    let currentDash = [];
+    const dashStack = [];
+    const mockCtx = {
+      fillStyle: "", strokeStyle: "", lineWidth: 1, lineCap: "butt", globalAlpha: 1,
+      font: "", textAlign: "left", textBaseline: "alphabetic", shadowBlur: 0, shadowColor: "",
+      setTransform() {}, clearRect() {}, fillRect() {}, strokeRect() {},
+      translate() {}, rotate() {}, scale() {}, transform() {},
+      save() { dashStack.push(currentDash); },
+      restore() { currentDash = dashStack.pop() || []; },
+      setLineDash(arr) { currentDash = Array.isArray(arr) ? arr.slice() : []; },
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, rect() {}, roundRect() {},
+      arc() {}, fillText() {},
+      stroke() {
+        if (currentDash.length > 0) dashedLines.push({ strokeStyle: this.strokeStyle, lineWidth: this.lineWidth });
+        strokes.push({ strokeStyle: this.strokeStyle, fillStyle: this.fillStyle, lineWidth: this.lineWidth, dashed: currentDash.length > 0 });
+      },
+      createRadialGradient() { return { addColorStop() {} }; },
+    };
+    const mockCanvas = { getContext: () => mockCtx, width: 1280, height: 720 };
+    const renderer = new CanvasRenderer(mockCanvas);
+    renderer.resize(1280, 720, 1);
+    renderer.setComfortMode(comfortMode);
+    renderer.render(simInst, { index: 4, beatInBar: 0, frac: 0.5, distSec: 0.2, signedSec: 0.2 }, false);
+    return { dashedLines, strokes };
+  };
+
+  // Case 1: Default haloR=150 (pullRange=225), shard at d=232px -> neither physics nor tether line activates
+  const simDef = new GameSimulation({ width: 1280, height: 720, modeId: "arcade" });
+  simDef.startRun("arcade");
+  simDef.enterBoss();
+  simDef.boss.phase = 3;
+  simDef.setPointer(400, 360);
+  simDef.setTether(true);
+  simDef.uiShards = [{ x: 632, y: 360, vx: 0, vy: 0, w: 92, h: 34, word: "護盾", counter: "護盾碎裂", label: "HUD", alive: true }];
+  const resOut = renderP3Shard(simDef, false);
+  assert.equal(
+    resOut.dashedLines.some((l) => l.strokeStyle.includes("255, 232, 163") || l.strokeStyle.includes("255, 209, 102")),
+    false,
+    "Default shard at 232px (>215px SSOT) must NOT draw a lying tether line"
+  );
+  simDef.step(FIXED_DT);
+  assert.equal(simDef.uiShards[0].vx, 0, "Default shard at 232px (>215px SSOT) must not be pulled by physics");
+
+  // Case 2: Twin relic haloR=185 (pullRange=260), shard at d=250px -> BOTH physics AND tether line activate
+  simDef.relics.push({ id: "twin", tag: "◎寬容環", desc: "" });
+  simDef.uiShards[0].x = 650;
+  simDef.uiShards[0].vx = 0;
+  simDef.uiShards[0].vy = 0;
+  const resIn = renderP3Shard(simDef, false);
+  assert.equal(
+    resIn.dashedLines.some((l) => l.strokeStyle.includes("255, 232, 163") || l.strokeStyle.includes("255, 209, 102")),
+    true,
+    "Twin-relic shard at 250px (<260px SSOT) MUST draw tether line"
+  );
+  simDef.step(FIXED_DT);
+  assert.ok(Math.hypot(simDef.uiShards[0].vx, simDef.uiShards[0].vy) > 10, "Twin-relic shard at 250px (<260px SSOT) must be pulled by physics");
+
+  // 23c. Armed-speed visual feedback (s > SHARD_IMPACT_SPEED) & Boss impact damage
+  simDef.uiShards[0].vx = 40;
+  simDef.uiShards[0].vy = 0;
+  const resSlow = renderP3Shard(simDef, false);
+  assert.ok(
+    resSlow.strokes.some((st) => !st.dashed && st.lineWidth === 2 && st.fillStyle === "rgba(38, 6, 8, 0.92)"),
+    "Unarmed slow shard must render standard 2px border"
+  );
+  simDef.uiShards[0].vx = SHARD_IMPACT_SPEED + 60;
+  simDef.uiShards[0].vy = 0;
+  const resFast = renderP3Shard(simDef, false);
+  assert.ok(
+    resFast.strokes.some((st) => !st.dashed && st.lineWidth > 2.5 && st.strokeStyle === "#FFD166"),
+    "Armed high-speed shard (>190 px/s) must highlight with thicker gold border"
+  );
+  // Boss impact at armed speed within SHARD_BOSS_HIT_R deals >= 340 damage
+  simDef.uiShards[0].x = simDef.boss.x + SHARD_BOSS_HIT_R - 10;
+  simDef.uiShards[0].y = simDef.boss.y;
+  const bossHpBefore = simDef.boss.hp;
+  simDef.step(FIXED_DT);
+  assert.equal(simDef.uiShards[0].alive, false, "Armed shard colliding within SHARD_BOSS_HIT_R must shatter");
+  assert.ok(simDef.boss.hp <= bossHpBefore - 340, "Armed shard impact must deal >= 340 Boss damage");
+
+  // 23d. Static contract: zero hardcoded d < 240 in canvas-renderer.js, SSOT getShardPullRange wired in both modules
+  const sim24Src = fs.readFileSync(new URL("../src/core/simulation.js", import.meta.url), "utf8");
+  const ren24Src = fs.readFileSync(new URL("../src/render/canvas-renderer.js", import.meta.url), "utf8");
+  assert.equal(ren24Src.includes("if (d < 240)"), false, "canvas-renderer.js must not hardcode d < 240");
+  assert.ok(sim24Src.includes("getShardPullRange()") && ren24Src.includes("getShardPullRange"), "Both simulation and renderer must share getShardPullRange()");
+
+  console.log("[verify-sim] 23/23 v1.24 BOSS P3 SHARD PULL SSOT & ARMED-SPEED FEEDBACK PASS");
+}
+
+console.log("[verify-sim] ALL 4 RULE MODULES + v1.5–v1.24 FULL SUITE VERIFIED HEADLESSLY!");
