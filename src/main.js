@@ -24,6 +24,7 @@ let hud = null;
 let input = null;
 let lastCalibBeatIndex = -1;
 let victoryChordTimer = null;
+let hudDirty = false;
 
 const sim = new GameSimulation({
   width: initialViewport.width,
@@ -46,7 +47,7 @@ const sim = new GameSimulation({
         hud?.setPauseOpen(evt.paused);
         break;
       case "hud_dirty":
-        hud?.renderFull(sim);
+        hudDirty = true;
         break;
       case "devour_telegraph":
         hud?.setDevourTelegraph(evt.active);
@@ -308,6 +309,10 @@ function loop(ts) {
 
   renderer.render(sim, bp, sound.muted);
   sound.updateHallucinationAudio(sim.isPlaying() ? sim.hallucination : null);
+  if (hudDirty) {
+    hudDirty = false;
+    hud?.renderFull(sim);
+  }
   if (sim.isPlaying() && !sim.paused) {
     hud.updateLiveScore(sim);
   }
