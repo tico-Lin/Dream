@@ -20,6 +20,7 @@ import {
   BOSS_P2_SHIELD_MAX,
   BOSS_SHIELD_R,
   UI_ARMOR_WORDS,
+  computeBlastFloatY,
   generateSeed132,
 } from "./constants.js";
 import { getRuleModule } from "./rules/index.js";
@@ -99,6 +100,7 @@ export class GameSimulation {
     this.prevMy = height * 0.5;
     this.handSpeed = 0;
     this.tetherDown = false;
+    this.touchInput = false;
     this.blastCd = 0;
 
     // Adaptive Villain AI
@@ -309,6 +311,10 @@ export class GameSimulation {
 
   setTether(down) {
     this.tetherDown = Boolean(down);
+  }
+
+  setTouchMode(isTouch) {
+    this.touchInput = Boolean(isTouch);
   }
 
   setExecTargets(points) {
@@ -859,10 +865,11 @@ export class GameSimulation {
       this.invuln = Math.max(this.invuln, 0.14);
       this.shake = Math.max(this.shake, isDownbeatBonus ? 9 : 7);
       this.emit("sound", { name: "perfectBlast" });
+      const gradeY = computeBlastFloatY(this.my, this.height, this.touchInput, 0);
       if (isDownbeatBonus) {
-        this.addFloat(this.mx, this.my - 28, `★ 重拍 PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#FFD166", 17);
+        this.addFloat(this.mx, gradeY, `★ 重拍 PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#FFD166", 17);
       } else {
-        this.addFloat(this.mx, this.my - 26, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
+        this.addFloat(this.mx, gradeY, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
       }
     } else if (beatPhase.distSec <= goodSec) {
       grade = "GOOD";
@@ -870,11 +877,11 @@ export class GameSimulation {
       // v1.11 All-Ages Flow: GOOD preserves streak while resetting strict perfectStreak
       this.perfectStreak = 0;
       this.emit("sound", { name: "goodBlast" });
-      this.addFloat(this.mx, this.my - 22, "GOOD", "#FFD166", 13);
+      this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 0), "GOOD", "#FFD166", 13);
     } else if (isSafetyVent) {
       this.perfectStreak = 0;
       this.emit("sound", { name: "safetyVent" });
-      this.addFloat(this.mx, this.my - 22, "✓ 安全洩壓", "#8CE99A", 13);
+      this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 0), "✓ 安全洩壓", "#8CE99A", 13);
     } else {
       this.streak = 0;
       this.perfectStreak = 0;
@@ -885,7 +892,7 @@ export class GameSimulation {
             ? "◀ 太早"
             : "太晚 ▶"
           : "OFF-BEAT";
-      this.addFloat(this.mx, this.my - 20, dirHint, "rgba(255,160,160,0.82)", 12);
+      this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 0), dirHint, "rgba(255,160,160,0.82)", 12);
     }
 
     const radius = this.getBlastRadius(grade);
@@ -984,7 +991,7 @@ export class GameSimulation {
       this.lastCounterHits = counterHits;
       const counterDmg = counterHits * 22 * (isDownbeatBonus ? 1.25 : 1);
       this.score += counterHits * 18 * this.getMultiplier();
-      this.addFloat(this.mx, Math.max(56, this.my - 46), `⚡ 反擊 ×${counterHits}`, "#FFD166", 15);
+      this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 22), `⚡ 反擊 ×${counterHits}`, "#FFD166", 15);
       if (this.state === "ACT2" && this.nodes.length > 0) {
         let bestIdx = 0;
         let bestDist = Infinity;
@@ -1081,7 +1088,7 @@ export class GameSimulation {
             this.damageBoss(parryDmg);
           }
         } else {
-          this.addFloat(this.mx, Math.max(56, this.my - 48), "太遠了！靠近頭目再彈反", "#FFD166", 14);
+          this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 22), "太遠了！靠近頭目再彈反", "#FFD166", 14);
         }
       }
 
@@ -1166,13 +1173,13 @@ export class GameSimulation {
       this.warmupBeats++;
       if (this.warmupBeats <= 4) {
         if (this.warmupBeats === 1) {
-          this.addFloat(this.mx, this.my - 42, "按住吸能量 · 踩拍放開爆破", "#00FFD1", 13);
+          this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 16), "按住吸能量 · 踩拍放開爆破", "#00FFD1", 13);
         }
         return;
       }
       if (!this.warmupBlasted && this.warmupBeats <= 8) {
         if (this.warmupBeats === 5) {
-          this.addFloat(this.mx, this.my - 42, "放開手指，放出第一次爆破", "#8CE99A", 13);
+          this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 16), "放開手指，放出第一次爆破", "#8CE99A", 13);
         }
       } else if (beatIdx % 2 === 0) {
         const a = Math.atan2(this.my - H * 0.5, this.mx - W * 0.5) + (Math.random() - 0.5) * 0.5;
