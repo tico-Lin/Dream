@@ -61,6 +61,9 @@ const sim = new GameSimulation({
       case "banner":
         hud?.showBanner(evt.tag, evt.quote);
         break;
+      case "safe_resume_bridge":
+        input?.resetPointerState();
+        break;
       case "relic_draft":
         input?.resetPointerState();
         hud?.openRelicDraft(evt.options, evt.modeId, evt.synergyPreviews);

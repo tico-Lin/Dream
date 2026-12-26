@@ -352,6 +352,7 @@ export const RogueliteRuleModule = {
     sim._wallEchoCd = 0;
     sim._announcedRelicMask = 0;
     sim._pendingUnlockedSynergies = null;
+    sim._pendingFullPoolLoop = null;
     sim.orbitalMines = [];
     sim.teslaArcs = [];
     sim.roomMutator = pickRoomMutator(null);
@@ -365,6 +366,18 @@ export const RogueliteRuleModule = {
     const mut = sim.roomMutator;
     const unlocked = sim._pendingUnlockedSynergies;
     sim._pendingUnlockedSynergies = null;
+    const fullPoolLoop = sim._pendingFullPoolLoop;
+    sim._pendingFullPoolLoop = null;
+    if (fullPoolLoop) {
+      const hasMut = Boolean(mut && mut.name);
+      sim.emit("banner", {
+        tag: hasMut
+          ? `第 ${fullPoolLoop.loopCount} 輪 · 滿池共鳴 · 【${mut.name}】`
+          : `第 ${fullPoolLoop.loopCount} 輪 · 滿池共鳴`,
+        quote: `全 ${ROGUELITE_RELICS.length} 項能力已集齊！頭目強化回歸（血量 ${fullPoolLoop.bossMaxHp}），2 拍準備迎戰！`,
+      });
+      return;
+    }
     sim.emit("banner", formatRogueliteStageBanner(stage, mut, unlocked));
   },
 
@@ -730,16 +743,21 @@ export const RogueliteRuleModule = {
     if (sim.hp < sim.maxHp) sim.hp++;
     sim.emit("devour_telegraph", { active: false });
     sim.emit("devour_ui", { devoured: false });
-    sim.emit("banner", {
-      tag: `第 ${sim.loopCount} 輪 · 難度升級`,
-      quote: `頭目強化回歸（血量 ${sim.boss.maxHp}），選一個新能力迎戰！`,
-    });
     const owned = new Set(sim.relics.map((r) => r.id));
     const remaining = ROGUELITE_RELICS.filter((r) => !owned.has(r.id));
     if (remaining.length > 0) {
+      sim.emit("banner", {
+        tag: `第 ${sim.loopCount} 輪 · 難度升級`,
+        quote: `頭目強化回歸（血量 ${sim.boss.maxHp}），選一個新能力迎戰！`,
+      });
       sim.openRelicDraft("ACT2");
     } else {
+      sim._pendingFullPoolLoop = {
+        loopCount: sim.loopCount,
+        bossMaxHp: sim.boss.maxHp,
+      };
       sim.enterAct2();
+      sim.applySafeResumeBridge();
     }
   },
 

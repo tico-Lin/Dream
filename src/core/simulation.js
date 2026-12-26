@@ -271,11 +271,25 @@ export class GameSimulation {
     }
     if (!this.paused) return false;
     this.paused = false;
-    this.tetherDown = false;
-    this.resumeCountdown = BEAT_S * 2;
-    this.invuln = Math.max(this.invuln, 1.2);
+    this.applySafeResumeBridge();
     this.emit("pause_changed", { paused: false, countdownSec: this.resumeCountdown });
     return false;
+  }
+
+  /**
+   * v1.44.0 Single-source-of-truth 2-beat safe resume bridge for all ages.
+   * Resets held tether/velocity spikes and grants 2-beat countdown + >=1.2s invuln.
+   */
+  applySafeResumeBridge(minInvuln = 1.2) {
+    const safeInvuln = Number.isFinite(minInvuln) && minInvuln > 0 ? minInvuln : 1.2;
+    this.tetherDown = false;
+    this.blastCd = 0;
+    this.resumeCountdown = BEAT_S * 2;
+    this.invuln = Math.max(this.invuln, safeInvuln);
+    this.prevMx = this.mx;
+    this.prevMy = this.my;
+    this.handSpeed = 0;
+    this.emit("safe_resume_bridge", { countdownSec: this.resumeCountdown });
   }
 
   hasRelic(id) {
@@ -669,8 +683,10 @@ export class GameSimulation {
       .slice(0, 3);
 
     if (options.length === 0) {
+      this._pendingNextState = null;
       if (nextState === "ACT2") this.enterAct2();
       else this.enterBoss();
+      this.applySafeResumeBridge();
       return;
     }
 
@@ -704,14 +720,7 @@ export class GameSimulation {
     this._pendingNextState = null;
     if (next === "ACT2") this.enterAct2();
     else this.enterBoss();
-    // v1.19 All-Ages Post-Relic Safe Resume Bridge (reuses 2-beat countdown + 1.2s invuln)
-    this.tetherDown = false;
-    this.blastCd = 0;
-    this.resumeCountdown = BEAT_S * 2;
-    this.invuln = Math.max(this.invuln, 1.2);
-    this.prevMx = this.mx;
-    this.prevMy = this.my;
-    this.handSpeed = 0;
+    this.applySafeResumeBridge();
   }
 
   enterAct2() {

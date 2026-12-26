@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.44.0 — 統一 2 拍安全復歸橋 `applySafeResumeBridge()` × 修復輪迴肉鴿滿池（12/12 遺物）零覆蓋橫幅與行動端觸控防誤爆
+- **統一 2 拍安全復歸橋（`src/core/simulation.js`）**：將分散於 `setPaused(false)` 與 `chooseRelic()` 的 2 拍倒數（`BEAT_S * 2`）、`>= 1.2s` 無敵緩衝、牽引／冷卻／手速清零與游標歸零邏輯收斂為單一真相方法 `applySafeResumeBridge(minInvuln = 1.2)`，同步補齊遺物池已滿（`options.length === 0`）自動換幕的安全保護，並完整保留 `RHYTHM`／`HERESY-∞`（`!allowsRelics`）無縫 132 BPM 直跳節奏。
+- **修復輪迴肉鴿滿池（12/12 遺物）假選牌橫幅與 0ms 覆蓋（`src/core/rules/roguelite-mode.js`）**：`onBossDefeated()` 改先檢查剩餘遺物池；當全 12 項能力皆已集齊時，不再先發出矛盾的「選一個新能力迎戰！」並於 0ms 被 `onStageEnter()` 蓋掉，改由 `onStageEnter()` 一次性發出清晰的「第 N 輪 · 滿池共鳴」整合橫幅，搭配 `applySafeResumeBridge()` 給予全齡玩家穩定的 2 拍迎戰緩衝。
+- **行動端無彈窗換幕觸控防誤爆（`src/main.js`）**：監聽 `safe_resume_bridge` 事件主動呼叫 `input?.resetPointerState()`，確保行動端玩家在滿池自動換幕瞬間若手指仍按在螢幕上，後續抬指不會誤觸 `pointerup` 爆破。
+- **版本與自動化驗證**：新增 `scripts/verify-v144.mjs`（Suite 43a–43e）完整驗證滿池轉場、單一誠實橫幅、2 拍保護倒數、`RHYTHM` 零干擾契約與觸控抬指防誤爆，並同步 `package.json` 與 `sw.js` 快取至 `1.44.0`。
+
 ### v1.43.0 — 根除 HUD 按鈕焦點劫持 `Space` 爆破 × 補齊背景浮層模態無障礙隔離（零新介面、WCAG 2.1 相容）
 - **根除桌面／鍵盤「HUD 焦點劫持 Space 爆破」陷阱（`src/platform/hud.js`）**：
   - 新增純函式 `shouldReleaseHudButtonFocus(eventDetail)`，依據瀏覽器標準區分**指標點擊（滑鼠／觸控／手寫筆，`detail > 0`）**與**鍵盤／輔助技術觸發（`Tab`/`Enter`/`Space`/VoiceOver/TalkBack，`detail === 0`）**。
