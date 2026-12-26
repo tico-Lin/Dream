@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.36.0 — 游標中心重拍預告環 × 4/4 視線核心微刻度（全齡讀拍直覺化）
+- **400ms 游標重拍預告環（`src/core/constants.js`、`src/render/canvas-renderer.js`）**：修正先前游標收縮節拍環與內圈目標環只在 `inPerfect`（`±38ms–±56ms`）當下才轉為金色重拍、低於人類約 200–250ms 視覺反應時間的讀拍門檻。現抽出零 GC 純函式 `computeDownbeatRingState()`（複用預配置 `_downbeatRingState` 物件），在第 4 拍剛結束、收縮環開始向第 1 拍重拍（`1.25×`）逼近的完整 ~400ms 區間即提前切換為暖金預告色（護眼模式自動對齊 `#E0B85C` 且維持平穩線寬不閃爍），讓小朋友、銀髮族、靜音通勤玩家與硬核玩家不必轉頭看外緣星盤即可穩穩踩中重拍。
+- **視線中心 4/4 拍點微刻度（`src/render/canvas-renderer.js`）**：於既有 `ringMin` 目標環的 12／3／6／9 點鐘方向新增 4 道極簡徑向微刻度（採用預配置 `BAR_TICK_COS`/`BAR_TICK_SIN` 查表，60Hz 零三角函式、零 GC），精準夾在核心與外圈 `R` 能量弧之間不重疊（桌機 `ringMin=11` / `rArcRadius=18`、觸控 `ringMin=24` / `rArcRadius=33`），零新增 DOM、零新按鈕、`simulation.js` 零膨脹。
+- **無頭驗證擴充（35/35）**：新增 `scripts/verify-v136.mjs`（Suite 35a–35f），覆蓋 `computeDownbeatRingState()` 四拍完整相位轉換與街機／音遊視窗驗證、零 GC 物件複用與 `NaN`/負數邊界防呆、桌機與觸控微刻度幾何淨空、護眼色票合規、Mock Canvas2D 金色預告環實繪驗證，以及 `v1.36.0` 快取與零新增 HUD 按鈕守衛。
+
 ### v1.35.0 — 同拍浮字智慧防重疊分層 × 全模式防指腹／安全區閉環（零新介面清晰化）
 - **同拍浮字智慧防重疊與零 `shift()` 物件回收（`src/core/constants.js`、`src/core/simulation.js`）**：修正先前在單拍爆發同時觸發 `★ 重拍 PERFECT!`、`⚡ 反擊 ×N`、`♥ 生命回復 +1`、`💎 稜鏡貫穿` 或音遊 `EARLY/LATE`＋音符命中時，多筆浮字因共用相同偏移量直接疊成一團亂碼的閱讀痛點。現抽出零 GC 純函式 `resolveNonOverlappingFloatY()`（`FLOAT_MIN_SEP_Y = 20`、`FLOAT_X_BAND = 112`、`FLOAT_FRESH_LIFE = 0.72`），於 `GameSimulation.addFloat()` 統一執行向上自動分層、觸及頂部安全線（`CUE_TOP_SAFE_Y = 64`）自動向下翻轉，並將滿 32 筆上限由 `shift()` 改為原地物件回收復用，零新增 DOM、零新按鈕、60Hz 零額外 GC 負擔。
 - **全模式防指腹遮擋與 320px 頭目彈反安全區收口（`src/core/rules/arcade-mode.js`、`src/core/rules/hallucination-mode.js`、`src/render/canvas-renderer.js`）**：補齊街機模式回血浮字（`sim.my - 48`）與夢魘幻覺模式 5 處測謊／孢子／借拍／屍體彈反硬編碼偏移，全數接入 `computeBlastFloatY()`，使四大模式 100% 具備行動端指腹閃避與頂端翻轉；同步抽出 `computeBossParryLabelY()`，於 `<= 640px` 窄螢幕自動將頭目雙拍彈反提示淨空抬升至 `112px`（避開 `108px` 疊高頭目血條），並將 `ArcadeRuleModule.getActiveSynergies()` 收斂為凍結 `EMPTY_LIST` 單例。
@@ -103,7 +108,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 - **無頭驗證擴充（28/28）**：新增 `scripts/verify-v129.mjs`（並同步通過本地 28 套全檢），實測桌機／觸控全區間零重疊翻轉、`24px` 遲滯帶零跳動防閃爍與預配置物件零 GC 復用、320px 窄螢幕與極端寬高下 `_completeBossPhase3Devour()`／`resize()`／`step()` 三處 `uiShards` 邊界 100% 一致性，以及護眼模式色票零漏網，同步更新 `sw.js` 快取與 `package.json` 至 `v1.29.0`。
 
 ### v1.28.0 — 護眼減動模式全畫布／HUD 色票 SSOT 淨化與零 GC `globalAlpha` 渲染（全齡光敏保護閉環）
-- **補齊護眼模式殘留高刺激原色破口（`src/platform/comfort.js`、`src/render/canvas-renderer.js`、`src/platform/hud.js`）**：修正先前開啟「護眼減動」後，進入 Boss P3 與夢魘幻覺模式仍會直接繪出未受控高飽和螢光紅／螢光青／刺眼純白（`#FF2A2A`、`#FF2A4A`、`#FF3B3B`、`#00FFD1`、`#F8FFFF` 與 `rgba(255, 42, ...)`）的無障礙契約缺口。現於 `comfort.js` 抽出凍結零 GC 色票單一真理來源 `COMFORT_PALETTES` 與動態色值映射器 `resolveComfortColor()`，在護眼模式下將孢子網格、P3 星盤／頭目本體／彈反警戒環／吞噬紅束、游標核心／真空相位線／倒數大字、動態彈幕／波紋／餘燼／浮字，以及 DOM 校準脈動圈與敗北標題全數轉為低眩光高對比暖珊瑚（`#FF8A65`／`#E89B72`）、暖米金（`#FFE8A3`）與柔薄荷（`#4ECDC4`），在深色背景維持 WCAG AAA 亮度辨識度；標準模式維持 100% 原始賽博霓虹視覺不變。
+- **補齊護眼模式殘留高刺激原色破口（`src/platform/comfort.js`、`src/render/canvas-renderer.js`、`src/platform/hud.js`）**：修正先前開啟「護眼減動」後，進入 Boss P3 與夢魘幻覺模式仍會直接繪出未受控高飽和螢光紅／螢光青／刺眼純白（`#FF2A2A`、`#FF2A4A`、`#FF3B3B`、`#00FFD1`、`#F8FFFF` 與 `rgba(255, 42, ...)`）的無障礙契約缺口。現於 `comfort.js` 抽出凍結零 GC 色票單一真理來源 `COMFORT_PALETTES` 與動態色值映射器 `resolveComfortColor()`，在護眼模式下將孢子網格、P3 星盤／頭目本體／彈反警戒環／吞噬紅束、游標核心／真空相位線／倒數大字、動態彈幕／波紋／餘燼／浮字，以及 DOM 校準脈動圈與敗北標題全數轉為低眩光高對比暖珊瑚（`#FF8A65`／`#E89B72`）、暖米金（`#E0B85C`）與柔薄荷（`#4ECDC4`），在深色背景維持 WCAG AAA 亮度辨識度；標準模式維持 100% 原始賽博霓虹視覺不變。
 - **消除 60Hz 熱路徑每幀 `rgba()` 字串配置（`src/render/canvas-renderer.js`）**：將原先於 16×9 孢子網格、星盤外環、Boss 易傷核心與 P3 吞噬光束中每幀呼叫 `.toFixed()` 拼接 `rgba(...)` 的字串配置，全面改為靜態凍結色票搭配 `ctx.globalAlpha`（繪畢立即歸 `1`），同步降低行動端 GC 壓力。
 - **無頭驗證擴充（27/27）**：新增 `scripts/verify-v128.mjs`（並同步通過本地 27 套全檢），以 Mock Canvas2D 攔截全情境繪製呼叫，驗證 `comfortMode = true` 零漏網高刺激原色且 `globalAlpha` 必復位、`comfortMode = false` 保留原始霓虹色、無殘留熱路徑 `rgba(255, 42, ...)` 樣板字串與 HUD 色票連動，同步更新 `sw.js` 快取與 `package.json` 至 `v1.28.0`。
 
@@ -124,7 +129,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ### v1.24.0 — Boss P3 碎片牽引射程 SSOT 對齊與高速撞擊視覺回饋（零新介面終局清晰化）
 - **消除 Boss 最終階段「看得到牽引線卻吸不動／吸得到卻沒連線」的因果失真（`src/core/constants.js`、`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：修正先前物理模擬使用動態半徑 `haloR + 75`（預設 `215px`、持有「◎寬容環」遺物為 `260px`），而渲染層牽引虛線卻寫死 `d < 240` 導致的物理／視覺脫鉤。現統一由常數 `SHARD_PULL_EXTRA_R`、`SHARD_IMPACT_SPEED`、`SHARD_BOSS_HIT_R` 與單一真相方法 `sim.getShardPullRange()` 驅動，確保全模式、全遺物下「有連線即吸得動」。
-- **零新圖層的高速撞擊就緒回饋與護眼柔和化（`src/render/canvas-renderer.js`）**：當碎片被甩至超過破甲速度門檻（`> 190 px/s`）時，直接透過既有碎片框的暖金底色與加粗金框（`3.2px`，護眼模式自動沿用柔和 `#FFE8A3` 無頻閃）即時提示「已達破防速度，可撞擊頭目」，同時在護眼模式下柔化 P3 吞噬紅束透明度，零額外 UI、零 GC 負擔。
+- **零新圖層的高速撞擊就緒回饋與護眼柔和化（`src/render/canvas-renderer.js`）**：當碎片被甩至超過破甲速度門檻（`> 190 px/s`）時，直接透過既有碎片框的暖金底色與加粗金框（`3.2px`，護眼模式自動沿用柔和 `#E0B85C` 無頻閃）即時提示「已達破防速度，可撞擊頭目」，同時在護眼模式下柔化 P3 吞噬紅束透明度，零額外 UI、零 GC 負擔。
 - **無頭驗證擴充（23/23）**：於 `scripts/verify-sim.mjs` 新增第 23 套驗證，涵蓋 `getShardPullRange()` 預設／寬容環 SSOT 算術、Mock Canvas2D 驗證 `232px` 舊假連線盲區與 `250px` 寬容環牽引對齊、高速就緒框線對比與撞擊傷害，以及靜態零硬編碼 `240` 契約，同步更新快取版本至 `v1.24.0`。
 
 ### v1.23.0 — 每幀單次 HUD 髒標記合併與增量零 Reflow 渲染（60fps Boss 戰防掉幀）
@@ -203,7 +208,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 - **核心模擬邊界防呆與零冗餘寫入**：加固 `setPointer`/`step`/`triggerBeatBlast` 畸形輸入防呆、`addFloat` X/Y 雙軸夾限與 32 條上限、`chooseRelic` 狀態鎖與冪等防連點、橫豎屏 `resize()` 全實體夾限、Boss P3 `devourPending` 期間禁觸彈反，以及 `hud.updateLiveScore`／`SoundClock.updateHallucinationAudio` 狀態差值寫入；新增第 9 組無頭驗證套件（9/9 通過）。
 
 ### v1.9.0 — 誠實 132 BPM 節拍視聽閉環與靜音／零 GC 升級
-- **誠實模式判定窗＋固定甜區目標環**：消除渲染層硬寫死的 60ms 假白環，改讀當前規則模組真實 `perfectSec`（音遊大師 `±38ms`、無練街機 `±56ms`／`雙拍遺物 ±70ms`、幻覺模式 `±52ms`），並在游標內側加入固定虛線甜區目標環（「圈重疊＝放開」一眼即懂），護眼模式下將純白閃光柔化為暖金 `#FFE8A3`。
+- **誠實模式判定窗＋固定甜區目標環**：消除渲染層硬寫死的 60ms 假白環，改讀當前規則模組真實 `perfectSec`（音遊大師 `±38ms`、無練街機 `±56ms`／`雙拍遺物 ±70ms`、幻覺模式 `±52ms`），並在游標內側加入固定虛線甜區目標環（「圈重疊＝放開」一眼即懂），護眼模式下將純白閃光柔化為暖金 `#E0B85C`。
 - **三階誠實音效、4/4 小節重拍與 8-Voice 保護**：`OFF-BEAT` 獨立發出溫和乾啞單音（不再冒充 `GOOD` 誤導玩家），並依 `signedSec` 顯示極短 `◀ 太早`／`太晚 ▶` 方向提示且將浮字安全夾限於頂部 HUD 下方；`playBeat()` 加入 4/4 第 1 拍重音強弱律動，`playPerfectBlast()` 由 5 聲部瘦身為 3 聲部杜絕吃拍。
 - **靜音通勤友善與零 GC 衛生**：星盤外環新增 4 拍小節方位點（靜音時自動提升對比）、`SoundClock` 持久化靜音偏好（私密模式容錯）並改用預配置輸出物件消除每秒 60+ 次 `beatPhase()` 短命物件配置，同步清理解決跨局計時器殘留與 8/8 無頭驗證。
 
