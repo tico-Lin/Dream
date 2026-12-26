@@ -33,6 +33,41 @@ const EMPTY_DASH = [];
 const NOTE_SEQ_LABELS = Object.freeze(["", "1", "2", "3", "4", "5", "6", "7", "8"]);
 const CURSOR_RING_DESKTOP = Object.freeze({ ringMin: 11, ringSpan: 44, rArcRadius: 18, cueOffset: 33 });
 const CURSOR_RING_TOUCH = Object.freeze({ ringMin: 24, ringSpan: 52, rArcRadius: 33, cueOffset: 51 });
+export const BULLET_DIAMOND_SCALE = 1.25;
+export const BULLET_CORE_RATIO = 0.44;
+export const BULLET_OUTLINE_COLOR = "rgba(8, 8, 12, 0.92)";
+export const BULLET_OUTLINE_WIDTH = 1.75;
+
+/**
+ * Zero-GC all-ages shape + contrast double-encoding for enemy bullets (v1.39.0).
+ * Friendly 132 particles are always circles; enemy bullets are sharp 45-deg diamonds
+ * with a high-contrast dark outline (area = 2 * (1.25r)^2 ≈ 3.125r^2 ≈ pi*r^2) so kids,
+ * seniors, and color-vision-deficient players distinguish hazards at a glance without new UI.
+ */
+export function drawEnemyBullet(ctx, x, y, r, fillColor, coreColor) {
+  if (!(r > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const d = r * BULLET_DIAMOND_SCALE;
+  const cd = d * BULLET_CORE_RATIO;
+
+  ctx.fillStyle = fillColor;
+  ctx.beginPath();
+  ctx.moveTo(x, y - d);
+  ctx.lineTo(x + d, y);
+  ctx.lineTo(x, y + d);
+  ctx.lineTo(x - d, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  ctx.moveTo(x, y - cd);
+  ctx.lineTo(x + cd, y);
+  ctx.lineTo(x, y + cd);
+  ctx.lineTo(x - cd, y);
+  ctx.closePath();
+  ctx.fill();
+}
 
 /**
  * Zero-GC SSOT cursor geometry for desktop and touch.
@@ -734,18 +769,17 @@ export class CanvasRenderer {
       }
     }
 
-    // Bullets
-    const bulletCoreCol = pal.core;
-    for (let i = 0, len = sim.bullets.length; i < len; i++) {
-      const b = sim.bullets[i];
-      ctx.fillStyle = resolveComfortColor(b.color, soft);
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = bulletCoreCol;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * 0.45, 0, Math.PI * 2);
-      ctx.fill();
+    // Bullets (v1.39.0: sharp 45-deg diamond + dark outline double-encoding vs round friendly particles)
+    const bulletLen = sim.bullets.length;
+    if (bulletLen > 0) {
+      const bulletCoreCol = pal.core;
+      ctx.strokeStyle = BULLET_OUTLINE_COLOR;
+      ctx.lineWidth = BULLET_OUTLINE_WIDTH;
+      ctx.lineJoin = "miter";
+      for (let i = 0; i < bulletLen; i++) {
+        const b = sim.bullets[i];
+        drawEnemyBullet(ctx, b.x, b.y, b.r, resolveComfortColor(b.color, soft), bulletCoreCol);
+      }
     }
 
     // Blast Rings
