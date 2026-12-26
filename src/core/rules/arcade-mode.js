@@ -3,7 +3,9 @@
  * 3-minute zero-grind physical rhythm loop: Act I -> Relic 1 -> Act II -> Relic 2 -> Boss -> Execution.
  */
 
-import { RELIC_POOL } from "../constants.js";
+import { RELIC_POOL, computeBlastFloatY } from "../constants.js";
+
+const EMPTY_LIST = Object.freeze([]);
 
 export const ArcadeRuleModule = {
   id: "arcade",
@@ -43,7 +45,7 @@ export const ArcadeRuleModule = {
   },
 
   getActiveSynergies() {
-    return [];
+    return EMPTY_LIST;
   },
 
   computeBlastPower(sim, grade, basePower) {
@@ -56,7 +58,7 @@ export const ArcadeRuleModule = {
   onBeatBlast(sim, grade) {
     if (grade === "PERFECT" && sim.streak > 0 && sim.streak % 3 === 0 && sim.hp < sim.maxHp) {
       sim.hp++;
-      sim.addFloat(sim.mx, sim.my - 48, "♥ 生命回復 +1", "#FF6B8A", 14);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 22), "♥ 生命回復 +1", "#FF6B8A", 14);
     }
   },
 

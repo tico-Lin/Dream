@@ -25,6 +25,12 @@ export const CUE_BOTTOM_SAFE_Y = 20;
 export const CUE_FLIP_HYSTERESIS_PX = 24;
 export const BLAST_FLOAT_OFFSET_DESKTOP = 26;
 export const BLAST_FLOAT_OFFSET_TOUCH = 56; // clears 33px touch R-arc & thumb pad
+export const MAX_FLOATS = 32;
+export const FLOAT_MIN_SEP_Y = 20;
+export const FLOAT_X_BAND = 112;
+export const FLOAT_FRESH_LIFE = 0.72;
+export const BOSS_PARRY_LABEL_TOP_DESKTOP = 68;
+export const BOSS_PARRY_LABEL_TOP_COMPACT = 112;
 
 /**
  * Pure, zero-GC Y-placement helper for beat judgment & tactical floats.
@@ -46,6 +52,65 @@ export function computeBlastFloatY(my, height, touchInput = false, extraOffset =
     return Math.max(CUE_TOP_SAFE_Y, below);
   }
   return Math.min(maxY, Math.max(CUE_TOP_SAFE_Y, above));
+}
+
+/**
+ * Pure, zero-GC anti-overlap Y resolver for floating combat/rhythm text.
+ * Checks fresh floats within `xBand` horizontally and stacks vertically by `minSep`
+ * (preferring upward, flipping downward if hitting CUE_TOP_SAFE_Y) so simultaneous
+ * PERFECT + counter + heal + synergy popups never overlap into unreadable blobs.
+ */
+export function resolveNonOverlappingFloatY(
+  x,
+  y,
+  existingFloats,
+  height,
+  minSep = FLOAT_MIN_SEP_Y,
+  xBand = FLOAT_X_BAND
+) {
+  const safeH = Number.isFinite(height) && height > 0 ? height : 720;
+  const maxY = Math.max(CUE_TOP_SAFE_Y, safeH - 28);
+  const baseY = Math.min(maxY, Math.max(CUE_TOP_SAFE_Y, Number.isFinite(y) ? y : safeH * 0.5));
+  if (!existingFloats || existingFloats.length === 0) return baseY;
+  const sep = Number.isFinite(minSep) && minSep > 0 ? minSep : FLOAT_MIN_SEP_Y;
+  const band = Number.isFinite(xBand) && xBand > 0 ? xBand : FLOAT_X_BAND;
+
+  const collides = (candY) => {
+    for (let i = 0, len = existingFloats.length; i < len; i++) {
+      const f = existingFloats[i];
+      if (!f || f.life <= FLOAT_FRESH_LIFE) continue;
+      if (Math.abs(f.x - x) < band && Math.abs(f.y - candY) < sep) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (!collides(baseY)) return baseY;
+
+  for (let step = 1; step <= 6; step++) {
+    const up = baseY - step * sep;
+    if (up >= CUE_TOP_SAFE_Y && !collides(up)) return up;
+  }
+  for (let step = 1; step <= 6; step++) {
+    const down = baseY + step * sep;
+    if (down <= maxY && !collides(down)) return down;
+  }
+  return baseY;
+}
+
+/**
+ * Pure, zero-GC Y-coordinate for the world-space Boss double-parry countdown label.
+ * Clears the stacked compact mobile boss bar (108px on <=640px screens) as well as desktop HUD.
+ */
+export function computeBossParryLabelY(bossY, pipDist, width) {
+  const safeBy = Number.isFinite(bossY) ? bossY : 360;
+  const safePip = Number.isFinite(pipDist) ? pipDist : 80;
+  const topFloor =
+    Number.isFinite(width) && width > 0 && width <= 640
+      ? BOSS_PARRY_LABEL_TOP_COMPACT
+      : BOSS_PARRY_LABEL_TOP_DESKTOP;
+  return Math.max(-safeBy + topFloor, -safePip - 12);
 }
 
 /**

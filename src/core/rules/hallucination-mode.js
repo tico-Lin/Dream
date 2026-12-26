@@ -10,7 +10,7 @@
  * - #4 Psychoacoustic Vacuum Silence + #3 Zero-Permission Shatter Popups + #6 Eye-Safe Occult Oracles
  */
 
-import { N } from "../constants.js";
+import { N, computeBlastFloatY } from "../constants.js";
 
 const RING_LEN = 128;
 const RING_STRIDE = 4; // x, y, btn, jitter
@@ -328,7 +328,7 @@ export const HallucinationRuleModule = {
         title: "HERESY-∞ // 祭儀成立 R×8",
       });
       sim.emit("sound", { name: "perfectBlast" });
-      sim.addFloat(sim.mx, sim.my - 40, "★ 測謊反殺 R×8！", "#00FFD1", 22);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 12), "★ 測謊反殺 R×8！", "#00FFD1", 22);
       sim.emit("hud_dirty");
     } else {
       // FAIL: 2× penalty + R reset + #6 Occult Oracle
@@ -361,7 +361,7 @@ export const HallucinationRuleModule = {
       const gain = Math.min(1.5, total * 0.25);
       h.sporeBonusMult = Math.min(2.5, h.sporeBonusMult + gain);
       sim.score += Math.round(total * 45);
-      sim.addFloat(sim.mx, sim.my - 64, `${label} ×${h.sporeBonusMult.toFixed(2)}`, "#FF6B8A", 14);
+      sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 22), `${label} ×${h.sporeBonusMult.toFixed(2)}`, "#FF6B8A", 14);
     }
     return total;
   },
@@ -379,7 +379,7 @@ export const HallucinationRuleModule = {
       mode: "debt",
       title: `時間欠條 +${h.clockOffsetSec}s // -${h.debtBeats}拍`,
     });
-    sim.addFloat(sim.mx, sim.my - 54, `⏳ 借拍 +4（×${h.debtMult.toFixed(1)}）`, "#FFD166", 16);
+    sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 18), `⏳ 借拍 +4（×${h.debtMult.toFixed(1)}）`, "#FFD166", 16);
     sim.emit("hud_dirty");
     return true;
   },
@@ -404,7 +404,7 @@ export const HallucinationRuleModule = {
           if (sim.boss.active) sim.damageBoss(burst);
           h.debtMult = 1.0;
           h.clockOffsetSec = 0;
-          sim.addFloat(sim.mx, sim.my - 74, `⏳ 欠條清償核爆 +${burst}！`, "#FFD166", 20);
+          sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 26), `⏳ 欠條清償核爆 +${burst}！`, "#FFD166", 20);
           sim.emit("hallucination_oracle", {
             text: "「時間已歸還，你從 10 秒前活下來了。」",
             mode: "break",
@@ -423,7 +423,7 @@ export const HallucinationRuleModule = {
       sim.R = Math.min(0.95, sim.R + 0.08);
       sim.score += 90;
       sim.spawnEmbers(bullet.x, bullet.y, 16, "#00FFD1", 280);
-      sim.addFloat(bullet.x, bullet.y - 16, "屍體彈反！", "#00FFD1", 15);
+      sim.addFloat(bullet.x, computeBlastFloatY(bullet.y, sim.height, sim.touchInput, 0), "屍體彈反！", "#00FFD1", 15);
       sim.emit("sound", { name: "goodBlast" });
       return true;
     }
