@@ -192,6 +192,85 @@ function strikeEnemyWithTesla(sim, fromX, fromY, dmg, color = "#9BF6FF") {
   }
 }
 
+const RELIC_INDEX_BY_ID = Object.freeze(
+  Object.fromEntries(ROGUELITE_RELICS.map((r, i) => [r.id, i]))
+);
+
+const EMPTY_SYNERGIES = Object.freeze([]);
+
+function computeRelicMask(relics) {
+  let mask = 0;
+  for (let i = 0, len = relics.length; i < len; i++) {
+    const idx = RELIC_INDEX_BY_ID[relics[i].id];
+    if (idx !== undefined) mask |= 1 << idx;
+  }
+  return mask;
+}
+
+function syncSynergyCache(sim) {
+  const mask = computeRelicMask(sim.relics);
+  if (sim._synMask === mask && sim._synList) return sim._synList;
+  sim._synMask = mask;
+  if (mask === 0) {
+    sim._synCount = 0;
+    sim._synList = EMPTY_SYNERGIES;
+    return EMPTY_SYNERGIES;
+  }
+  const next = [];
+  for (let i = 0, len = ROGUELITE_SYNERGIES.length; i < len; i++) {
+    const syn = ROGUELITE_SYNERGIES[i];
+    let matched = true;
+    for (let j = 0; j < syn.requires.length; j++) {
+      const idx = RELIC_INDEX_BY_ID[syn.requires[j]];
+      if (idx === undefined || (mask & (1 << idx)) === 0) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) next.push(syn);
+  }
+  sim._synCount = next.length;
+  sim._synList = next.length === 0 ? EMPTY_SYNERGIES : Object.freeze(next);
+  return sim._synList;
+}
+
+/**
+ * Pure helper (v1.34): returns synergies that immediately complete when acquiring candidateRelicId.
+ * Excludes synergies already active from ownedRelics.
+ */
+export function getReadySynergyPreviews(ownedRelics, candidateRelicId) {
+  if (!Array.isArray(ownedRelics) || typeof candidateRelicId !== "string") return [];
+  const candIdx = RELIC_INDEX_BY_ID[candidateRelicId];
+  if (candIdx === undefined) return [];
+  const ownedMask = computeRelicMask(
+    ownedRelics.map((item) => (typeof item === "string" ? { id: item } : item))
+  );
+  const candBit = 1 << candIdx;
+  if ((ownedMask & candBit) !== 0) return [];
+  const nextMask = ownedMask | candBit;
+  const ready = [];
+  for (let i = 0, len = ROGUELITE_SYNERGIES.length; i < len; i++) {
+    const syn = ROGUELITE_SYNERGIES[i];
+    let reqMask = 0;
+    let valid = true;
+    for (let j = 0; j < syn.requires.length; j++) {
+      const idx = RELIC_INDEX_BY_ID[syn.requires[j]];
+      if (idx === undefined) {
+        valid = false;
+        break;
+      }
+      reqMask |= 1 << idx;
+    }
+    if (!valid || (reqMask & candBit) === 0) continue;
+    const alreadyActive = (ownedMask & reqMask) === reqMask;
+    const nowActive = (nextMask & reqMask) === reqMask;
+    if (!alreadyActive && nowActive) {
+      ready.push({ id: syn.id, name: syn.name, desc: syn.desc });
+    }
+  }
+  return ready;
+}
+
 const ROGUELITE_TIMING_WINDOWS = Object.freeze({ perfectSec: 0.056, goodSec: 0.125 });
 
 export const RogueliteRuleModule = {
@@ -287,7 +366,11 @@ export const RogueliteRuleModule = {
   },
 
   getActiveSynergies(sim) {
-    return ROGUELITE_SYNERGIES.filter((syn) => syn.requires.every((id) => sim.hasRelic(id)));
+    return syncSynergyCache(sim);
+  },
+
+  getSynergyPreview(sim, candidateRelicId) {
+    return getReadySynergyPreviews(sim.relics, candidateRelicId);
   },
 
   hasSynergy(sim, synId) {
@@ -582,7 +665,8 @@ export const RogueliteRuleModule = {
   },
 
   getHudSummary(sim) {
-    const synCount = this.getActiveSynergies(sim).length;
+    syncSynergyCache(sim);
+    const synCount = sim._synCount || 0;
     const synText = synCount > 0 ? ` · 聯動 ${synCount}` : "";
     const mutText = sim.roomMutator ? ` · 【${sim.roomMutator.name}】` : "";
     return `LOOP ${sim.loopCount}${mutText}${synText} · 連拍 ${sim.streak}`;

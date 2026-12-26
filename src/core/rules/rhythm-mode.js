@@ -8,6 +8,8 @@
 import { BEAT_S, computeBlastFloatY } from "../constants.js";
 
 // Normalized [0..1] arena anchor phrases for 3 progressive musical acts (zero-GC pre-allocated)
+const EMPTY_LIST = Object.freeze([]);
+
 const TIMING_WINDOWS = Object.freeze({ perfectSec: 0.038, goodSec: 0.085 });
 const PHYSICS_PARAMS = Object.freeze({
   damp: 0.92,
@@ -113,11 +115,11 @@ export const RhythmRuleModule = {
   },
 
   getRelicPool() {
-    return [];
+    return EMPTY_LIST;
   },
 
   getActiveSynergies() {
-    return [];
+    return EMPTY_LIST;
   },
 
   computeBlastPower(sim, grade, basePower) {

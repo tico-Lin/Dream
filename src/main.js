@@ -63,7 +63,7 @@ const sim = new GameSimulation({
         break;
       case "relic_draft":
         input?.resetPointerState();
-        hud?.openRelicDraft(evt.options, evt.modeId);
+        hud?.openRelicDraft(evt.options, evt.modeId, evt.synergyPreviews);
         break;
       case "sound":
         sound.handleSoundEvent(evt);
