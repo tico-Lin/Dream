@@ -485,6 +485,20 @@ body.show-cursor #game {
   min-height: 18px;
 }
 
+.calib-unmute-btn {
+  margin: 0 auto 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: rgba(0, 255, 209, 0.72);
+  background: rgba(0, 255, 209, 0.14);
+  color: #E8FFF9;
+}
+
+.calib-unmute-btn[hidden] {
+  display: none;
+}
+
 .calib-slider-row {
   display: flex;
   align-items: center;

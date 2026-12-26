@@ -7,7 +7,20 @@ import { getComfortScales, resolveComfortColor } from "./comfort.js";
 
 export const PB_STORAGE_KEY = "dream_pb_v1";
 export const CALIB_MIN_SAMPLES = 4;
-const CALIB_DEFAULT_HINT = "跟著 132 BPM 聲音點 4 下自動校準";
+export const CALIB_DEFAULT_HINT = "跟著 132 BPM 聲音點 4 下自動校準";
+export const CALIB_MUTED_HINT = "🔇 目前為靜音狀態，請點擊下方按鈕開啟聲音再校準";
+
+/**
+ * Pure, zero-dependency calibration audio hint & inline unmute button state helper.
+ * Resolves the modal deadlock where .calib-modal isolates .hud-top (inert=true) while muted.
+ */
+export function getCalibrationAudioHint(isMuted, defaultHint = CALIB_DEFAULT_HINT) {
+  const muted = Boolean(isMuted);
+  return {
+    text: muted ? CALIB_MUTED_HINT : defaultHint,
+    showUnmute: muted,
+  };
+}
 
 export const HUD_STACK_GAP_PX = 8;
 export const HUD_BOSS_TOP_FLOOR_PX = 64;
@@ -258,6 +271,7 @@ export class HudController {
       calibValue: document.getElementById("calibValue"),
       calibPulse: document.getElementById("calibPulse"),
       calibTapStatus: document.getElementById("calibTapStatus"),
+      calibUnmuteBtn: document.getElementById("calibUnmuteBtn"),
       creditsBox: document.getElementById("creditsBox"),
       hallucinationOracle: document.getElementById("hallucinationOracle"),
       fakePopupLayer: document.getElementById("fakePopupLayer"),
@@ -282,6 +296,7 @@ export class HudController {
     this._lastBossMaxHp = -1;
     this._stackDirty = true;
     this.isCalibrating = false;
+    this._calibOpenedOverPause = false;
 
     this._renderModePills();
     this._syncModePb(this.selectedModeId);
@@ -313,16 +328,23 @@ export class HudController {
     }
   }
 
+  _syncCalibrationAudioUi() {
+    const hint = getCalibrationAudioHint(this.isMuted);
+    if (this.el.calibUnmuteBtn) {
+      this.el.calibUnmuteBtn.hidden = !hint.showUnmute;
+    }
+    if (this.isCalibrating && this.el.calibTapStatus) {
+      this.el.calibTapStatus.textContent = hint.text;
+    }
+  }
+
   _syncMuteButton(muted) {
     this.isMuted = Boolean(muted);
-    if (!this.el.muteBtn) return;
-    this.el.muteBtn.textContent = this.isMuted ? "🔇 靜音" : "🔊 132 BPM";
-    this.el.muteBtn.setAttribute("aria-pressed", String(this.isMuted));
-    if (this.isCalibrating && this.el.calibTapStatus) {
-      this.el.calibTapStatus.textContent = this.isMuted
-        ? "🔇 目前為靜音狀態，請先點右上角「靜音」開啟聲音再校準"
-        : CALIB_DEFAULT_HINT;
+    if (this.el.muteBtn) {
+      this.el.muteBtn.textContent = this.isMuted ? "🔇 靜音" : "🔊 132 BPM";
+      this.el.muteBtn.setAttribute("aria-pressed", String(this.isMuted));
     }
+    this._syncCalibrationAudioUi();
   }
 
   _renderModePills() {
@@ -408,6 +430,13 @@ export class HudController {
     this.el.calibBtn?.addEventListener("click", openCalib);
     document.getElementById("titleCalibBtn")?.addEventListener("click", openCalib);
     document.getElementById("calibCloseBtn")?.addEventListener("click", closeCalib);
+    this.el.calibUnmuteBtn?.addEventListener("click", () => {
+      if (this.isMuted) {
+        const muted = this.onToggleMute?.();
+        this._syncMuteButton(typeof muted === "boolean" ? muted : false);
+      }
+      this.el.calibPulse?.focus?.();
+    });
 
     this.el.calibSlider?.addEventListener("input", (e) => {
       const val = this.onSetAvOffset(Number(e.target.value));
@@ -425,7 +454,7 @@ export class HudController {
       this._calibSamples = [];
       const val = this.onSetAvOffset(0);
       this.updateOffsetDisplay(val);
-      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = "已歸零（0 ms），跟著 132 BPM 聲音點 4 下自動校準";
+      if (this.el.calibTapStatus) this.el.calibTapStatus.textContent = getCalibrationAudioHint(this.isMuted, "已歸零（0 ms），跟著 132 BPM 聲音點 4 下自動校準").text;
     });
     const handleCalibTap = () => {
       const rawMs = this.onCalibrationTap?.();
@@ -533,23 +562,38 @@ export class HudController {
     this._calibSamples = [];
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {
-      if (!wasOpen && document.activeElement) this._focusStack.push(document.activeElement);
-      if (this.el.calibTapStatus) {
-        this.el.calibTapStatus.textContent = this.isMuted
-          ? "🔇 目前為靜音狀態，請先點右上角「靜音」開啟聲音再校準"
-          : CALIB_DEFAULT_HINT;
+      if (!wasOpen) {
+        this._calibOpenedOverPause = Boolean(this.el.pauseModal?.classList.contains("open"));
+        if (document.activeElement) this._focusStack.push(document.activeElement);
       }
+      this._syncCalibrationAudioUi();
       document.body.classList.add("show-cursor");
-      this.el.calibPulse?.focus?.();
+      this._syncModalIsolation();
+      if (this.isMuted && this.el.calibUnmuteBtn && !this.el.calibUnmuteBtn.hidden) {
+        this.el.calibUnmuteBtn.focus?.();
+      } else {
+        this.el.calibPulse?.focus?.();
+      }
     } else {
       if (this.el.calibPulse) {
         this.el.calibPulse.style.transform = "scale(1)";
         this.el.calibPulse.style.borderColor = "";
       }
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
-      if (wasOpen) this._focusStack.pop()?.focus?.();
+      this._syncModalIsolation();
+      if (wasOpen) {
+        if (this.el.pauseModal?.classList.contains("open")) {
+          if (this._calibOpenedOverPause) {
+            this._focusStack.pop()?.focus?.();
+          } else {
+            document.getElementById("pauseResumeBtn")?.focus?.();
+          }
+        } else {
+          this._focusStack.pop()?.focus?.();
+        }
+      }
+      this._calibOpenedOverPause = false;
     }
-    this._syncModalIsolation();
     this.onCalibrationToggle?.(this.isCalibrating);
   }
 
@@ -603,14 +647,19 @@ export class HudController {
       this.el.pauseBtn.setAttribute("aria-pressed", String(isPaused));
     }
     if (isPaused) {
-      if (!wasOpen && document.activeElement) this._focusStack.push(document.activeElement);
+      if (!this.isCalibrating && !wasOpen && document.activeElement) {
+        this._focusStack.push(document.activeElement);
+      }
       document.body.classList.add("show-cursor");
-      document.getElementById("pauseResumeBtn")?.focus?.();
+      this._syncModalIsolation();
+      if (!this.isCalibrating) {
+        document.getElementById("pauseResumeBtn")?.focus?.();
+      }
     } else {
       if (!this.hasOpenModal()) document.body.classList.remove("show-cursor");
-      if (wasOpen) this._focusStack.pop()?.focus?.();
+      this._syncModalIsolation();
+      if (wasOpen && !this.isCalibrating) this._focusStack.pop()?.focus?.();
     }
-    this._syncModalIsolation();
   }
 
   onRunStarted(modeId) {
@@ -619,6 +668,7 @@ export class HudController {
     this.el.actBanner?.classList.remove("show");
     document.body.classList.remove("show-cursor");
     this._focusStack.length = 0;
+    this._calibOpenedOverPause = false;
     this.el.creditsBox?.classList.remove("open");
     document.getElementById("creditsBtn")?.setAttribute("aria-expanded", "false");
     this.el.titleOverlay.classList.add("hidden");
