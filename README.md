@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.34.0 — 肉鴿 3 選 1 流派聯動即時預告 × 60Hz 零 GC 位元遮罩快取 × 護眼色票收尾
+- **肉鴿 3 選 1 卡片即時聯動預告（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`、`src/main.js`、`src/platform/hud.js`、`styles/main.css`）**：針對 `v1.33.0` 擴充至 12 遺物／6 組流派聯動後選卡需死背配對的痛點，新增純函式 `getReadySynergyPreviews()`；依奧卡姆剃刀僅在「選下即立刻完成聯動」時，於該強化卡渲染單行靜態徽章（`★ 聯動：聯動名`）與清晰讀屏 `aria-label`（零動畫、零未湊對劇透文字牆、零新 HUD 按鈕），並補齊 `.relic-card` `min-height: 44px`、`min-width: 0`、`overflow-wrap: anywhere` 與 `body.comfort-mode` 柔金覆寫，兼顧 320px 窄螢幕可讀性與全齡構築爽感。
+- **消除 60Hz 熱路徑重複 `filter()`／閉包配置（`src/core/rules/roguelite-mode.js`、`src/core/rules/rhythm-mode.js`、`src/core/simulation.js`）**：為肉鴿 12 遺物導入每局實例隔離的 12-bit 位元遮罩快取（`syncSynergyCache`），使 `getActiveSynergies()` 與 `getHudSummary()` 於 60Hz 穩態回傳同一凍結陣列且零配置；同步將 `sim.hasRelic()` 改為無閉包 `for` 迴圈、`rhythm-mode.js` 空清單改為 `EMPTY_LIST` 凍結單例，並補齊 `hud.js` 校準重拍與通關標題的護眼 `#FFD166` 映射。
+- **無頭驗證擴充（33/33）**：新增 `scripts/verify-v134.mjs`（Suite 33a–33f），覆蓋單一／雙重聯動預告、已啟動聯動不重複誤標、非肉鴿模式零污染、60Hz 穩態零 `filter()` 參考一致性、Mock DOM `.relic-card` 徽章／`aria-label`／護眼色票、320px CSS 契約，以及 `v1.34.0` 快取與版本同步。
+
 ### v1.33.0 — 玩法與關卡大進化：真・音遊譜面音符 × 真・肉鴿 12 遺物／6 聯動／異變詞綴 × 關卡波次升級
 - **音遊大師（`RHYTHM`）升級真實 132 BPM 譜面音符與五聲音階演奏（`src/core/rules/rhythm-mode.js`、`src/audio/sound-clock.js`、`src/render/canvas-renderer.js`）**：不再只是把街機判定縮窄，現於第一關、第二關、頭目戰依 132 BPM 漸進生成世界空間譜面音符（`rhythmNotes`），搭配 osu! 風格 2 拍收束縮環（Approach Circle）與相鄰音符引導虛線；在縮環貼合靶心瞬間踩拍擊中會演奏 132 Hz 諧波五聲音階旋律（`playRhythmNote`）並直接重創節點／頭目，漏拍過期則明確判定 `MISS` 斷連，讓音遊模式具備真正的讀譜、連段與演奏爽感。
 - **輪迴肉鴿（`ROGUELITE`）擴充至 12 種質變能力 × 6 組流派聯動 × 5 種每幕異變場域（`src/core/rules/roguelite-mode.js`、`src/render/canvas-renderer.js`）**：遺物池翻倍新增 6 種大幅改變場上打法的質變遺物——`⚡電弧鏈`（連鎖閃電）、`🌀黑洞井`（超廣域減速奇點）、`⏳慢時鐘`（高能子彈時間）、`💎稜鏡裂`（彈幕轉貫穿稜鏡）、`🔥超頻心`（殘血雙倍狂暴）與`💣軌道雷`（重拍自動埋雷清彈），並新增 `雷暴反應爐`、`事件視界`、`稜鏡雷海` 3 組流派聯動；每進入新關卡自動擲骰 1 項場域異變詞綴（`引力脈動`、`超頻彈雨`、`高能場域`、`黃金餘燼`、`鏡面彈壁`），讓每一輪構築與關卡節奏皆不重複。
