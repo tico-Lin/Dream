@@ -1,6 +1,6 @@
 {
   "name": "dream-heresy132",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "private": true,
   "type": "module",
   "description": "Dream (HERESY-132) — 132 BPM zero-dependency pure ESM physics rhythm arcade for Web, Mobile PWA, and Desktop Tauri.",

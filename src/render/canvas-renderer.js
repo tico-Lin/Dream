@@ -11,6 +11,9 @@ import {
   SHARD_IMPACT_SPEED,
   BOSS_P2_SHIELD_MAX,
   BOSS_SHIELD_R,
+  CUE_TOP_SAFE_Y,
+  CUE_BOTTOM_SAFE_Y,
+  CUE_FLIP_HYSTERESIS_PX,
 } from "../core/constants.js";
 import { getComfortScales, resolveComfortColor } from "../platform/comfort.js";
 
@@ -42,6 +45,46 @@ export function computeBossShieldRatio(shield, maxShield = BOSS_P2_SHIELD_MAX) {
   return Math.min(1, Math.max(0, shield / maxShield));
 }
 
+/**
+ * Pure zero-GC overload cue placement with top-edge auto-flip and hysteresis deadband.
+ * Prevents the "放開洩壓！" cue from colliding with the top HUD or the player's finger/ring,
+ * while preventing 30-60Hz flip-flop flicker when hovering near the top safe boundary.
+ */
+export function computeOverloadCuePlacement(
+  mx,
+  my,
+  width,
+  height,
+  cueOffset,
+  wasFlippedBelow = false,
+  out = null
+) {
+  const res = out || { x: 0, y: 0, flippedBelow: false };
+  const safeW = Number.isFinite(width) && width > 0 ? width : 320;
+  const safeH = Number.isFinite(height) && height > 0 ? height : 568;
+  const safeMx = Number.isFinite(mx) ? mx : safeW * 0.5;
+  const safeMy = Number.isFinite(my) ? my : safeH * 0.5;
+  const safeOff = Number.isFinite(cueOffset) && cueOffset > 0 ? cueOffset : 33;
+
+  const maxX = Math.max(48, safeW - 48);
+  const maxY = Math.max(CUE_TOP_SAFE_Y, safeH - CUE_BOTTOM_SAFE_Y);
+  const aboveY = safeMy - safeOff;
+
+  let flippedBelow = Boolean(wasFlippedBelow);
+  if (!flippedBelow) {
+    if (aboveY < CUE_TOP_SAFE_Y) flippedBelow = true;
+  } else {
+    if (aboveY >= CUE_TOP_SAFE_Y + CUE_FLIP_HYSTERESIS_PX) flippedBelow = false;
+  }
+
+  // Canvas alphabetic text draws ~12px upward from baseline y; +12 preserves matching clearance below the halo.
+  const rawY = flippedBelow ? safeMy + safeOff + 12 : aboveY;
+  res.x = Math.max(48, Math.min(maxX, safeMx));
+  res.y = Math.max(CUE_TOP_SAFE_Y, Math.min(maxY, rawY));
+  res.flippedBelow = flippedBelow;
+  return res;
+}
+
 export class CanvasRenderer {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -56,6 +99,7 @@ export class CanvasRenderer {
     this.comfortMode = false;
     this._comfort = getComfortScales(false);
     this.touchInput = false;
+    this._cuePlacement = { x: 0, y: 0, flippedBelow: false };
     this._devourAnchors = [
       { x: 0, y: 0 },
       { x: 0, y: 0 },
@@ -651,9 +695,18 @@ export class CanvasRenderer {
         ctx.font = "bold 12px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.fillStyle = pal.dangerCue;
-        const cueX = Math.max(48, Math.min(W - 48, sim.mx));
-        const cueY = Math.max(64, sim.my - cueOffset);
-        ctx.fillText("放開洩壓！", cueX, cueY);
+        const cuePos = computeOverloadCuePlacement(
+          sim.mx,
+          sim.my,
+          W,
+          H,
+          cueOffset,
+          this._cuePlacement.flippedBelow,
+          this._cuePlacement
+        );
+        ctx.fillText("放開洩壓！", cuePos.x, cuePos.y);
+      } else {
+        this._cuePlacement.flippedBelow = false;
       }
       ctx.restore();
 

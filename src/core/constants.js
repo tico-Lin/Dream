@@ -15,6 +15,14 @@ export const SHARD_BOSS_HIT_R = 76;
 export const BOSS_BODY_HIT_R = 58;
 export const BOSS_P2_SHIELD_MAX = 260;
 export const BOSS_SHIELD_R = 76;
+export const SHARD_W = 96;
+export const SHARD_H = 34;
+export const SHARD_MARGIN_X = SHARD_W * 0.5 + 6; // 54px (48px half-width + 6px margin, zero clip on 320px phones)
+export const SHARD_TOP_SAFE_Y = 64; // aligned with top HUD safe floor
+export const SHARD_BOTTOM_SAFE_Y = 24; // 17px half-height + 7px margin
+export const CUE_TOP_SAFE_Y = 64;
+export const CUE_BOTTOM_SAFE_Y = 20;
+export const CUE_FLIP_HYSTERESIS_PX = 24;
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
