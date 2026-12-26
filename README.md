@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.23.0 — 每幀單次 HUD 髒標記合併與增量零 Reflow 渲染（60fps Boss 戰防掉幀）
+- **消除頭目戰單幀數十次 DOM 重建與強制同步排版（`src/main.js`、`src/platform/hud.js`）**：修正先前 132 顆高速粒子連續撞擊頭目時，`damageBoss()` 同步發射 `hud_dirty` 導致單幀內重複呼叫數十次 `renderFull()`、清空重建所有愛心與遺物 DOM 並緊接執行 `getBoundingClientRect()` 造成強制同步排版（FSL）的行動端掉幀瓶頸。現改於 `main.js` 以布林髒標記合併為**每幀 `requestAnimationFrame` 最多執行 1 次**，並於 `HudController.renderFull()` 導入純量 Diff 快取（僅在血量上限、遺物組合或頭目顯示狀態結構改變時才觸發 `syncTopStackOffsets()`，生命變動改為原地更新既有節點）。
+- **頭目血條升級 GPU Compositor `scaleX()` 縮放（`src/platform/hud.js`、`styles/main.css`）**：導出純函式 `computeBossHpRatio(hp, maxHp)` 並將 `.boss-fill` 由會觸發 Layout/Paint 的 `style.width` 改為 `transform: scaleX(...)`（搭配 `transform-origin: left center` 與 `will-change: transform`，並沿用護眼模式與 `prefers-reduced-motion` 無過渡規則），在激戰期保持穩定 60fps 與 132 BPM 精準節拍手感。
+- **無頭驗證擴充（22/22）**：於 `scripts/verify-sim.mjs` 新增第 22 套驗證，涵蓋 `computeBossHpRatio()` 邊界防呆、Mock DOM 模擬頭目戰連擊 30 次零多餘愛心重建與零 FSL（`getBoundingClientRect()` 呼叫增量為 0）斷言，以及 `main.js` / `main.css` / `sw.js` / `package.json` 靜態契約，同步更新快取版本至 `v1.23.0`。
+
 ### v1.22.0 — 響應式零重疊 HUD 頂部堆疊與窄屏防裁切（零新介面清晰化）
 - **消除頭目戰頂部 HUD × 頭目血條 × 幻覺神諭固定座標撞車（`styles/main.css`、`src/platform/hud.js`）**：修正先前 `.boss-bar-wrap`（`top: 60px`）與 `.hallucination-oracle`（`top: 96px`）寫死縱向座標，在 320–414px 窄螢幕手機或桌機持有遺物／協同標籤導致 `.hud-cluster` 換行時直接互壓遮擋愛心與血條的硬傷。導入 CSS 單一真理來源變數（`--boss-bar-top`／`--oracle-top`）與純算術偏移函式 `computeTopStackOffsets()`，僅於低頻版面事件（開局、`renderFull()`、`resize`）差值同步寫入（0 負擔於 60Hz 熱路徑），確保任何視窗寬度與系統縮放倍率下皆保有 `>= 8px` 清晰間距。
 - **行動端窄屏觸控按鈕折行與底部連拍防硬裁切（`styles/main.css`）**：在 `<= 640px` 螢幕下開放 `.safe-controls` 自然折行對齊（完整保留每顆按鈕 `>= 44×44px` WCAG 觸控熱區），並修正 `.hud-bottom` Flex 容器裁切行為——鎖定 `#stageLabel` 與 `#streakLabel` 不可壓縮（`flex-shrink: 0`），讓中央提示優先省略號收合，並在 `<= 420px` 窄屏自動收起冗長觸控提示以完整保住連拍數與準度百分比。

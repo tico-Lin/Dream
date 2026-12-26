@@ -26,6 +26,16 @@ export function computeTopStackOffsets(hudTopBottom, bossBarHeight = 0, safeTop 
 }
 
 /**
+ * Pure, zero-dependency Boss HP ratio calculator for compositor-only scaleX() bar updates.
+ */
+export function computeBossHpRatio(hp, maxHp) {
+  const h = Number(hp);
+  const m = Number(maxHp);
+  if (!Number.isFinite(m) || m <= 0 || !Number.isFinite(h) || h <= 0) return 0;
+  return Math.min(1, h / m);
+}
+
+/**
  * Outlier-resistant A/V latency estimator (pure, zero-dependency):
  * drops extreme accidental taps (|ms| > 180), uses median for <4 samples
  * and trimmed mean (dropping min & max) for >=4 samples.
@@ -201,6 +211,15 @@ export class HudController {
     this._focusStack = [];
     this._lastBossTop = -1;
     this._lastOracleTop = -1;
+    this._lastHp = -1;
+    this._lastMaxHp = -1;
+    this._lastRelicKey = null;
+    this._lastBossActive = false;
+    this._lastBossPhase = -1;
+    this._lastBossLoop = -1;
+    this._lastBossHp = -1;
+    this._lastBossMaxHp = -1;
+    this._stackDirty = true;
     this.isCalibrating = false;
 
     this._renderModePills();
@@ -483,7 +502,9 @@ export class HudController {
       this.el.debtBtn.style.display = modeId === "hallucination" ? "inline-flex" : "none";
     }
     this.clearHallucinationUI();
+    this._stackDirty = true;
     this.syncTopStackOffsets();
+    this._stackDirty = false;
   }
 
   showTitleOverlay() {
@@ -502,7 +523,9 @@ export class HudController {
     this.setCalibrationOpen(false);
     document.body.classList.add("show-cursor");
     this.clearHallucinationUI();
+    this._stackDirty = true;
     this.syncTopStackOffsets();
+    this._stackDirty = false;
   }
 
   clearHallucinationUI() {
@@ -653,51 +676,108 @@ export class HudController {
   }
 
   renderFull(sim) {
-    this.el.heartsWrap.innerHTML = "";
-    this.el.heartsWrap.setAttribute("aria-label", `剩餘生命 ${sim.hp} / ${sim.maxHp}`);
-    for (let i = 0; i < sim.maxHp; i++) {
-      const sp = document.createElement("span");
-      sp.className = "heart" + (i >= sim.hp ? " empty" : "");
-      sp.setAttribute("aria-hidden", "true");
-      sp.textContent = i >= sim.hp ? "♡" : "♥";
-      this.el.heartsWrap.appendChild(sp);
+    if (this.el.heartsWrap && (sim.hp !== this._lastHp || sim.maxHp !== this._lastMaxHp)) {
+      const needRebuild = sim.maxHp !== this._lastMaxHp || !this.el.heartsWrap.children || this.el.heartsWrap.children.length !== sim.maxHp;
+      this._lastHp = sim.hp;
+      this._lastMaxHp = sim.maxHp;
+      this.el.heartsWrap.setAttribute("aria-label", `剩餘生命 ${sim.hp} / ${sim.maxHp}`);
+      if (needRebuild) {
+        this.el.heartsWrap.innerHTML = "";
+        for (let i = 0; i < sim.maxHp; i++) {
+          const sp = document.createElement("span");
+          sp.className = "heart" + (i >= sim.hp ? " empty" : "");
+          sp.setAttribute("aria-hidden", "true");
+          sp.textContent = i >= sim.hp ? "♡" : "♥";
+          this.el.heartsWrap.appendChild(sp);
+        }
+        this._stackDirty = true;
+      } else {
+        for (let i = 0; i < sim.maxHp; i++) {
+          const sp = this.el.heartsWrap.children[i];
+          const empty = i >= sim.hp;
+          sp.className = empty ? "heart empty" : "heart";
+          sp.textContent = empty ? "♡" : "♥";
+        }
+      }
     }
 
     this.updateLiveScore(sim);
 
-    const synergies = sim.getActiveSynergies();
-    if (sim.relics.length > 0 || synergies.length > 0) {
-      this.el.hudRelics.style.display = "flex";
-      const relicHtml = sim.relics.map((r) => `<span class="relic-slot">${r.tag}</span>`).join("");
-      const synHtml = synergies
-        .map((s) => `<span class="relic-slot synergy-slot">★${s.name}</span>`)
-        .join("");
-      this.el.hudRelics.innerHTML = relicHtml + synHtml;
-    } else {
-      this.el.hudRelics.style.display = "none";
-    }
-
-    if (sim.boss.active) {
-      this.el.bossBarWrap.classList.add("show");
-      const pLabel =
-        sim.boss.phase === 1
-          ? "第一階段"
-          : sim.boss.phase === 2
-          ? "第二階段"
-          : "最終階段";
-      const loopSuffix = sim.loopCount > 1 ? ` · 第 ${sim.loopCount} 輪` : "";
-      this.el.bossName.textContent = `頭目戰 · ${pLabel}${loopSuffix}`;
-      const curHp = Math.max(0, Math.ceil(sim.boss.hp));
-      this.el.bossHpText.textContent = `${curHp} / ${sim.boss.maxHp}`;
-      this.el.bossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
-      if (this.el.bossTrack) {
-        this.el.bossTrack.setAttribute("aria-valuemax", String(sim.boss.maxHp));
-        this.el.bossTrack.setAttribute("aria-valuenow", String(curHp));
+    if (this.el.hudRelics) {
+      const synergies = sim.getActiveSynergies();
+      let relicKey = "";
+      for (let i = 0; i < sim.relics.length; i++) {
+        relicKey += (i > 0 ? "|" : "") + sim.relics[i].tag;
       }
-    } else {
-      this.el.bossBarWrap.classList.remove("show");
+      if (synergies.length > 0) {
+        relicKey += "#";
+        for (let i = 0; i < synergies.length; i++) {
+          relicKey += (i > 0 ? "|" : "") + synergies[i].name;
+        }
+      }
+      if (relicKey !== this._lastRelicKey) {
+        this._lastRelicKey = relicKey;
+        if (sim.relics.length > 0 || synergies.length > 0) {
+          this.el.hudRelics.style.display = "flex";
+          let html = "";
+          for (let i = 0; i < sim.relics.length; i++) {
+            html += `<span class="relic-slot">${sim.relics[i].tag}</span>`;
+          }
+          for (let i = 0; i < synergies.length; i++) {
+            html += `<span class="relic-slot synergy-slot">★${synergies[i].name}</span>`;
+          }
+          this.el.hudRelics.innerHTML = html;
+        } else {
+          this.el.hudRelics.style.display = "none";
+          this.el.hudRelics.innerHTML = "";
+        }
+        this._stackDirty = true;
+      }
     }
 
-    this.syncTopStackOffsets();
+    const bossActive = Boolean(sim.boss.active);
+    if (bossActive !== this._lastBossActive) {
+      this._lastBossActive = bossActive;
+      this.el.bossBarWrap?.classList.toggle("show", bossActive);
+      this._stackDirty = true;
+    }
+
+    if (bossActive) {
+      if (sim.boss.phase !== this._lastBossPhase || sim.loopCount !== this._lastBossLoop) {
+        this._lastBossPhase = sim.boss.phase;
+        this._lastBossLoop = sim.loopCount;
+        const pLabel =
+          sim.boss.phase === 1
+            ? "第一階段"
+            : sim.boss.phase === 2
+            ? "第二階段"
+            : "最終階段";
+        const loopSuffix = sim.loopCount > 1 ? ` · 第 ${sim.loopCount} 輪` : "";
+        if (this.el.bossName) {
+          this.el.bossName.textContent = `頭目戰 · ${pLabel}${loopSuffix}`;
+        }
+      }
+      const curHp = Math.max(0, Math.ceil(sim.boss.hp));
+      if (curHp !== this._lastBossHp || sim.boss.maxHp !== this._lastBossMaxHp) {
+        this._lastBossHp = curHp;
+        this._lastBossMaxHp = sim.boss.maxHp;
+        if (this.el.bossHpText) {
+          this.el.bossHpText.textContent = `${curHp} / ${sim.boss.maxHp}`;
+        }
+        if (this.el.bossFill) {
+          const ratio = computeBossHpRatio(sim.boss.hp, sim.boss.maxHp);
+          this.el.bossFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        }
+        if (this.el.bossTrack) {
+          this.el.bossTrack.setAttribute("aria-valuemax", String(sim.boss.maxHp));
+          this.el.bossTrack.setAttribute("aria-valuenow", String(curHp));
+        }
+      }
+    }
+
+    if (this._stackDirty) {
+      this._stackDirty = false;
+      this.syncTopStackOffsets();
+    }
   }
 }
