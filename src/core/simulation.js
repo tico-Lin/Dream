@@ -261,7 +261,11 @@ export class GameSimulation {
   }
 
   hasRelic(id) {
-    return this.relics.some((r) => r.id === id);
+    const list = this.relics;
+    for (let i = 0, len = list.length; i < len; i++) {
+      if (list[i].id === id) return true;
+    }
+    return false;
   }
 
   getPhysicsParams() {
@@ -633,10 +637,19 @@ export class GameSimulation {
       return;
     }
 
+    const hasPreview = typeof this.rules.getSynergyPreview === "function";
+    const synergyPreviews = hasPreview ? Object.create(null) : null;
+    if (hasPreview) {
+      for (let i = 0; i < options.length; i++) {
+        synergyPreviews[options[i].id] = this.rules.getSynergyPreview(this, options[i].id);
+      }
+    }
+
     this.emit("relic_draft", {
       options,
       nextState,
       modeId: this.rules.id,
+      synergyPreviews,
     });
   }
 
