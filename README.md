@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.27.0 — Boss P2 護盾物理／視覺 SSOT 對齊與殘量弧線進度（零新介面因果清晰化）
+- **消除頭目二階段 18px 穿盾無傷假象（`src/core/constants.js`、`src/core/simulation.js`）**：修正先前粒子撞擊頭目判定半徑寫死 `< 58px`，卻在渲染層於 `76px` 繪製青色護盾環導致粒子穿過護盾卻零碰撞的物理／視覺失真。現抽出單一真理來源常數 `BOSS_BODY_HIT_R = 58`、`BOSS_P2_SHIELD_MAX = 260`、`BOSS_SHIELD_R = 76` 與 `sim.getBossHitRadius()`，**僅在 Boss P2 護盾啟用期間**以 `76px` 精準攔截高速粒子（P1、P2 破盾後與 P3 維持 `58px` 本體判定，絕不偷改全階段難度），並於撞盾瞬間發射零 GC 青色碎屑回饋（無高頻頻閃）。
+- **護盾殘量弧線進度與護眼色域（`src/render/canvas-renderer.js`）**：導出純函式 `computeBossShieldRatio(shield, maxShield)`（嚴格防禦 `NaN`／`0`／超額溢出），將原先永遠滿圈的 360° 靜態護盾改為「低透明底軌＋按剩餘比例縮減的青色進度弧」（護眼模式自動柔和為 `#4ECDC4`），讓小朋友、長輩與硬核玩家一眼看清每次甩擊粒子的破盾進度。
+- **無頭驗證擴充（26/26）**：新增 `scripts/verify-v127.mjs`（並同步通過本地 26 套全檢），實測 `68px` 舊盲區撞盾扣血與碎屑回饋、P1／無盾狀態 `68px` 不誤觸本體、護盾擊破後即時切回 `58px`、Mock Canvas2D 100%／50%／超額／`NaN` 護盾弧線幾何與護眼色域斷言，同步更新 `sw.js` 快取與 `package.json` 至 `v1.27.0`。
+
 ### v1.26.0 — 音訊引擎例外容錯、聲部零洩漏防靜音與藍牙／iOS 時鐘重錨（單檔核心地基加固）
 - **杜絕 WebAudio 異常洩漏導致整場永久靜音（`src/audio/sound-clock.js`）**：修正先前全部 10 個發聲函式在 `osc.start()` 前先遞增 `activeVoices++`、僅依賴 `onended` 遞減的隱患——一旦在行動端切換背景、藍牙切軌或 WebView 受限下拋出 `InvalidStateError`，累計 8 次就會撞上 `maxVoices = 8` 造成永久無聲。現導入共用 `_playSimpleTone()`、`safeDisconnect()`／`safeStop()` 與冪等 `released` 守衛，確保任一節點（含 `playPerfectBlast()` 共用濾波器與 `playUiTear()` 雙振盪器）拋錯當下立即回滾 `activeVoices` 並釋放節點，且 `unlock()` 建圖包覆 `try/catch` 並支援 `closed` 狀態自動重建。
 - **藍牙／iOS 中斷 `statechange` 與異常漂移自動重錨（`src/audio/sound-clock.js`）**：註冊預綁定零 GC 的 `statechange` 監聽器（相容 `onstatechange` 回退），於 `interrupted`／`closed` 時即時重置 `clockOff`、清空殘留 `activeVoices` 並重設 iOS 暖機旗標；同時於 `now()` 補上 `Number.isFinite(ctx.currentTime)` 守衛與 `> 0.25s` 漂移／停滯自動重錨（`CLOCK_REANCHOR_DRIFT_SEC`），並於取消靜音時安全嘗試喚醒中斷中的音訊上下文，保護 132 BPM 音畫長期不脫軌。
