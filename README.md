@@ -67,6 +67,10 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.31.0 — 全裝置判定浮字防指腹遮擋與頂端自動翻轉（零新介面清晰化）
+- **消除行動端判定浮字被能量環與拇指遮擋痛點（`src/core/constants.js`、`src/core/simulation.js`、`src/main.js`）**：修正先前 `PERFECT!`、`★ 重拍 PERFECT!`、`GOOD`、`✓ 安全洩壓` 與 `◀ 太早 / 太晚 ▶` 等核心判定浮字寫死在 `my - 20～28`，在手機觸控模式（外環半徑 `rArcRadius = 33px`）下直接壓在能量弧與指腹正下方、且靠近頂部 HUD 時硬夾在 `y = 56` 與游標重疊的問題。現抽出零 GC 純函式 `computeBlastFloatY()`（`BLAST_FLOAT_OFFSET_DESKTOP = 26`／`BLAST_FLOAT_OFFSET_TOUCH = 56`），並於 `main.js` 同步 `sim.setTouchMode(isTouch)`：手機端自動外推至指腹與能量弧之外，靠近頂端安全線（`CUE_TOP_SAFE_Y = 64`）時自動翻轉至游標下方，同幀的 `⚡ 反擊 ×N` 與 `太遠了！靠近頭目再彈反` 亦錯開 `22px` 零重疊，讓小朋友、長輩與硬核玩家每一拍都能清楚讀出早／晚節奏回饋。
+- **無頭驗證擴充（30/30）**：新增 `scripts/verify-v131.mjs`（Suite 30a–30e），驗證 `computeBlastFloatY()` 桌機／觸控安全淨距、頂端自動翻轉與 `NaN`／320px 窄屏防呆、`GameSimulation` 四種判定與反擊副浮字零重疊、`main.js` 觸控模式接線，以及 `sw.js`／`package.json`／`README.md` 版本同步至 `v1.31.0`。
+
 ### v1.30.0 — 全齡個人最佳即時回饋、最高連拍與模式結算成長指標（零新介面黏著度閉環）
 - **局中突破個人最佳即時回饋（`src/core/simulation.js`、`src/main.js`）**：開局時由 `loadPersonalBests()` 帶入該模式既有最佳分數 `prevBestScore`；當已有紀錄（`prevBestScore > 0`）且本局分數首次超越時，於頂部安全區下方（`y >= 84`）觸發嚴格僅此一次的護眼暖金浮字 `★ 突破個人紀錄！`（`#FFD166`）與輕柔單聲部 `safetyVent` 提示音（零粒子、零震動、零音軌超標），首局玩家不受干擾。
 - **全模式最高連拍與結算成長指標（`src/core/simulation.js`、`src/platform/hud.js`）**：追蹤全模式峰值連拍 `maxStreak`，並在 `finishGame()` 一併送出原本已算好卻未接入結算畫面的節奏評級 `rhythmRank`／平均誤差 `avgAbsMs`（`Rhythm`）與破防次數 `breaksLanded`（`Hallucination`）。透過純函式 `formatEndScreenGrowth()` 直接復用既有 `#endQuote` 與 `#endSeed` 呈現破紀錄增幅（`+N 分`）、差 `<= 15%` 破紀錄的「再試一次」鼓勵語與模式成長指標，零新增 DOM 節點與按鈕。
