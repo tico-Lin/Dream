@@ -14,12 +14,18 @@ import {
   CUE_TOP_SAFE_Y,
   CUE_BOTTOM_SAFE_Y,
   CUE_FLIP_HYSTERESIS_PX,
+  CURSOR_TICK_INSET,
+  CURSOR_TICK_OUT_DOWNBEAT,
+  CURSOR_TICK_OUT_BEAT,
   computeBossParryLabelY,
   computeDevourAnchorCoords,
+  computeDownbeatRingState,
 } from "../core/constants.js";
 import { getComfortScales, resolveComfortColor } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
+const BAR_TICK_COS = Object.freeze([0, 1, 0, -1]);
+const BAR_TICK_SIN = Object.freeze([-1, 0, 1, 0]);
 const TARGET_DASH = [4, 4];
 const DEVOUR_DASH = [8, 6];
 const SHARD_DASH = [6, 5];
@@ -103,6 +109,7 @@ export class CanvasRenderer {
     this._comfort = getComfortScales(false);
     this.touchInput = false;
     this._cuePlacement = { x: 0, y: 0, flippedBelow: false };
+    this._downbeatRingState = { targetBeatInBar: 0, isTargetDownbeat: false, anticipatingDownbeat: false };
     this._devourAnchors = [
       { x: 0, y: 0 },
       { x: 0, y: 0 },
@@ -778,25 +785,50 @@ export class CanvasRenderer {
       const inPerfect = bp.distSec <= perfectWin;
       const lockColor = pal.core;
 
-      // Fixed dashed sweet-spot landing ring at ringMin (+ v1.17 crisp inPerfect lock glow)
+      // v1.10/v1.13/v1.36 Zero-pop beat ring + ~400ms Beat-1 downbeat anticipation + foveal 4/4 micro-ticks
+      const postPerfectFrac = Math.min(0.45, perfectWin / BEAT_S);
+      const dbRing = computeDownbeatRingState(bp.beatInBar, bp.frac, postPerfectFrac, this._downbeatRingState);
+      const downbeatGold = resolveComfortColor("#FFD166", soft);
+
+      // Fixed dashed sweet-spot landing ring at ringMin (+ v1.17 lock glow + v1.36 Beat-1 anticipation)
       ctx.save();
       if (inPerfect) {
-        ctx.fillStyle = isDownbeat ? "rgba(255, 209, 102, 0.24)" : pal.cyanFill;
+        ctx.fillStyle = isDownbeat
+          ? (soft ? "rgba(255, 232, 163, 0.16)" : "rgba(255, 209, 102, 0.24)")
+          : pal.cyanFill;
         ctx.beginPath();
         ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.setLineDash(TARGET_DASH);
-      ctx.strokeStyle = inPerfect ? (isDownbeat ? resolveComfortColor("#FFD166", soft) : lockColor) : pal.cyanRing;
-      ctx.lineWidth = inPerfect ? 2.4 : 1.2;
+      ctx.strokeStyle = inPerfect
+        ? (isDownbeat ? downbeatGold : lockColor)
+        : dbRing.anticipatingDownbeat
+        ? downbeatGold
+        : pal.cyanRing;
+      ctx.lineWidth = inPerfect ? 2.4 : dbRing.anticipatingDownbeat ? 1.8 : 1.2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash(EMPTY_DASH);
+
+      // v1.36 Foveal 4/4 beat micro-ticks around ringMin (zero trig, clears core & R-as-Ammo arc)
+      const tickInnerR = ringMin - CURSOR_TICK_INSET;
+      for (let t = 0; t < 4; t++) {
+        const isActiveTick = t === dbRing.targetBeatInBar;
+        const tickOuterR = ringMin + (t === 0 ? CURSOR_TICK_OUT_DOWNBEAT : CURSOR_TICK_OUT_BEAT);
+        const cx = BAR_TICK_COS[t];
+        const cy = BAR_TICK_SIN[t];
+        ctx.globalAlpha = isActiveTick ? 0.95 : t === 0 ? (soft ? 0.5 : 0.6) : (soft ? 0.35 : 0.45);
+        ctx.strokeStyle = t === 0 ? downbeatGold : isActiveTick ? lockColor : pal.cyanRing;
+        ctx.lineWidth = isActiveTick ? (t === 0 ? 2.2 : 1.8) : 1.2;
+        ctx.beginPath();
+        ctx.moveTo(sim.mx + cx * tickInnerR, sim.my + cy * tickInnerR);
+        ctx.lineTo(sim.mx + cx * tickOuterR, sim.my + cy * tickOuterR);
+        ctx.stroke();
+      }
       ctx.restore();
 
-      // v1.10/v1.13 Zero-pop beat ring: pin through post-beat Perfect window, then fade in smoothly on reset
-      const postPerfectFrac = Math.min(0.45, perfectWin / BEAT_S);
       let ringR = ringMin;
       let ringAlpha = 1;
       if (bp.frac > postPerfectFrac) {
@@ -804,9 +836,10 @@ export class CanvasRenderer {
         ringR = ringMin + (1 - ringT) * ringSpan;
         ringAlpha = ringT < 0.16 ? ringT / 0.16 : 1;
       }
+      const ringGold = dbRing.isTargetDownbeat;
       ctx.globalAlpha = ringAlpha;
-      ctx.strokeStyle = inPerfect ? lockColor : pal.cyan;
-      ctx.lineWidth = inPerfect ? 3 : 1.8;
+      ctx.strokeStyle = ringGold ? downbeatGold : inPerfect ? lockColor : pal.cyan;
+      ctx.lineWidth = inPerfect ? (ringGold ? 3.4 : 3) : ringGold ? (soft ? 2.2 : 2.5) : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
       ctx.stroke();

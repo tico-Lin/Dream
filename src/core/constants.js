@@ -103,6 +103,31 @@ export function resolveNonOverlappingFloatY(
  * Pure, zero-GC Y-coordinate for the world-space Boss double-parry countdown label.
  * Clears the stacked compact mobile boss bar (108px on <=640px screens) as well as desktop HUD.
  */
+export const CURSOR_TICK_INSET = 1;
+export const CURSOR_TICK_OUT_DOWNBEAT = 3.5;
+export const CURSOR_TICK_OUT_BEAT = 2.2;
+
+/**
+ * Pure zero-GC 4/4 downbeat anticipation state for the cursor metronome ring (v1.36.0).
+ * Tracks which beat in the 4/4 bar the shrinking approach ring is currently landing on:
+ * - While frac <= postPerfectFrac, the ring is locked on beatInBar (e.g. Beat 1 lock hold).
+ * - Once frac > postPerfectFrac, the ring shrinks toward (beatInBar + 1) & 3, giving
+ *   ~400ms of golden visual lead time before Beat 1 (1.25x heavy beat) arrives.
+ */
+export function computeDownbeatRingState(beatInBar, frac, postPerfectFrac = 0.12, out = null) {
+  const b = Number.isFinite(beatInBar) ? (Math.floor(beatInBar) & 3) : 0;
+  const f = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
+  const ppf = Number.isFinite(postPerfectFrac) ? Math.max(0, Math.min(0.45, postPerfectFrac)) : 0.12;
+  const approachingNext = f > ppf;
+  const targetBeatInBar = approachingNext ? ((b + 1) & 3) : b;
+  const isTargetDownbeat = targetBeatInBar === 0;
+  const res = out || { targetBeatInBar: 0, isTargetDownbeat: false, anticipatingDownbeat: false };
+  res.targetBeatInBar = targetBeatInBar;
+  res.isTargetDownbeat = isTargetDownbeat;
+  res.anticipatingDownbeat = approachingNext && isTargetDownbeat;
+  return res;
+}
+
 export function computeBossParryLabelY(bossY, pipDist, width) {
   const safeBy = Number.isFinite(bossY) ? bossY : 360;
   const safePip = Number.isFinite(pipDist) ? pipDist : 80;
