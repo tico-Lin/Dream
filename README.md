@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.26.0 — 音訊引擎例外容錯、聲部零洩漏防靜音與藍牙／iOS 時鐘重錨（單檔核心地基加固）
+- **杜絕 WebAudio 異常洩漏導致整場永久靜音（`src/audio/sound-clock.js`）**：修正先前全部 10 個發聲函式在 `osc.start()` 前先遞增 `activeVoices++`、僅依賴 `onended` 遞減的隱患——一旦在行動端切換背景、藍牙切軌或 WebView 受限下拋出 `InvalidStateError`，累計 8 次就會撞上 `maxVoices = 8` 造成永久無聲。現導入共用 `_playSimpleTone()`、`safeDisconnect()`／`safeStop()` 與冪等 `released` 守衛，確保任一節點（含 `playPerfectBlast()` 共用濾波器與 `playUiTear()` 雙振盪器）拋錯當下立即回滾 `activeVoices` 並釋放節點，且 `unlock()` 建圖包覆 `try/catch` 並支援 `closed` 狀態自動重建。
+- **藍牙／iOS 中斷 `statechange` 與異常漂移自動重錨（`src/audio/sound-clock.js`）**：註冊預綁定零 GC 的 `statechange` 監聽器（相容 `onstatechange` 回退），於 `interrupted`／`closed` 時即時重置 `clockOff`、清空殘留 `activeVoices` 並重設 iOS 暖機旗標；同時於 `now()` 補上 `Number.isFinite(ctx.currentTime)` 守衛與 `> 0.25s` 漂移／停滯自動重錨（`CLOCK_REANCHOR_DRIFT_SEC`），並於取消靜音時安全嘗試喚醒中斷中的音訊上下文，保護 132 BPM 音畫長期不脫軌。
+- **無頭驗證擴充（25/25）**：新增 `scripts/verify-v126.mjs`（並同步通過本地 25 套全檢），實測 `AudioContext` 建構失敗降級、`closed` 自動重建、`osc.start()` 連續拋錯 20 次後 `activeVoices === 0` 且孤兒 `BiquadFilter`／雙振盪器全數斷開、`NaN` `currentTime` 攔截、`statechange` 中斷回復與 `> 0.25s` 漂移重錨，同步更新 `sw.js` 快取與 `package.json` 至 `v1.26.0`。
+
 ### v1.25.0 — 全齡鍵盤焦點陷阱、背景朗讀隔離與彈窗輸入防誤觸（零新介面無障礙強化）
 - **對話框鍵盤焦點陷阱與背景螢幕閱讀器隔離（`src/platform/hud.js`）**：補齊四大 `aria-modal="true"` 對話框（暫停、影音校準、強化 3 選 1、結算）的 WCAG 2.1 契約——導出純函式 `getModalFocusTarget()` 實作 `Tab`／`Shift+Tab` 循環焦點陷阱，開啟對話框時自動對背景畫布、HUD 與標題層套用 `aria-hidden="true"` 與 `inert = true`（關閉後還原）；同步修正開局與返回主選單時的 `_focusStack` 殘留焦點洩漏與製作資訊收合重置，並為 `#calibPulse` 補上 `click (e.detail === 0)` 合成點擊回退，完整支援 VoiceOver、TalkBack 與開關控制校準。
 - **彈窗放開防誤觸爆破與系統組合鍵放行（`src/platform/input.js`）**：修復按住畫布期間開啟彈窗後放開手指／滑鼠（`pointerup`）仍觸發游標瞬移與爆破的邊界漏網，現於彈窗開啟時僅安全解除牽引狀態不觸發爆破；同步於 `keydown` 排除 `Ctrl`／`Meta`／`Alt` 組合鍵，避免攔截桌機 `Ctrl+P`／`Cmd+P` 等系統快捷鍵。
