@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.32.0 — Boss 最終階段吞噬前兆狀態機修復與紅束／碎片座標 SSOT 對齊（零新介面終局因果修復）
+- **修復 Boss P3 吞噬前兆首幀誤觸「護盾全破 · 2× 傷害」的關鍵狀態機漏洞（`src/core/simulation.js`）**：修正先前進入頭目第三階段（`triggerBossPhase3Devour()`）後，在 `0.5s` 吞噬前兆倒數期間尚未生成 `uiShards`（`uiShards.length === 0`），下一幀 `step()` 即因 `aliveCount === 0` 提前將 `boss.vulnerable` 設為 `true` 並誤發「護盾全破 · 2× 傷害」橫幅、直接跳過 4 塊介面碎片破甲機制的問題。現於 `triggerBossPhase3Devour()` 明確重置 `boss.vulnerable = false`，並為 P3 碎片迴圈補上 `!this.boss.devourPending && this.uiShards.length > 0` 守衛，完整還原「0.5s 前兆 → 介面碎裂成 4 塊武器 → 甩回砸破全數碎片 → 核心暴露 2× 爆發」的終局爽感。
+- **統一吞噬紅束錨點與介面碎片生成座標 SSOT（`src/core/constants.js`、`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：抽出零 GC 純函式 `computeDevourAnchorCoords(width, height, out)`，將原先渲染層寫死於 `y = 44` 且未受窄螢幕邊界夾限的 `_devourAnchors` 全面對齊至 `SHARD_TOP_SAFE_Y = 64` 與 `SHARD_MARGIN_X = 54`，消除 0.5 秒吞噬紅束與碎片生成瞬間的 20px 視覺跳變。
+- **無頭驗證擴充（31/31）**：新增 `scripts/verify-v132.mjs`（Suite 31a–31e），實測 `computeDevourAnchorCoords()` 零 GC 預配置復用與 320px/`NaN` 防呆、Boss P3 前兆 29 幀內 `vulnerable === false` 且維持 `0.45×` 裝甲減傷、4 塊碎片全破後才唯一觸發 `vulnerable === true` 與橫幅、Mock Canvas2D 紅束起點與碎片生成 1:1 對齊，以及 `sw.js`／`package.json`／`README.md` 版本同步至 `v1.32.0`。
+
 ### v1.31.0 — 全裝置判定浮字防指腹遮擋與頂端自動翻轉（零新介面清晰化）
 - **消除行動端判定浮字被能量環與拇指遮擋痛點（`src/core/constants.js`、`src/core/simulation.js`、`src/main.js`）**：修正先前 `PERFECT!`、`★ 重拍 PERFECT!`、`GOOD`、`✓ 安全洩壓` 與 `◀ 太早 / 太晚 ▶` 等核心判定浮字寫死在 `my - 20～28`，在手機觸控模式（外環半徑 `rArcRadius = 33px`）下直接壓在能量弧與指腹正下方、且靠近頂部 HUD 時硬夾在 `y = 56` 與游標重疊的問題。現抽出零 GC 純函式 `computeBlastFloatY()`（`BLAST_FLOAT_OFFSET_DESKTOP = 26`／`BLAST_FLOAT_OFFSET_TOUCH = 56`），並於 `main.js` 同步 `sim.setTouchMode(isTouch)`：手機端自動外推至指腹與能量弧之外，靠近頂端安全線（`CUE_TOP_SAFE_Y = 64`）時自動翻轉至游標下方，同幀的 `⚡ 反擊 ×N` 與 `太遠了！靠近頭目再彈反` 亦錯開 `22px` 零重疊，讓小朋友、長輩與硬核玩家每一拍都能清楚讀出早／晚節奏回饋。
 - **無頭驗證擴充（30/30）**：新增 `scripts/verify-v131.mjs`（Suite 30a–30e），驗證 `computeBlastFloatY()` 桌機／觸控安全淨距、頂端自動翻轉與 `NaN`／320px 窄屏防呆、`GameSimulation` 四種判定與反擊副浮字零重疊、`main.js` 觸控模式接線，以及 `sw.js`／`package.json`／`README.md` 版本同步至 `v1.31.0`。
