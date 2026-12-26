@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.37.0 — 聲音延遲校準靜音死鎖解除 × 堆疊對話框焦點保護（全齡無障礙操作閉環）
+- **解除靜音狀態開啟聲音校準的 UI 雙重死鎖（`index.html`、`styles/main.css`、`src/platform/hud.js`）**：修正先前靜音時開啟 `#calibModal` 校準視窗後，提示文字要求玩家「先點右上角靜音開啟聲音」，但 `.calib-modal` 全螢幕遮罩與 `_syncModalIsolation()` 將 `.hud-top` 設為 `inert = true` 導致玩家根本無法點擊右上角靜音按鈕的死鎖問題。現抽出純函式 `getCalibrationAudioHint()`，並於 `#calibModal` 內部新增條件顯示的 `44px` 觸控友善按鈕 `#calibUnmuteBtn`（`🔊 開啟聲音並校準`）：未靜音時維持 `hidden` 且自動跳過鍵盤焦點迴圈，靜音時於視窗內一鍵解除靜音並無縫將焦點交棒至 `#calibPulse` 立即校準。
+- **修復對局中開啟校準觸發自動暫停的 P0 焦點劫持（`src/platform/hud.js`）**：修正先前在對局中點開 `#calibModal` 後，`onCalibrationToggle(true)` 觸發自動暫停使 `setPauseOpen(true)` 把 `#calibPulse` 推入 `_focusStack` 並強行把焦點搶進隨即被設為 `inert = true` 的隱藏 `#pauseModal` 的堆疊對話框缺陷。現於 `setPauseOpen()` 加入 `this.isCalibrating` 守衛、統一先執行 `_syncModalIsolation()` 再轉移焦點，並區分「標題頁開校準」、「對局中開校準（自動暫停）」與「已暫停開校準」三種路徑，確保 Tab 焦點迴圈與關閉回焦 100% 乾淨閉環。
+- **無頭驗證擴充（36/36）**：新增 `scripts/verify-v137.mjs`（Suite 36a–36f），驗證 `getCalibrationAudioHint()` 純函式、靜音開啟校準內建解鎖與交棒 `#calibPulse`、未靜音 `hidden` 跳過 Tab 焦點圈、對局中自動暫停零焦點劫持與三路徑關閉回焦、歸零按鈕靜音防呆，以及 `v1.37.0` 快取與頂欄 `.safe-controls` 4 按鈕守衛。
+
 ### v1.36.0 — 游標中心重拍預告環 × 4/4 視線核心微刻度（全齡讀拍直覺化）
 - **400ms 游標重拍預告環（`src/core/constants.js`、`src/render/canvas-renderer.js`）**：修正先前游標收縮節拍環與內圈目標環只在 `inPerfect`（`±38ms–±56ms`）當下才轉為金色重拍、低於人類約 200–250ms 視覺反應時間的讀拍門檻。現抽出零 GC 純函式 `computeDownbeatRingState()`（複用預配置 `_downbeatRingState` 物件），在第 4 拍剛結束、收縮環開始向第 1 拍重拍（`1.25×`）逼近的完整 ~400ms 區間即提前切換為暖金預告色（護眼模式自動對齊 `#E0B85C` 且維持平穩線寬不閃爍），讓小朋友、銀髮族、靜音通勤玩家與硬核玩家不必轉頭看外緣星盤即可穩穩踩中重拍。
 - **視線中心 4/4 拍點微刻度（`src/render/canvas-renderer.js`）**：於既有 `ringMin` 目標環的 12／3／6／9 點鐘方向新增 4 道極簡徑向微刻度（採用預配置 `BAR_TICK_COS`/`BAR_TICK_SIN` 查表，60Hz 零三角函式、零 GC），精準夾在核心與外圈 `R` 能量弧之間不重疊（桌機 `ringMin=11` / `rArcRadius=18`、觸控 `ringMin=24` / `rArcRadius=33`），零新增 DOM、零新按鈕、`simulation.js` 零膨脹。
