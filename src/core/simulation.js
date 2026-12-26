@@ -1216,7 +1216,7 @@ export class GameSimulation {
         }
       }
 
-      if (dBoss < radius + 68) {
+      if (this.state === "BOSS" && this.boss.active && dBoss < radius + 68) {
         let dmg = 48 * power * (1 + this.R * 0.8);
         if (this.boss.phase === 1 && this.boss.ringCount > 0 && grade === "PERFECT") {
           this.boss.ringCount--;
@@ -1234,7 +1234,7 @@ export class GameSimulation {
   }
 
   damageBoss(amount) {
-    if (!this.boss.active || this.state !== "BOSS") return;
+    if (!this.boss.active || this.state !== "BOSS" || !Number.isFinite(amount) || amount <= 0) return;
     this.boss.hp -= amount;
     this.boss.flash = 0.08;
     this.score += amount * 0.8;
@@ -1268,7 +1268,7 @@ export class GameSimulation {
     this.shake = 12;
     this.chroma = 0.7;
     this.emit("sound", { name: "damage" });
-    this.addFloat(this.mx, this.my - 28, reason || "-1 生命", "#FF2A2A", 16);
+    this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 2), reason || "-1 生命", "#FF2A2A", 16);
     this.spawnEmbers(this.mx, this.my, 20, "#FF2A2A", 280);
     this.emit("hud_dirty");
     if (this.hp <= 0) this.finishGame(false);
@@ -1709,9 +1709,9 @@ export class GameSimulation {
       const shardPullRange = this.getShardPullRange();
       let aliveCount = 0;
       for (let i = 0, len = this.uiShards.length; i < len; i++) {
+        if (this.state !== "BOSS" || !this.boss.active) break;
         const sh = this.uiShards[i];
-        if (!sh.alive) continue;
-        aliveCount++;
+        if (!sh || !sh.alive) continue;
         const dx = this.mx - sh.x;
         const dy = this.my - sh.y;
         const d = Math.hypot(dx, dy) + 1;
@@ -1758,10 +1758,13 @@ export class GameSimulation {
           this.spawnEmbers(sh.x, sh.y, 32, "#FFE8A3", 380);
           this.addFloat(this.boss.x, this.boss.y - 42, `【${sh.counter}】 -${Math.round(dmg)}`, "#FFE8A3", 22);
           this.damageBoss(dmg);
+          if (this.state !== "BOSS" || !this.boss.active) break;
+          continue;
         }
+        aliveCount++;
       }
 
-      if (aliveCount === 0 && !this.boss.vulnerable) {
+      if (this.state === "BOSS" && this.boss.active && aliveCount === 0 && !this.boss.vulnerable) {
         this.boss.vulnerable = true;
         this.emit("banner", {
           tag: "護盾全破 · 2× 傷害",

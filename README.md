@@ -67,8 +67,14 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.40.0 — Boss P3 碎片擊殺 P0 崩潰修復 × `damageBoss` 非有限值防軟鎖 × 受傷浮字防指腹遮擋（單檔高危收口）
+- **修復 Boss 第三階段介面碎片擊殺頭目時的 P0 迴圈崩潰與幽靈橫幅（`src/core/simulation.js`）**：修正先前在 Boss P3 甩出介面碎片（`uiShards`）直接擊殺頭目時，`damageBoss()` 觸發 `onBossDefeated()` 清空 `this.uiShards = []`，但快取了 `len` 的 `for` 迴圈繼續讀取下一筆 `undefined.alive` 導致遊戲在通關最高潮當場拋出 `TypeError` 凍結的重大漏洞；同步為迴圈與「護盾全破 · 2× 傷害」橫幅補上 `this.state === "BOSS" && this.boss.active` 守衛，並將 `aliveCount++` 移至撞擊判定之後，確保破甲同幀即時生效且擊殺後絕不誤發幽靈橫幅。
+- **補齊 `damageBoss()` 非有限值／負值防軟鎖與彈反擊殺後幽靈判定守衛（`src/core/simulation.js`）**：於 `damageBoss(amount)` 開頭加入 `!Number.isFinite(amount) || amount <= 0` 守衛，徹底杜絕 `NaN`/`Infinity`/負值傷害污染 `boss.hp` 與 `score` 造成無法通關的軟鎖；同步於雙拍彈反擊殺後的 `dBoss < radius + 68` 分支補上 `this.state === "BOSS" && this.boss.active` 檢查，防止已擊殺頭目誤觸「外環擊破！」。
+- **補齊最後一處行動端受傷浮字防指腹遮擋（`src/core/simulation.js`）**：將 `hurtPlayer()` 殘留硬編碼 `this.my - 28` 全面改接 `computeBlastFloatY(this.my, this.height, this.touchInput, 2)`，讓手機觸控玩家受傷時的「被彈幕擊中！」／「能量過載！」提示自動避開指腹與能量環並在頂部安全線自動翻轉（零新增 UI、零 GC）。
+- **無頭驗證擴充（Suite 39a–39f）**：新增 `scripts/verify-v140.mjs`，實測 Boss P3 第 1 塊碎片直接擊殺（街機與輪迴肉鴿模式）零 `TypeError` 且零幽靈橫幅、第 4 塊碎片擊破同幀即開 2× 易傷、`damageBoss(NaN / -50 / Infinity)` 防軟鎖、雙拍彈反擊殺零幽靈外環浮字、`hurtPlayer()` 手機觸控防指腹偏移與頂端翻轉，以及 `v1.40.0` 快取與頂欄 4 按鈕契約。
+
 ### v1.39.0 — 敵彈「菱形＋深色外框」全齡形狀雙重編碼 × 護眼色票全覆蓋（零新介面、零 GC 彈幕辨識升級）
-- **敵彈全面升級 45° 銳利菱形＋高對比深色外框（`src/render/canvas-renderer.js`）**：修正先前 132 顆友方粒子與敵方子彈皆為無描邊實心圓且共用金／青／橘色系、在激戰彈幕中敵我不分的痛點。抽出零 GC 純函式 `drawEnemyBullet()`（等面積縮放 `BULLET_DIAMOND_SCALE = 1.25`，菱形面積 $3.125r^2 \approx \pi r^2$ 不欺騙圓形判定框），搭配高對比深色外框（`rgba(8, 8, 12, 0.92)`）與菱形內芯，不靠文字教學即可讓小朋友直覺「圓圓吸、尖尖閃」，同時為銀髮族、色覺辨識障礙玩家與硬核彈幕讀盤帶來 4 大模式全幀即時辨識收益；迴圈外單次設定筆畫狀態，零 `save()`/`restore()` 與零 60Hz 物件配置。
+- **敵彈全面升級 45° 銳利菱形＋高對比深色外框（`src/render/canvas-renderer.js`）**：修正先前 132 顆友方粒子與敵方子彈皆為無描邊實心圓且共用金／青／橘色系、在激戰彈幕中敵我不分的痛點。抽出零 GC 純函式 `drawEnemyBullet()`（等面積縮放 `BULLET_DIAMOND_SCALE = 1.25`，菱形面積 $3.125r^2 ≈ \pi r^2$ 不欺騙圓形判定框），搭配高對比深色外框（`rgba(8, 8, 12, 0.92)`）與菱形內芯，不靠文字教學即可讓小朋友直覺「圓圓吸、尖尖閃」，同時為銀髮族、色覺辨識障礙玩家與硬核彈幕讀盤帶來 4 大模式全幀即時辨識收益；迴圈外單次設定筆畫狀態，零 `save()`/`restore()` 與零 60Hz 物件配置。
 - **補齊敵彈色系護眼映射（`src/platform/comfort.js`）**：於 `resolveComfortColor()` 補上頭目琥珀金彈（`#FFB703` → `#E0B85C`）與夢魘幻覺／頭目紅彈（`#FF3B6B`、`#FF6B6B` → `#FF8A65`），確保全 4 模式敵彈在護眼減動模式下 100% 維持低眩光高對比。
 - **無頭驗證擴充（Suite 38a–38f）**：新增 `scripts/verify-v139.mjs`，覆蓋 `drawEnemyBullet()` 菱形幾何／深色描邊／零 `arc()`／異常半徑與 `NaN` 防呆、完整 `CanvasRenderer.render()` 敵菱形友圓形雙重編碼驗證、`resolveComfortColor()` 全敵彈色票護眼覆蓋、4 模式無頭彈幕生成相容性，以及 `sw.js`／`package.json`／`.safe-controls` 4 鍵與 `README.md` 版本同步檢查。
 
