@@ -12,7 +12,7 @@ import {
   BOSS_P2_SHIELD_MAX,
   BOSS_SHIELD_R,
 } from "../core/constants.js";
-import { getComfortScales } from "../platform/comfort.js";
+import { getComfortScales, resolveComfortColor } from "../platform/comfort.js";
 
 const BAR_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
 const TARGET_DASH = [4, 4];
@@ -130,6 +130,8 @@ export class CanvasRenderer {
     const W = sim.width;
     const H = sim.height;
     const c = this._comfort;
+    const pal = c.palette;
+    const soft = c.softBossFlash;
     const beatFlash = Math.pow(1 - bp.frac, 3) * c.flash;
     const isP3 = sim.boss.active && sim.boss.phase === 3;
     const isAct2 = sim.state === "ACT2" || (sim.boss.active && sim.boss.phase === 2);
@@ -180,18 +182,21 @@ export class CanvasRenderer {
         ctx.translate(-W * 0.5, -H * 0.5);
       }
 
-      // #5 16x9 Spore Grid glow
+      // #5 16x9 Spore Grid glow (v1.28 zero-GC static palette + globalAlpha)
       const cw = W / h.sporeCols;
       const ch = H / h.sporeRows;
+      const sporeScale = soft ? 0.24 : 0.34;
+      ctx.fillStyle = pal.spore;
       for (let r = 0; r < h.sporeRows; r++) {
         for (let col = 0; col < h.sporeCols; col++) {
           const val = h.spores[r * h.sporeCols + col];
           if (val > 0.06) {
-            ctx.fillStyle = `rgba(255, 42, 85, ${(val * 0.34).toFixed(3)})`;
+            ctx.globalAlpha = val * sporeScale;
             ctx.fillRect(col * cw, r * ch, cw, ch);
           }
         }
       }
+      ctx.globalAlpha = 1;
     } else {
       ctx.fillStyle = isP3
         ? "rgba(22, 4, 6, 0.34)"
@@ -209,18 +214,25 @@ export class CanvasRenderer {
     const activeBeatStep = typeof bp.beatInBar === "number" ? bp.beatInBar : (bp.index || 0) & 3;
     const isDownbeat = activeBeatStep === 0;
 
-    // Sacred Geometry Astrolabe (stronger golden pulse on Beat 1 for unmistakable 4/4 groove)
-    ctx.strokeStyle = isP3
-      ? `rgba(255, 42, 42, ${(isDownbeat ? 0.22 : 0.14) + beatFlash * 0.18})`
-      : isDownbeat
-      ? `rgba(255, 209, 102, ${0.22 + beatFlash * 0.24})`
-      : isAct2
-      ? `rgba(78, 205, 196, ${0.12 + beatFlash * 0.12})`
-      : `rgba(212, 175, 55, ${0.12 + beatFlash * 0.12})`;
+    // Sacred Geometry Astrolabe (stronger golden pulse on Beat 1; v1.28 zero-GC static palette + globalAlpha)
+    if (isP3) {
+      ctx.strokeStyle = pal.dangerWarn;
+      ctx.globalAlpha = (isDownbeat ? 0.22 : 0.14) + beatFlash * 0.18;
+    } else if (isDownbeat) {
+      ctx.strokeStyle = "#FFD166";
+      ctx.globalAlpha = 0.22 + beatFlash * 0.24;
+    } else if (isAct2) {
+      ctx.strokeStyle = "#4ECDC4";
+      ctx.globalAlpha = 0.12 + beatFlash * 0.12;
+    } else {
+      ctx.strokeStyle = "#D4AF37";
+      ctx.globalAlpha = 0.12 + beatFlash * 0.12;
+    }
     ctx.lineWidth = isDownbeat ? 1.8 + beatFlash * 1.4 : 1;
     ctx.beginPath();
     ctx.arc(cx, cy, dishR, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.globalAlpha = 1;
     for (let b = 0; b < 4; b++) {
       const ang = BAR_ANGLES[b];
       const bxDot = cx + Math.cos(ang) * dishR;
@@ -231,7 +243,7 @@ export class CanvasRenderer {
       ctx.fillStyle = isActive
         ? isDown
           ? "#FFD166"
-          : "#00FFD1"
+          : pal.cyan
         : muted
         ? "rgba(255, 255, 255, 0.26)"
         : "rgba(255, 255, 255, 0.14)";
@@ -242,7 +254,7 @@ export class CanvasRenderer {
 
     // Order parameter R perimeter arc (v1.5/v1.13 Eye-Safe Over-Sync pulse)
     ctx.strokeStyle = sim.overSyncWarning
-      ? c.softBossFlash ? "#FF8A65" : "#FF2A4A"
+      ? pal.danger
       : sim.R > 0.78
       ? "#FFD166"
       : "rgba(212, 175, 55, 0.35)";
@@ -253,7 +265,7 @@ export class CanvasRenderer {
 
     // 132 Kuramoto Particles
     const hotGold = sim.R > 0.72;
-    const execCol = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
+    const execCol = pal.core;
     for (let i = 0; i < N; i++) {
       const pCol =
         sim.state === "EXEC"
@@ -274,14 +286,14 @@ export class CanvasRenderer {
     // Act II Resonance Nodes (v1.16 world-space range lock & hit-confirm flash)
     if (sim.state === "ACT2") {
       const nodeHitRange = sim.getNodeHitRange ? sim.getNodeHitRange("GOOD") : 193;
-      const lockCol = c.softBossFlash ? "#FFE8A3" : "#00FFD1";
+      const lockCol = soft ? pal.core : pal.cyan;
       for (let i = 0, len = sim.nodes.length; i < len; i++) {
         const nd = sim.nodes[i];
         const inRange = Math.hypot(nd.x - sim.mx, nd.y - sim.my) < nodeHitRange;
         if (inRange) {
           ctx.save();
           ctx.setLineDash(TARGET_DASH);
-          ctx.strokeStyle = c.softBossFlash ? "rgba(255, 232, 163, 0.42)" : "rgba(0, 255, 209, 0.42)";
+          ctx.strokeStyle = pal.cyanTether;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(sim.mx, sim.my);
@@ -300,7 +312,7 @@ export class CanvasRenderer {
         ctx.save();
         ctx.translate(nd.x, nd.y);
         ctx.rotate(sim.runTime * 1.5);
-        ctx.strokeStyle = inRange ? lockCol : "#00FFD1";
+        ctx.strokeStyle = inRange ? lockCol : pal.cyan;
         ctx.lineWidth = inRange ? 3 : 2.2;
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
@@ -311,13 +323,13 @@ export class CanvasRenderer {
         }
         ctx.closePath();
         if (nd.flash > 0) {
-          ctx.fillStyle = c.softBossFlash ? "rgba(255, 232, 163, 0.3)" : "rgba(255, 255, 255, 0.34)";
+          ctx.fillStyle = pal.nodeFlashFill;
           ctx.fill();
         }
         ctx.stroke();
         ctx.restore();
 
-        ctx.strokeStyle = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
+        ctx.strokeStyle = pal.core;
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(nd.x, nd.y, 30, -Math.PI / 2, -Math.PI / 2 + (nd.hp / nd.maxHp) * Math.PI * 2);
@@ -337,14 +349,14 @@ export class CanvasRenderer {
         const prog = 1 - Math.max(0, Math.min(1, sim.bossParry.timer / Math.max(0.01, sim.bossParry.duration)));
         const pipDist = 118 - prog * 54;
         const bossPerfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
-        const pipCol = bp.distSec <= bossPerfectWin ? (c.softBossFlash ? "#FFE8A3" : "#FFFFFF") : "#00FFD1";
+        const pipCol = bp.distSec <= bossPerfectWin ? pal.core : pal.cyan;
         const inRange = Boolean(sim.parryInRange);
 
         // Dual-encoded range tether: solid line when in range, dashed line when too far
         ctx.save();
         if (!inRange) ctx.setLineDash(TARGET_DASH);
         ctx.strokeStyle = inRange
-          ? c.softBossFlash ? "rgba(255, 232, 163, 0.5)" : "rgba(0, 255, 209, 0.55)"
+          ? pal.cyanParryTether
           : "rgba(255, 209, 102, 0.48)";
         ctx.lineWidth = inRange ? 2.4 : 1.6;
         ctx.beginPath();
@@ -354,7 +366,7 @@ export class CanvasRenderer {
         ctx.setLineDash(EMPTY_DASH);
         ctx.restore();
 
-        ctx.strokeStyle = sim.aiWarnType === "pull" ? "rgba(255, 42, 42, 0.75)" : "rgba(255, 209, 102, 0.75)";
+        ctx.strokeStyle = sim.aiWarnType === "pull" ? pal.dangerWarnAlpha : "rgba(255, 209, 102, 0.75)";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.arc(0, 0, pipDist, 0, Math.PI * 2);
@@ -379,7 +391,7 @@ export class CanvasRenderer {
         ctx.save();
         ctx.font = "700 13px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillStyle = inRange ? (c.softBossFlash ? "#FFE8A3" : "#00FFD1") : "#FFD166";
+        ctx.fillStyle = inRange ? (soft ? pal.core : pal.cyan) : "#FFD166";
         const labelY = Math.max(-by + 64, -pipDist - 12);
         const labelText = inRange
           ? `彈反 ${sim.bossParry.pipsRemaining}`
@@ -387,7 +399,7 @@ export class CanvasRenderer {
         ctx.fillText(labelText, 0, labelY);
         ctx.restore();
       } else if (sim.aiWarnTimer > 0) {
-        ctx.strokeStyle = sim.aiWarnType === "pull" ? "#FF2A2A" : "#FFD166";
+        ctx.strokeStyle = sim.aiWarnType === "pull" ? pal.dangerWarn : "#FFD166";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(0, 0, 70 + sim.aiWarnTimer * 60, 0, Math.PI * 2);
@@ -397,12 +409,12 @@ export class CanvasRenderer {
       ctx.rotate(sim.boss.angle);
       const col =
         sim.boss.flash > 0
-          ? c.softBossFlash ? "#FFE8A3" : "#FFFFFF"
+          ? pal.core
           : sim.boss.phase === 1
           ? "#D4AF37"
           : sim.boss.phase === 2
           ? "#4ECDC4"
-          : "#FF2A2A";
+          : pal.dangerWarn;
       ctx.strokeStyle = col;
       ctx.lineWidth = 2.6;
 
@@ -415,7 +427,7 @@ export class CanvasRenderer {
         else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
       ctx.closePath();
-      ctx.fillStyle = sim.boss.flash > 0 ? (c.softBossFlash ? "rgba(255,232,163,0.22)" : "rgba(255,255,255,0.45)") : "rgba(12, 6, 8, 0.86)";
+      ctx.fillStyle = sim.boss.flash > 0 ? pal.flashFill : "rgba(12, 6, 8, 0.86)";
       ctx.fill();
       ctx.stroke();
 
@@ -431,13 +443,13 @@ export class CanvasRenderer {
       if (sim.boss.phase === 2 && sim.boss.shield > 0) {
         const shieldRatio = computeBossShieldRatio(sim.boss.shield, sim.boss.maxShield || BOSS_P2_SHIELD_MAX);
         if (shieldRatio > 0) {
-          ctx.strokeStyle = c.softBossFlash ? "rgba(78, 205, 196, 0.16)" : "rgba(0, 255, 209, 0.16)";
+          ctx.strokeStyle = pal.shieldTrack;
           ctx.lineWidth = 3.5;
           ctx.beginPath();
           ctx.arc(0, 0, BOSS_SHIELD_R, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = c.softBossFlash ? "#4ECDC4" : "#00FFD1";
+          ctx.strokeStyle = pal.cyan;
           ctx.lineWidth = 3.5;
           ctx.beginPath();
           ctx.arc(0, 0, BOSS_SHIELD_R, -Math.PI / 2, -Math.PI / 2 + shieldRatio * Math.PI * 2);
@@ -445,12 +457,12 @@ export class CanvasRenderer {
         }
       }
       if (sim.boss.vulnerable) {
-        ctx.fillStyle = c.softBossFlash
-          ? `rgba(255, 232, 163, ${0.32 + beatFlash * 0.3})`
-          : `rgba(255, 255, 255, ${0.4 + beatFlash * 0.5})`;
+        ctx.fillStyle = pal.core;
+        ctx.globalAlpha = soft ? 0.32 + beatFlash * 0.3 : 0.4 + beatFlash * 0.5;
         ctx.beginPath();
         ctx.arc(0, 0, 22, 0, Math.PI * 2);
         ctx.fill();
+        ctx.globalAlpha = 1;
       }
       ctx.restore();
 
@@ -467,8 +479,9 @@ export class CanvasRenderer {
         anchors[3].x = W * 0.5;
         anchors[3].y = H - 44;
         ctx.save();
-        const beamAlpha = (0.35 + pullProg * 0.6) * (c.softBossFlash ? 0.55 : 1);
-        ctx.strokeStyle = `rgba(255, 42, 74, ${beamAlpha.toFixed(2)})`;
+        const beamAlpha = (0.35 + pullProg * 0.6) * (soft ? 0.55 : 1);
+        ctx.strokeStyle = pal.danger;
+        ctx.globalAlpha = beamAlpha;
         ctx.lineWidth = 2 + pullProg * 3;
         ctx.setLineDash(DEVOUR_DASH);
         for (let i = 0; i < 4; i++) {
@@ -529,10 +542,10 @@ export class CanvasRenderer {
     }
 
     // Bullets
-    const bulletCoreCol = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
+    const bulletCoreCol = pal.core;
     for (let i = 0, len = sim.bullets.length; i < len; i++) {
       const b = sim.bullets[i];
-      ctx.fillStyle = b.color;
+      ctx.fillStyle = resolveComfortColor(b.color, soft);
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
       ctx.fill();
@@ -545,7 +558,7 @@ export class CanvasRenderer {
     // Blast Rings
     for (let i = 0, len = sim.rings.length; i < len; i++) {
       const r = sim.rings[i];
-      ctx.strokeStyle = r.color;
+      ctx.strokeStyle = resolveComfortColor(r.color, soft);
       ctx.globalAlpha = Math.max(0, r.life);
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -557,7 +570,7 @@ export class CanvasRenderer {
     // 256-Ember Pool
     for (let i = 0; i < MAX_EMBERS; i++) {
       if (sim.elife[i] > 0) {
-        ctx.fillStyle = sim.ecol[i];
+        ctx.fillStyle = resolveComfortColor(sim.ecol[i], soft);
         ctx.globalAlpha = Math.min(1, sim.elife[i] * 1.5);
         ctx.fillRect(sim.ex[i] - 1.5, sim.ey[i] - 1.5, 3, 3);
       }
@@ -577,18 +590,18 @@ export class CanvasRenderer {
       const { ringMin, ringSpan, rArcRadius, cueOffset } = getCursorRingMetrics(this.touchInput);
       const perfectWin = sim.rules?.getTimingWindows ? sim.rules.getTimingWindows(sim).perfectSec : 0.056;
       const inPerfect = bp.distSec <= perfectWin;
-      const lockColor = c.softBossFlash ? "#FFE8A3" : "#FFFFFF";
+      const lockColor = pal.core;
 
       // Fixed dashed sweet-spot landing ring at ringMin (+ v1.17 crisp inPerfect lock glow)
       ctx.save();
       if (inPerfect) {
-        ctx.fillStyle = isDownbeat ? "rgba(255, 209, 102, 0.24)" : "rgba(0, 255, 209, 0.18)";
+        ctx.fillStyle = isDownbeat ? "rgba(255, 209, 102, 0.24)" : pal.cyanFill;
         ctx.beginPath();
         ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.setLineDash(TARGET_DASH);
-      ctx.strokeStyle = inPerfect ? (isDownbeat ? "#FFD166" : lockColor) : "rgba(0, 255, 209, 0.34)";
+      ctx.strokeStyle = inPerfect ? (isDownbeat ? "#FFD166" : lockColor) : pal.cyanRing;
       ctx.lineWidth = inPerfect ? 2.4 : 1.2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringMin, 0, Math.PI * 2);
@@ -606,7 +619,7 @@ export class CanvasRenderer {
         ringAlpha = ringT < 0.16 ? ringT / 0.16 : 1;
       }
       ctx.globalAlpha = ringAlpha;
-      ctx.strokeStyle = inPerfect ? lockColor : "#00FFD1";
+      ctx.strokeStyle = inPerfect ? lockColor : pal.cyan;
       ctx.lineWidth = inPerfect ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, ringR, 0, Math.PI * 2);
@@ -619,17 +632,17 @@ export class CanvasRenderer {
       ctx.lineCap = "round";
       if (sim.overSyncWarning) {
         // Subtle solid outer warning halo (colorblind-friendly & eye-safe, zero dash conflict with ringMin)
-        ctx.strokeStyle = c.softBossFlash ? "rgba(255, 138, 101, 0.45)" : "rgba(255, 42, 74, 0.45)";
+        ctx.strokeStyle = pal.dangerSoft;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(sim.mx, sim.my, rArcRadius + 3.5, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.strokeStyle = sim.overSyncWarning
-        ? c.softBossFlash ? "#FF8A65" : "#FF2A4A"
+        ? pal.danger
         : inOverdrive
         ? "#FFD166"
-        : "rgba(0, 255, 209, 0.5)";
+        : pal.cyanSoft;
       ctx.lineWidth = sim.overSyncWarning ? 3.2 : inOverdrive ? 2.6 : 2;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, rArcRadius, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
@@ -637,14 +650,14 @@ export class CanvasRenderer {
       if (sim.overSyncWarning) {
         ctx.font = "bold 12px system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillStyle = c.softBossFlash ? "#FFE8A3" : "#FF8FA3";
+        ctx.fillStyle = pal.dangerCue;
         const cueX = Math.max(48, Math.min(W - 48, sim.mx));
         const cueY = Math.max(64, sim.my - cueOffset);
         ctx.fillText("放開洩壓！", cueX, cueY);
       }
       ctx.restore();
 
-      ctx.fillStyle = sim.invuln > 0 ? "#00FFD1" : h && h.invertCore ? "#FF2A4A" : "#F8FFFF";
+      ctx.fillStyle = sim.invuln > 0 ? pal.cyan : h && h.invertCore ? pal.danger : pal.cursorCore;
       ctx.beginPath();
       ctx.arc(sim.mx, sim.my, h && h.deadParry ? 8 : 6, 0, Math.PI * 2);
       ctx.fill();
@@ -653,7 +666,7 @@ export class CanvasRenderer {
       if (h) {
         if (h.phantom.active) {
           ctx.save();
-          ctx.strokeStyle = h.phantom.btn > 0 ? "rgba(192, 132, 252, 0.78)" : "rgba(0, 255, 209, 0.42)";
+          ctx.strokeStyle = h.phantom.btn > 0 ? "rgba(192, 132, 252, 0.78)" : pal.cyanTether;
           ctx.setLineDash(TARGET_DASH);
           ctx.lineWidth = 1.6;
           ctx.beginPath();
@@ -669,7 +682,7 @@ export class CanvasRenderer {
         // #4 Lissajous phase indicator around cursor
         ctx.save();
         ctx.translate(sim.mx, sim.my);
-        ctx.strokeStyle = h.vacuumSilent ? "#FF2A4A" : "rgba(255, 209, 102, 0.55)";
+        ctx.strokeStyle = h.vacuumSilent ? pal.danger : "rgba(255, 209, 102, 0.55)";
         ctx.lineWidth = h.vacuumSilent ? 2.4 : 1.2;
         ctx.beginPath();
         const phaseDelta = h.vacuumSilent ? 0 : Math.PI * 0.5 * (0.2 + h.jitterNorm);
@@ -690,7 +703,7 @@ export class CanvasRenderer {
     for (let i = 0, len = sim.floats.length; i < len; i++) {
       const f = sim.floats[i];
       ctx.globalAlpha = Math.max(0, f.life);
-      ctx.fillStyle = f.color;
+      ctx.fillStyle = resolveComfortColor(f.color, soft);
       ctx.font = `bold ${f.size}px ui-monospace, monospace`;
       ctx.fillText(f.text, f.x, f.y);
     }
@@ -704,12 +717,12 @@ export class CanvasRenderer {
       ctx.save();
       ctx.fillStyle = "rgba(8, 8, 12, 0.36)";
       ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = "#00FFD1";
+      ctx.strokeStyle = pal.cyan;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(cx, cy, 46 + subFrac * 34, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = "#F8FFFF";
+      ctx.fillStyle = pal.cursorCore;
       ctx.font = "bold 46px ui-monospace, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
