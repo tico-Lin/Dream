@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.38.0 — 輪迴肉鴿流派聯動 0ms 橫幅蒸發修復 × 精準新解鎖偵測（單一合併橫幅，零排隊佇列）
+- **修復肉鴿流派聯動橫幅同幀被連蓋 3 次而 0ms 蒸發的爽感斷層（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`）**：修正先前在 `chooseRelic()` 湊出流派聯動後，`onRelicAcquired()` 發出的 `流派聯動` 橫幅在同一同步幀內立刻被 `enterAct2()`／`enterBoss()` 的預設關卡橫幅與 `onStageEnter()` 的異變橫幅連續覆寫，導致全齡玩家選完閃金卡片卻完全看不到聯動慶祝的真實缺陷。現依奧卡姆剃刀拒絕過度設計的橫幅排隊佇列，抽出純函式 `getNewlyUnlockedSynergies()` 與 `formatRogueliteStageBanner()`，於肉鴿模式宣告 `emitsStageBanner: true` 並將新解鎖聯動與新關卡異變無縫合併為**單一原子橫幅**（零新增 DOM、零新按鈕、零 60Hz GC，其他三大模式維持原本單一關卡橫幅不受影響）。
+- **精準位元遮罩新解鎖偵測，杜絕舊聯動重複誤報（`src/core/rules/roguelite-mode.js`）**：修正原先只要 `synergies.length > 0` 就無條件重播最後一組舊聯動的缺陷，改由每局隔離的 `_announcedRelicMask` 差集精準比對，僅在本次選卡確實湊成新聯動（含單卡同時觸發雙聯動）時呈現聯動標記，後續選取無關強化卡絕不重複彈出舊聯動。
+- **無頭驗證擴充（37/37）**：新增 `scripts/verify-v138.mjs`（Suite 37a–37f），覆蓋 `getNewlyUnlockedSynergies()` 單／雙聯動與無關強化不誤報、`formatRogueliteStageBanner()` 合併文案與邊界防呆、`chooseRelic()` 同幀嚴格僅發 1 則合併橫幅（零覆蓋）、後續無關選卡不重播舊聯動、街機／音遊／幻覺模式關卡橫幅零回歸，以及 `v1.38.0` 快取與頂欄 4 按鈕守衛。
+
 ### v1.37.0 — 聲音延遲校準靜音死鎖解除 × 堆疊對話框焦點保護（全齡無障礙操作閉環）
 - **解除靜音狀態開啟聲音校準的 UI 雙重死鎖（`index.html`、`styles/main.css`、`src/platform/hud.js`）**：修正先前靜音時開啟 `#calibModal` 校準視窗後，提示文字要求玩家「先點右上角靜音開啟聲音」，但 `.calib-modal` 全螢幕遮罩與 `_syncModalIsolation()` 將 `.hud-top` 設為 `inert = true` 導致玩家根本無法點擊右上角靜音按鈕的死鎖問題。現抽出純函式 `getCalibrationAudioHint()`，並於 `#calibModal` 內部新增條件顯示的 `44px` 觸控友善按鈕 `#calibUnmuteBtn`（`🔊 開啟聲音並校準`）：未靜音時維持 `hidden` 且自動跳過鍵盤焦點迴圈，靜音時於視窗內一鍵解除靜音並無縫將焦點交棒至 `#calibPulse` 立即校準。
 - **修復對局中開啟校準觸發自動暫停的 P0 焦點劫持（`src/platform/hud.js`）**：修正先前在對局中點開 `#calibModal` 後，`onCalibrationToggle(true)` 觸發自動暫停使 `setPauseOpen(true)` 把 `#calibPulse` 推入 `_focusStack` 並強行把焦點搶進隨即被設為 `inert = true` 的隱藏 `#pauseModal` 的堆疊對話框缺陷。現於 `setPauseOpen()` 加入 `this.isCalibrating` 守衛、統一先執行 `_syncModalIsolation()` 再轉移焦點，並區分「標題頁開校準」、「對局中開校準（自動暫停）」與「已暫停開校準」三種路徑，確保 Tab 焦點迴圈與關閉回焦 100% 乾淨閉環。
