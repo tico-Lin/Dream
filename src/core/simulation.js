@@ -8,6 +8,9 @@ import {
   BEAT_S,
   V_MAX,
   MAX_EMBERS,
+  SHARD_PULL_EXTRA_R,
+  SHARD_IMPACT_SPEED,
+  SHARD_BOSS_HIT_R,
   UI_ARMOR_WORDS,
   generateSeed132,
 } from "./constants.js";
@@ -218,6 +221,10 @@ export class GameSimulation {
 
   getHaloRadius() {
     return this.getPhysicsParams().haloRadius;
+  }
+
+  getShardPullRange() {
+    return this.getHaloRadius() + SHARD_PULL_EXTRA_R;
   }
 
   getActiveSynergies() {
@@ -1478,6 +1485,7 @@ export class GameSimulation {
     }
 
     if (this.state === "BOSS" && this.boss.phase === 3) {
+      const shardPullRange = this.getShardPullRange();
       let aliveCount = 0;
       for (let i = 0, len = this.uiShards.length; i < len; i++) {
         const sh = this.uiShards[i];
@@ -1486,7 +1494,7 @@ export class GameSimulation {
         const dx = this.mx - sh.x;
         const dy = this.my - sh.y;
         const d = Math.hypot(dx, dy) + 1;
-        if (this.tetherDown && d < haloR + 75) {
+        if (this.tetherDown && d < shardPullRange) {
           const pull = 1650 * dt;
           sh.vx += (dx / d) * pull - (dy / d) * pull * 0.38;
           sh.vy += (dy / d) * pull + (dx / d) * pull * 0.38;
@@ -1516,7 +1524,7 @@ export class GameSimulation {
           sh.vy = -Math.abs(sh.vy) * bounce;
         }
 
-        if (s > 190 && Math.hypot(sh.x - this.boss.x, sh.y - this.boss.y) < 76) {
+        if (s > SHARD_IMPACT_SPEED && Math.hypot(sh.x - this.boss.x, sh.y - this.boss.y) < SHARD_BOSS_HIT_R) {
           sh.alive = false;
           const winMult = this.hasRelic("devour_overdrive") ? 2.0 : this.hasRelic("window") ? 1.8 : 1.0;
           const dmg = 340 * winMult;

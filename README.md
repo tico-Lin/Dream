@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.24.0 — Boss P3 碎片牽引射程 SSOT 對齊與高速撞擊視覺回饋（零新介面終局清晰化）
+- **消除 Boss 最終階段「看得到牽引線卻吸不動／吸得到卻沒連線」的因果失真（`src/core/constants.js`、`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：修正先前物理模擬使用動態半徑 `haloR + 75`（預設 `215px`、持有「◎寬容環」遺物為 `260px`），而渲染層牽引虛線卻寫死 `d < 240` 導致的物理／視覺脫鉤。現統一由常數 `SHARD_PULL_EXTRA_R`、`SHARD_IMPACT_SPEED`、`SHARD_BOSS_HIT_R` 與單一真相方法 `sim.getShardPullRange()` 驅動，確保全模式、全遺物下「有連線即吸得動」。
+- **零新圖層的高速撞擊就緒回饋與護眼柔和化（`src/render/canvas-renderer.js`）**：當碎片被甩至超過破甲速度門檻（`> 190 px/s`）時，直接透過既有碎片框的暖金底色與加粗金框（`3.2px`，護眼模式自動沿用柔和 `#FFE8A3` 無頻閃）即時提示「已達破防速度，可撞擊頭目」，同時在護眼模式下柔化 P3 吞噬紅束透明度，零額外 UI、零 GC 負擔。
+- **無頭驗證擴充（23/23）**：於 `scripts/verify-sim.mjs` 新增第 23 套驗證，涵蓋 `getShardPullRange()` 預設／寬容環 SSOT 算術、Mock Canvas2D 驗證 `232px` 舊假連線盲區與 `250px` 寬容環牽引對齊、高速就緒框線對比與撞擊傷害，以及靜態零硬編碼 `240` 契約，同步更新快取版本至 `v1.24.0`。
+
 ### v1.23.0 — 每幀單次 HUD 髒標記合併與增量零 Reflow 渲染（60fps Boss 戰防掉幀）
 - **消除頭目戰單幀數十次 DOM 重建與強制同步排版（`src/main.js`、`src/platform/hud.js`）**：修正先前 132 顆高速粒子連續撞擊頭目時，`damageBoss()` 同步發射 `hud_dirty` 導致單幀內重複呼叫數十次 `renderFull()`、清空重建所有愛心與遺物 DOM 並緊接執行 `getBoundingClientRect()` 造成強制同步排版（FSL）的行動端掉幀瓶頸。現改於 `main.js` 以布林髒標記合併為**每幀 `requestAnimationFrame` 最多執行 1 次**，並於 `HudController.renderFull()` 導入純量 Diff 快取（僅在血量上限、遺物組合或頭目顯示狀態結構改變時才觸發 `syncTopStackOffsets()`，生命變動改為原地更新既有節點）。
 - **頭目血條升級 GPU Compositor `scaleX()` 縮放（`src/platform/hud.js`、`styles/main.css`）**：導出純函式 `computeBossHpRatio(hp, maxHp)` 並將 `.boss-fill` 由會觸發 Layout/Paint 的 `style.width` 改為 `transform: scaleX(...)`（搭配 `transform-origin: left center` 與 `will-change: transform`，並沿用護眼模式與 `prefers-reduced-motion` 無過渡規則），在激戰期保持穩定 60fps 與 132 BPM 精準節拍手感。
