@@ -727,7 +727,9 @@ export class GameSimulation {
     this.orbitalMines.length = 0;
     this.teslaArcs.length = 0;
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 第二關` });
-    this.emit("banner", { tag: "第二關 · 能量節點", quote: "靠近旋轉節點，踩拍爆破將它們全數擊破！" });
+    if (!this.rules.emitsStageBanner) {
+      this.emit("banner", { tag: "第二關 · 能量節點", quote: "靠近旋轉節點，踩拍爆破將它們全數擊破！" });
+    }
     if (typeof this.rules.onStageEnter === "function") {
       this.rules.onStageEnter(this, "ACT2");
     }
@@ -763,7 +765,9 @@ export class GameSimulation {
     this.orbitalMines.length = 0;
     this.teslaArcs.length = 0;
     this.emit("stage_label", { html: `<b>${this.rules.shortTag}</b> · 頭目戰` });
-    this.emit("banner", { tag: "頭目戰 · 第 132 號核心", quote: "善用重拍爆破與雙拍彈反，擊破頭目核心！" });
+    if (!this.rules.emitsStageBanner) {
+      this.emit("banner", { tag: "頭目戰 · 第 132 號核心", quote: "善用重拍爆破與雙拍彈反，擊破頭目核心！" });
+    }
     if (typeof this.rules.onStageEnter === "function") {
       this.rules.onStageEnter(this, "BOSS");
     }

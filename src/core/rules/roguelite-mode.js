@@ -271,6 +271,69 @@ export function getReadySynergyPreviews(ownedRelics, candidateRelicId) {
   return ready;
 }
 
+/**
+ * Pure helper (v1.38): returns only synergies newly unlocked when transitioning
+ * from prevRelics to nextRelics (prevents stale synergies from re-firing on unrelated picks).
+ */
+export function getNewlyUnlockedSynergies(prevRelics, nextRelics) {
+  const toMask = (arr) => {
+    if (!Array.isArray(arr) || arr.length === 0) return 0;
+    let mask = 0;
+    for (let i = 0, len = arr.length; i < len; i++) {
+      const id = typeof arr[i] === "string" ? arr[i] : arr[i]?.id;
+      const idx = RELIC_INDEX_BY_ID[id];
+      if (idx !== undefined) mask |= 1 << idx;
+    }
+    return mask;
+  };
+  const prevMask = toMask(prevRelics);
+  const nextMask = toMask(nextRelics);
+  if (prevMask === nextMask) return [];
+  const unlocked = [];
+  for (let i = 0, len = ROGUELITE_SYNERGIES.length; i < len; i++) {
+    const syn = ROGUELITE_SYNERGIES[i];
+    let reqMask = 0;
+    let valid = true;
+    for (let j = 0; j < syn.requires.length; j++) {
+      const idx = RELIC_INDEX_BY_ID[syn.requires[j]];
+      if (idx === undefined) {
+        valid = false;
+        break;
+      }
+      reqMask |= 1 << idx;
+    }
+    if (valid && (prevMask & reqMask) !== reqMask && (nextMask & reqMask) === reqMask) {
+      unlocked.push({ id: syn.id, name: syn.name, desc: syn.desc });
+    }
+  }
+  return unlocked;
+}
+
+/**
+ * Pure helper (v1.38): merges newly unlocked synergy celebration with the incoming
+ * stage mutator into a single atomic banner so zero banners are overwritten in 0ms.
+ */
+export function formatRogueliteStageBanner(stage, mutator, unlockedSynergies = []) {
+  const stageName = stage === "BOSS" ? "頭目戰" : stage === "ACT2" ? "第二關" : "第一關";
+  const hasMut = Boolean(mutator && mutator.name);
+  const syns = Array.isArray(unlockedSynergies) ? unlockedSynergies.filter((s) => s && s.name) : [];
+  if (syns.length > 0) {
+    const synNames = syns.map((s) => s.name).join(" · ");
+    const synDesc = syns[0].desc || "";
+    const tag = hasMut
+      ? `★ 流派聯動：${synNames} // ${stageName}·異變【${mutator.name}】`
+      : `★ 流派聯動：${synNames} // ${stageName}`;
+    const quote = hasMut && mutator.desc
+      ? `${synDesc}｜場域：${mutator.desc}`
+      : synDesc || (hasMut ? mutator.desc : "");
+    return { tag, quote };
+  }
+  return {
+    tag: hasMut ? `${stageName} · 異變【${mutator.name}】` : stageName,
+    quote: hasMut && mutator.desc ? mutator.desc : "",
+  };
+}
+
 const ROGUELITE_TIMING_WINDOWS = Object.freeze({ perfectSec: 0.056, goodSec: 0.125 });
 
 export const RogueliteRuleModule = {
@@ -280,12 +343,15 @@ export const RogueliteRuleModule = {
   subtitle: "12 種質變能力 · 6 組流派聯動 · 每幕異變場域 · 無盡輪迴",
   allowsRelics: true,
   showCalibrationByDefault: false,
+  emitsStageBanner: true,
 
   onRunStart(sim) {
     sim.loopCount = 1;
     sim.maxHp = 5;
     sim.hp = 5;
     sim._wallEchoCd = 0;
+    sim._announcedRelicMask = 0;
+    sim._pendingUnlockedSynergies = null;
     sim.orbitalMines = [];
     sim.teslaArcs = [];
     sim.roomMutator = pickRoomMutator(null);
@@ -297,11 +363,9 @@ export const RogueliteRuleModule = {
     const prevId = sim.roomMutator ? sim.roomMutator.id : null;
     sim.roomMutator = pickRoomMutator(prevId);
     const mut = sim.roomMutator;
-    const stageName = stage === "BOSS" ? "頭目戰" : stage === "ACT2" ? "第二關" : "第一關";
-    sim.emit("banner", {
-      tag: `${stageName} · 異變【${mut.name}】`,
-      quote: mut.desc,
-    });
+    const unlocked = sim._pendingUnlockedSynergies;
+    sim._pendingUnlockedSynergies = null;
+    sim.emit("banner", formatRogueliteStageBanner(stage, mut, unlocked));
   },
 
   onRelicAcquired(sim, relicId) {
@@ -312,14 +376,32 @@ export const RogueliteRuleModule = {
       sim.maxHp = Math.min(sim.maxHp, 4);
       sim.hp = Math.min(sim.hp, sim.maxHp);
     }
-    const synergies = this.getActiveSynergies(sim);
-    if (synergies.length > 0) {
-      const latest = synergies[synergies.length - 1];
-      sim.emit("banner", {
-        tag: `流派聯動 // ${latest.name}`,
-        quote: latest.desc,
-      });
+    const prevMask = sim._announcedRelicMask || 0;
+    const nextMask = computeRelicMask(sim.relics);
+    sim._announcedRelicMask = nextMask;
+    syncSynergyCache(sim);
+    if (prevMask === nextMask) {
+      sim._pendingUnlockedSynergies = null;
+      return;
     }
+    const unlocked = [];
+    for (let i = 0, len = ROGUELITE_SYNERGIES.length; i < len; i++) {
+      const syn = ROGUELITE_SYNERGIES[i];
+      let reqMask = 0;
+      let valid = true;
+      for (let j = 0; j < syn.requires.length; j++) {
+        const idx = RELIC_INDEX_BY_ID[syn.requires[j]];
+        if (idx === undefined) {
+          valid = false;
+          break;
+        }
+        reqMask |= 1 << idx;
+      }
+      if (valid && (prevMask & reqMask) !== reqMask && (nextMask & reqMask) === reqMask) {
+        unlocked.push({ id: syn.id, name: syn.name, desc: syn.desc });
+      }
+    }
+    sim._pendingUnlockedSynergies = unlocked.length > 0 ? unlocked : null;
   },
 
   getTimingWindows() {
