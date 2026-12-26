@@ -48,6 +48,32 @@ export function computeBlastFloatY(my, height, touchInput = false, extraOffset =
   return Math.min(maxY, Math.max(CUE_TOP_SAFE_Y, above));
 }
 
+/**
+ * Pure, zero-GC SSOT coordinates for Boss P3 HUD devour telegraph beams and spawned uiShards.
+ * Writes clamped coordinates into a pre-allocated 4-element `out` array when supplied.
+ */
+export function computeDevourAnchorCoords(width, height, out) {
+  const W = Number.isFinite(width) && width > 0 ? Math.max(320, width) : 1280;
+  const H = Number.isFinite(height) && height > 0 ? Math.max(320, height) : 720;
+  const maxShardX = Math.max(SHARD_MARGIN_X, W - SHARD_MARGIN_X);
+  const maxShardY = Math.max(SHARD_TOP_SAFE_Y, H - SHARD_BOTTOM_SAFE_Y);
+  const target = out || [
+    { x: 0, y: 0 },
+    { x: 0, y: 0 },
+    { x: 0, y: 0 },
+    { x: 0, y: 0 },
+  ];
+  target[0].x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, Math.min(140, W * 0.25)));
+  target[0].y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, SHARD_TOP_SAFE_Y));
+  target[1].x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, W * 0.5));
+  target[1].y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, Math.max(SHARD_TOP_SAFE_Y, 74)));
+  target[2].x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, Math.max(W - 180, W * 0.75)));
+  target[2].y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, SHARD_TOP_SAFE_Y));
+  target[3].x = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, W * 0.5));
+  target[3].y = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, H - 44));
+  return target;
+}
+
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 export function generateSeed132() {

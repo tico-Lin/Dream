@@ -14,6 +14,7 @@ import {
   CUE_TOP_SAFE_Y,
   CUE_BOTTOM_SAFE_Y,
   CUE_FLIP_HYSTERESIS_PX,
+  computeDevourAnchorCoords,
 } from "../core/constants.js";
 import { getComfortScales, resolveComfortColor } from "../platform/comfort.js";
 
@@ -513,15 +514,7 @@ export class CanvasRenderer {
       // v1.5 0.5s HUD Devour Telegraph crimson suction beams
       if (sim.boss.devourPending && sim.boss.devourTelegraphTimer > 0) {
         const pullProg = 1 - sim.boss.devourTelegraphTimer / 0.5;
-        const anchors = this._devourAnchors;
-        anchors[0].x = Math.min(140, W * 0.25);
-        anchors[0].y = 44;
-        anchors[1].x = W * 0.5;
-        anchors[1].y = 74;
-        anchors[2].x = Math.max(W - 180, W * 0.75);
-        anchors[2].y = 44;
-        anchors[3].x = W * 0.5;
-        anchors[3].y = H - 44;
+        const anchors = computeDevourAnchorCoords(W, H, this._devourAnchors);
         ctx.save();
         const beamAlpha = (0.35 + pullProg * 0.6) * (soft ? 0.55 : 1);
         ctx.strokeStyle = pal.danger;
