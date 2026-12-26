@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.33.0 — 玩法與關卡大進化：真・音遊譜面音符 × 真・肉鴿 12 遺物／6 聯動／異變詞綴 × 關卡波次升級
+- **音遊大師（`RHYTHM`）升級真實 132 BPM 譜面音符與五聲音階演奏（`src/core/rules/rhythm-mode.js`、`src/audio/sound-clock.js`、`src/render/canvas-renderer.js`）**：不再只是把街機判定縮窄，現於第一關、第二關、頭目戰依 132 BPM 漸進生成世界空間譜面音符（`rhythmNotes`），搭配 osu! 風格 2 拍收束縮環（Approach Circle）與相鄰音符引導虛線；在縮環貼合靶心瞬間踩拍擊中會演奏 132 Hz 諧波五聲音階旋律（`playRhythmNote`）並直接重創節點／頭目，漏拍過期則明確判定 `MISS` 斷連，讓音遊模式具備真正的讀譜、連段與演奏爽感。
+- **輪迴肉鴿（`ROGUELITE`）擴充至 12 種質變能力 × 6 組流派聯動 × 5 種每幕異變場域（`src/core/rules/roguelite-mode.js`、`src/render/canvas-renderer.js`）**：遺物池翻倍新增 6 種大幅改變場上打法的質變遺物——`⚡電弧鏈`（連鎖閃電）、`🌀黑洞井`（超廣域減速奇點）、`⏳慢時鐘`（高能子彈時間）、`💎稜鏡裂`（彈幕轉貫穿稜鏡）、`🔥超頻心`（殘血雙倍狂暴）與`💣軌道雷`（重拍自動埋雷清彈），並新增 `雷暴反應爐`、`事件視界`、`稜鏡雷海` 3 組流派聯動；每進入新關卡自動擲骰 1 項場域異變詞綴（`引力脈動`、`超頻彈雨`、`高能場域`、`黃金餘燼`、`鏡面彈壁`），讓每一輪構築與關卡節奏皆不重複。
+- **全模式關卡豐富化（`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：第一關新增主動可擊碎的「能量靶心目標（`act1Targets`）」與射程鎖定線（打爆 3 顆即可痛快通關，告別開局乾等）；第二關旋轉節點於半血後反轉軌道並交替施放「三連扇形彈」與「四向十字彈」，同時調高保底分數避免節點未打完就草草跳過。
+- **無頭驗證與全齡護眼加固（32/32）**：新增 `scripts/verify-v133.mjs`（Suite 32a–32h），實測音遊譜面生成／有序引導線／命中旋律／不重複扣分漏拍、肉鴿 12 遺物與 6 聯動／異變詞綴／電弧消彈／軌道雷擊殺頭目安全防護／慢時鐘即時彈幕降速、第一關靶心擊破與第二關雙彈型反轉、護眼模式零抖動色票契約、320px 安全區與 `NaN` 防呆、`playRhythmNote` 護眼正弦波與聲部回收，以及 `v1.33.0` 快取同步。
+
 ### v1.32.0 — Boss 最終階段吞噬前兆狀態機修復與紅束／碎片座標 SSOT 對齊（零新介面終局因果修復）
 - **修復 Boss P3 吞噬前兆首幀誤觸「護盾全破 · 2× 傷害」的關鍵狀態機漏洞（`src/core/simulation.js`）**：修正先前進入頭目第三階段（`triggerBossPhase3Devour()`）後，在 `0.5s` 吞噬前兆倒數期間尚未生成 `uiShards`（`uiShards.length === 0`），下一幀 `step()` 即因 `aliveCount === 0` 提前將 `boss.vulnerable` 設為 `true` 並誤發「護盾全破 · 2× 傷害」橫幅、直接跳過 4 塊介面碎片破甲機制的問題。現於 `triggerBossPhase3Devour()` 明確重置 `boss.vulnerable = false`，並為 P3 碎片迴圈補上 `!this.boss.devourPending && this.uiShards.length > 0` 守衛，完整還原「0.5s 前兆 → 介面碎裂成 4 塊武器 → 甩回砸破全數碎片 → 核心暴露 2× 爆發」的終局爽感。
 - **統一吞噬紅束錨點與介面碎片生成座標 SSOT（`src/core/constants.js`、`src/core/simulation.js`、`src/render/canvas-renderer.js`）**：抽出零 GC 純函式 `computeDevourAnchorCoords(width, height, out)`，將原先渲染層寫死於 `y = 44` 且未受窄螢幕邊界夾限的 `_devourAnchors` 全面對齊至 `SHARD_TOP_SAFE_Y = 64` 與 `SHARD_MARGIN_X = 54`，消除 0.5 秒吞噬紅束與碎片生成瞬間的 20px 視覺跳變。
