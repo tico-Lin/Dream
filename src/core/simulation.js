@@ -21,6 +21,7 @@ import {
   BOSS_SHIELD_R,
   UI_ARMOR_WORDS,
   computeBlastFloatY,
+  computeDevourAnchorCoords,
   generateSeed132,
 } from "./constants.js";
 import { getRuleModule } from "./rules/index.js";
@@ -684,6 +685,7 @@ export class GameSimulation {
     this.boss.phase = 3;
     this.boss.shield = 0;
     this.boss.maxShield = 0;
+    this.boss.vulnerable = false;
     this.boss.devourTelegraphTimer = 0.5;
     this.boss.devourPending = true;
     this.bossParry.active = false;
@@ -710,32 +712,27 @@ export class GameSimulation {
       quote: "介面變成武器了！按住牽引碎片砸向頭目核心！",
     });
 
-    const W = this.width;
-    const H = this.height;
-    const maxShardX = Math.max(SHARD_MARGIN_X, W - SHARD_MARGIN_X);
-    const maxShardY = Math.max(SHARD_TOP_SAFE_Y, H - SHARD_BOTTOM_SAFE_Y);
-    this.uiShards = [];
-    const coords = [
-      { x: Math.min(140, W * 0.25), y: SHARD_TOP_SAFE_Y, label: "♥ 生命條" },
-      { x: W * 0.5, y: Math.max(SHARD_TOP_SAFE_Y, 74), label: "頭目血條" },
-      { x: Math.max(W - 180, W * 0.75), y: SHARD_TOP_SAFE_Y, label: this.relics[0] ? this.relics[0].tag : "分數欄" },
-      { x: W * 0.5, y: H - 44, label: this.relics[1] ? this.relics[1].tag : "節拍器" },
+    const anchors = computeDevourAnchorCoords(this.width, this.height);
+    const labels = [
+      "♥ 生命條",
+      "頭目血條",
+      this.relics[0] ? this.relics[0].tag : "分數欄",
+      this.relics[1] ? this.relics[1].tag : "節拍器",
     ];
+    this.uiShards = [];
     for (let idx = 0, len = UI_ARMOR_WORDS.length; idx < len; idx++) {
       const item = UI_ARMOR_WORDS[idx];
-      const c = coords[idx];
-      const sx = Math.min(maxShardX, Math.max(SHARD_MARGIN_X, c.x));
-      const sy = Math.min(maxShardY, Math.max(SHARD_TOP_SAFE_Y, c.y));
+      const a = anchors[idx];
       this.uiShards.push({
-        x: sx,
-        y: sy,
-        vx: (this.boss.x - sx) * 0.45,
-        vy: (this.boss.y - sy) * 0.45,
+        x: a.x,
+        y: a.y,
+        vx: (this.boss.x - a.x) * 0.45,
+        vy: (this.boss.y - a.y) * 0.45,
         w: SHARD_W,
         h: SHARD_H,
         word: item.word,
         counter: item.counter,
-        label: c.label,
+        label: labels[idx],
         alive: true,
       });
     }
@@ -1554,7 +1551,7 @@ export class GameSimulation {
       }
     }
 
-    if (this.state === "BOSS" && this.boss.phase === 3) {
+    if (this.state === "BOSS" && this.boss.phase === 3 && !this.boss.devourPending && this.uiShards.length > 0) {
       const shardPullRange = this.getShardPullRange();
       let aliveCount = 0;
       for (let i = 0, len = this.uiShards.length; i < len; i++) {
