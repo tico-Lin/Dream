@@ -93,6 +93,29 @@ export function drawAct1Target(ctx, x, y, radius, strokeColor, lineWidth = 2.2) 
 }
 
 /**
+ * v1.51.0 All-Ages Shape-Coding SSOT for Boss Dual-Beat Parry Pips.
+ * Renders a static-orientation concentric bullseye orb (filled outer ring + inner ring)
+ * to eliminate the 45-degree diamond collision with Boss P1 #FFD166 enemy bullets
+ * ("diamonds dodge, bullseyes hit"). Zero GC, zero save()/restore()/rotate().
+ */
+export function drawBossParryPip(ctx, x, y, radius = 9, fillColor = "#00FFD1", strokeColor = "#FFD166", lineWidth = 2) {
+  if (!ctx || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const r = Number.isFinite(radius) && radius > 0 ? Math.max(4, radius) : 9;
+  const innerR = r * 0.48;
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(x, y, innerR, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/**
  * Zero-GC SSOT cursor geometry for desktop and touch.
  * Guarantees clear radial separation between the 6-8px core, inner dashed beat target ring,
  * outer solid R-as-Ammo energy arc, and overload release cue.
@@ -620,19 +643,12 @@ export class CanvasRenderer {
         ctx.arc(0, 0, pipDist, 0, Math.PI * 2);
         ctx.stroke();
 
+        const pipStroke = resolveComfortColor("#FFD166", soft);
         for (let p = 0; p < sim.bossParry.pipsRemaining; p++) {
           const ang = p * Math.PI + prog * Math.PI * 1.25;
           const px = Math.cos(ang) * pipDist;
           const py = Math.sin(ang) * pipDist;
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate(ang + Math.PI / 4);
-          ctx.fillStyle = pipCol;
-          ctx.strokeStyle = resolveComfortColor("#FFD166", soft);
-          ctx.lineWidth = 2;
-          ctx.fillRect(-7, -7, 14, 14);
-          ctx.strokeRect(-7, -7, 14, 14);
-          ctx.restore();
+          drawBossParryPip(ctx, px, py, 9, pipCol, pipStroke, 2);
         }
 
         // World-space numeric step countdown (2 -> 1) + range prompt

@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.51.0（頭目雙拍彈反點「同心圓靶心」形狀統一 — 終結與 P1 菱形敵彈撞型）
+- **修復頭目戰雙拍彈反點（`bossParry` pips）與 P1 敵方子彈同為 45° 金邊菱形的視覺語義衝突（`src/render/canvas-renderer.js`）**：自 v1.39.0 與 v1.49.0 確立全齡形狀雙編碼契約（「尖銳 45° 菱形＝危險彈幕要閃、圓形／同心靶心＝可互動目標要打」）以來，頭目戰開啟雙拍彈反時環繞頭目旋轉的 2 顆彈反點卻仍沿用旋轉 45° 實心菱形（`fillRect/strokeRect`）搭配 `#FFD166` 金邊，與頭目第一階段的 `#FFD166` 菱形彈幕在形狀與色系上完全撞車，容易導致小朋友、銀髮族與色覺辨識障礙玩家在最緊張的彈反時機誤判為彈幕而閃開。
+- **抽出零 GC 純函式 `drawBossParryPip()` 完成全遊戲形狀語義 SSOT**：將頭目彈反點改繪為**靜態同心圓靶心球（實心拍點色外環＋同心內靶環）**，完整保留踩拍亮白／未踩拍青色的即時節拍提示與護眼減動柔和金邊（`#E0B85C`），同時省去每幀每顆彈反點的 `save()/translate()/rotate()/restore()` 狀態切換，零新增按鈕、零額外視覺噪音、零 60Hz GC。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v151.mjs`（Suite 50a–50e），驗證 `drawBossParryPip()` 同心圓幾何與 `NaN`/異常半徑防呆、完整 `CanvasRenderer.render()` 頭目彈反場景下「彈反同心圓 vs P1 菱形敵彈」零撞型、踩拍／非踩拍色與護眼模式 `#E0B85C` 柔和描邊、靜態 SSOT 契約及 `sw.js` 快取同步至 `dream-heresy132-v1.51.0`。
+
 ### v1.50.0（終結開局／重開／選強化後 `Space` 踩拍被殘留按鈕焦點靜默吞拍 — 全齡進場焦點釋放 SSOT）
 - **修復進場與轉場按鈕殘留焦點劫持 `Space` 爆破的真實痛點（`src/platform/hud.js`）**：修正先前 v1.43 僅處理頂部 `.safe-controls` 與暫停選單按鈕，卻遺漏玩家每局必點的三個「關閉浮層進入戰鬥」入口按鈕（`#startBtn`、`#playAgainBtn` 與肉鴿／街機 `.relic-card`）的缺陷——先前點擊開局、再玩一局或選完強化後，浮層雖已隱藏，但瀏覽器焦點仍殘留在隱藏按鈕上，導致玩家在第一拍按下 `Space` 踩拍爆破時被 `InputController._isUiTarget()` 誤判為 UI 目標而靜默吞拍。
 - **抽出零 GC 純函式 `releaseBattleEntryFocus()` 單一真相原語**：於 `#startBtn`、`#playAgainBtn`、`.relic-card` 點擊與 `onRunStarted()` 關閉所有浮層進入戰鬥時統一釋放隱藏按鈕焦點（同時完整保留開啟中對話框的 WCAG 鍵盤焦點陷阱與 `.safe-controls` 鍵盤導航契約），零新增 DOM、零新按鈕、零 60Hz GC。
