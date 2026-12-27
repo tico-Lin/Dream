@@ -67,6 +67,13 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.46.0 — 全站 DOM × Boss P3 畫布護眼減動色票單一真相化（零新介面、光敏與全齡一致柔和）
+- **修復 Boss P3 介面碎片殘留高飽和紅字（`src/render/canvas-renderer.js`）**：將終局第三階段 UI 護甲碎片文字（`【${sh.word}】`）由寫死 `"#FF6B6B"` 接入 `resolveComfortColor("#FF6B6B", soft)`，在護眼減動模式下自動映射為柔和暖橘紅 `#FF8A65`（標準模式維持原色不變，零 60Hz GC）。
+- **建立全站 DOM 護眼色票 CSS 變數單一真相（`index.html`、`styles/main.css`）**：
+  - 移除 `index.html` 中 `#multVal`、`#debtBtn`、`#streakLabel` 的硬編碼內聯霓虹色票（保留 `#debtBtn` 預設 `display:none;` 與 `.safe-controls` 嚴格 4 鍵契約）。
+  - 於 `styles/main.css` 的 `:root` 補齊語意色票（`--mint`、`--amber`、`--red`、`--danger`、`--heart`、`--danger-cue`），收斂全站散落的 `#00FFD1`／`#FFD166`／`#FF2A2A`／`#FF2A4A`／`#FF4D6D`／`#FF8FA3`，並在 `body.comfort-mode` 統一對齊 `src/platform/comfort.js` 的柔和護眼色盤（`#4ECDC4`／`#E0B85C`／`#E89B72`／`#FF8A65`／`#FFE8A3`），同步柔化 `.devour-telegraph`、`.heart`、`.comfort-active`、`.hallucination-oracle` 與 `.fake-tremor-pill` 光暈。
+- **版本與自動化驗證**：新增 `scripts/verify-v146.mjs`（Suite 45a–45e）涵蓋 Boss P3 碎片 Canvas 護眼實測、`index.html` 零內聯霓虹與 4 鍵契約、`styles/main.css` 語意變數收斂、與 `comfort.js` 1-to-1 色盤對齊，並同步 `package.json` 與 `sw.js` 快取至 `1.46.0`。
+
 ### v1.45.0 — 修復每局開局 Beat 0（第一小節第 1 拍重拍）靜默吞拍 × 校準面板冪等性與快捷鍵防呆
 - **根除每局開局 Beat 0 靜默吞拍（`src/platform/hud.js`、`src/main.js`、`src/audio/sound-clock.js`）**：
   - 修正先前按下「開始遊戲」或「再玩一局」後，`hud.onRunStarted()` 無條件呼叫 `setCalibrationOpen(false)`，即使校準面板原本未開啟仍觸發 `onCalibrationToggle(false)` 並將 `sound.lastBeatIndex` 從 `-1` 提前覆寫成 `0`，導致預設 `avOffsetMs <= 0` 的玩家每局開局第 1 拍重拍鐘聲／踢鼓與首拍教學浮字都被靜默吞掉 454ms 的時序缺陷。

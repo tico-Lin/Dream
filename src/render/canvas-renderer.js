@@ -758,7 +758,7 @@ export class CanvasRenderer {
         }
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = "#FF6B6B";
+        ctx.fillStyle = resolveComfortColor("#FF6B6B", soft);
         ctx.font = "bold 13px monospace";
         ctx.textAlign = "center";
         ctx.fillText(`【${sh.word}】`, 0, -1);
