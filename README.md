@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.53.0（全裝置混合指標鎖定與輸入守衛 SSOT — 消除觸控蓄能中滑鼠／觸控板誤劫持瞬移與光環驟縮）
+- **修復觸控／滑鼠混合裝置在按住蓄能時被異 ID 滑鼠事件瞬間劫持的實戰痛點（`src/platform/input.js`）**：修正先前 `pointermove` 與 `pointerdown` 僅封鎖 `e.pointerType !== "mouse"` 的次指標，導致在觸控筆電、Chromebook、iPad 觸控板或會派發相容滑鼠事件的行動瀏覽器上，玩家單指按住蓄能（`activePointerId` 鎖定中）只要手掌擦到觸控板或滑鼠微動，便直接繞過鎖定把玩家核心瞬間傳送進彈幕並將觸控防指腹大環（`24/33px`）驟縮回桌機小環（`11/18px`）的致命誤觸缺陷。
+- **抽出零 GC 純函式 `shouldBlockSecondaryPointer(activePointerId, pointerId)` 並重排輸入守衛順序**：統一由 `shouldBlockSecondaryPointer()` 在 `pointermove` 與 `pointerdown` 嚴格攔截所有異 ID 次指標（含 `mouse`／`touch`／`pen`），同時完整保留桌機右鍵快捷爆破（不破壞牽引、不瞬移核心、不誤切觸控模式）；並將 `onPointerMode()` 下移至彈窗、UI 按鈕與中鍵／側鍵守衛之後，杜絕點擊 HUD 按鈕或彈窗時誤切游標尺寸（零新增 UI、零 GC、`.safe-controls` 嚴守 4 鍵契約）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v153.mjs`（Suite 52a–52e），完整驗證 `shouldBlockSecondaryPointer()` 真值表、觸控按住期間異 ID 滑鼠零瞬移／零縮環與放開後正常恢復、桌機同／異 ID 右鍵快捷爆破零回歸、彈窗／UI／中側鍵守衛前置順序，以及 `sw.js` 快取同步至 `dream-heresy132-v1.53.0`。
+
 ### v1.52.0（頭目終局 P3 護耳 132 BPM 踢鼓波形與限幅餘裕 SSOT — 消除裸鋸齒波刺耳破音與壓縮器抽吸）
 - **修復預設模式下頭目第三階段（Boss P3）132 BPM 踢鼓刺耳刮耳與壓縮器抽吸硬傷（`src/audio/sound-clock.js`）**：修正先前 `playBeat()` 在預設模式進入 Boss P3 時，將未經任何低通濾波的全頻寬裸鋸齒波（`sawtooth`）以單聲部峰值 `0.576`（約 `-4.79 dBFS`）直接灌入 `-6 dB` 20:1 磚牆限幅器，導致耳機與手機／筆電喇叭玩家每 `454.5ms` 承受一次刺耳蜂鳴與壓縮器抽吸（把同期節拍提示與爆破音一起壓扁）的聽覺疲勞問題。
 - **抽出零 GC 護耳波形與餘裕原語 `resolveKickWaveform()` × `KICK_PEAK_HEADROOM = 0.46`**：在零新增音訊節點、零額外 CPU／GC 與零新 UI 按鈕的前提下，將 Boss P3 與第 1 拍重拍踢鼓統一收斂為溫潤具穿透力的三角波（`triangle`，護眼模式維持純淨 `sine`），並將單聲部踢鼓峰值安全夾限於 `0.46`（約 `-6.74 dBFS`），為 4/4 中頻木魚、反拍小鼓與連拍和聲保留乾淨動態餘裕。

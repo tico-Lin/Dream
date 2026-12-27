@@ -1,10 +1,22 @@
 /**
- * Unified Single-Button PointerEvent + Keyboard input controller (v1.5).
+ * Unified Single-Button PointerEvent + Keyboard input controller (v1.5 / v1.53).
  * - Unified Primary Flow (Mouse Left / Touch / Pen):
  *   Press & Hold tethers particles and charges R-as-Ammo; Release triggers Beat Blast.
  * - Power-User Shortcuts (Desktop):
  *   Right-click or Spacebar triggers Beat Blast immediately without breaking tether.
  */
+
+/**
+ * v1.53.0 Pure zero-GC secondary pointer lock SSOT.
+ * Blocks any foreign pointerId (including stray mouse/trackpad/palm/multi-touch
+ * events) while a primary pointer is actively held, preventing core teleportation
+ * and premature touch-ring shrinkage on hybrid touch+mouse devices.
+ * @param {number | null} activePointerId
+ * @param {number} pointerId
+ */
+export function shouldBlockSecondaryPointer(activePointerId, pointerId) {
+  return activePointerId !== null && pointerId !== activePointerId;
+}
 
 export class InputController {
   /**
@@ -54,7 +66,7 @@ export class InputController {
   attach() {
     this._bound.pointermove = (e) => {
       if (this.isModalOpen?.()) return;
-      if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+      if (shouldBlockSecondaryPointer(this.activePointerId, e.pointerId)) {
         return;
       }
       this.onPointerMode?.(e.pointerType === "touch");
@@ -62,14 +74,18 @@ export class InputController {
     };
 
     this._bound.pointerdown = (e) => {
-      this.onPointerMode?.(e.pointerType === "touch");
       if (this.isModalOpen?.() || this._isUiTarget(e.target)) return;
-      // v1.10 Ignore secondary stray fingers so multi-touch never teleports the player core
-      if (e.pointerType !== "mouse" && this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-        return;
-      }
       // v1.14 Ignore mouse middle/side buttons before moving player core
       if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2) return;
+      // v1.10 / v1.53 Ignore secondary pointers (stray fingers OR hybrid mouse/trackpad) while primary is held
+      if (shouldBlockSecondaryPointer(this.activePointerId, e.pointerId)) {
+        // Preserve desktop right-click blast shortcut without teleporting held core or flipping touch mode
+        if (e.pointerType === "mouse" && e.button === 2) {
+          this.onBlast();
+        }
+        return;
+      }
+      this.onPointerMode?.(e.pointerType === "touch");
       this._dispatchMove(e);
 
       // Right-click power-user shortcut on mouse
