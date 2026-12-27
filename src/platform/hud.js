@@ -403,7 +403,11 @@ export class HudController {
   _bindButtons() {
     document.getElementById("startBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
     document.getElementById("playAgainBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
-    document.getElementById("pauseRestartBtn")?.addEventListener("click", () => {
+    document.getElementById("pauseRestartBtn")?.addEventListener("click", (e) => {
+      if (shouldReleaseHudButtonFocus(e?.detail)) {
+        this._focusStack.length = 0;
+        e.currentTarget?.blur?.();
+      }
       this.setPauseOpen(false);
       this.onStart(this.selectedModeId);
     });
@@ -594,7 +598,9 @@ export class HudController {
 
   setCalibrationOpen(open) {
     const wasOpen = this.isCalibrating;
-    this.isCalibrating = Boolean(open);
+    const next = Boolean(open);
+    if (wasOpen === next) return;
+    this.isCalibrating = next;
     this._calibSamples = [];
     this.el.calibModal?.classList.toggle("open", this.isCalibrating);
     if (this.isCalibrating) {

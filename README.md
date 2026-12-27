@@ -67,6 +67,15 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.45.0 — 修復每局開局 Beat 0（第一小節第 1 拍重拍）靜默吞拍 × 校準面板冪等性與快捷鍵防呆
+- **根除每局開局 Beat 0 靜默吞拍（`src/platform/hud.js`、`src/main.js`、`src/audio/sound-clock.js`）**：
+  - 修正先前按下「開始遊戲」或「再玩一局」後，`hud.onRunStarted()` 無條件呼叫 `setCalibrationOpen(false)`，即使校準面板原本未開啟仍觸發 `onCalibrationToggle(false)` 並將 `sound.lastBeatIndex` 從 `-1` 提前覆寫成 `0`，導致預設 `avOffsetMs <= 0` 的玩家每局開局第 1 拍重拍鐘聲／踢鼓與首拍教學浮字都被靜默吞掉 454ms 的時序缺陷。
+  - `HudController.setCalibrationOpen(open)` 加入冪等狀態轉移守衛（`if (wasOpen === next) return;`），`SoundClock.resetOrigin()` 同步歸零 `calibrating = false`，且 `main.js` `onCalibrationToggle(false)` 僅在 `sound.lastBeatIndex >= 0` 時重同步拍點索引，確保在 `0ms`、正偏移（如藍牙 `+120ms`）與負偏移（`-80ms`）下皆精準觸發第 0 拍重拍且絕不重複或跳拍。
+- **補齊重開按鈕焦點釋放與 `KeyT` 組合鍵防呆（`src/platform/hud.js`、`src/main.js`）**：
+  - 暫停選單的 `#pauseRestartBtn` 比照 `#pauseResumeBtn` 套用 `shouldReleaseHudButtonFocus(e?.detail)`，杜絕滑鼠點「↺ 重新開始」後焦點殘留於 `#pauseBtn` 劫持後續 `Space` 踩拍爆破。
+  - `main.js` 的夢魘模式 `KeyT` 借拍監聽補上 `!e.ctrlKey && !e.metaKey && !e.altKey` 守衛，避免桌面玩家按 `Ctrl+T`／`Cmd+T` 開新分頁時誤觸發時間欠條。
+- **版本與自動化驗證**：新增 `scripts/verify-v145.mjs`（Suite 44a–44e）涵蓋 `setCalibrationOpen` 冪等性、`avOffsetMs = 0 / +120 / -80` 三組開局 Beat 0 完整觸發、校準中重開邊界、`#pauseRestartBtn` 指標焦點釋放與 `KeyT` 修飾鍵防呆，並同步 `package.json` 與 `sw.js` 快取至 `1.45.0`。
+
 ### v1.44.0 — 統一 2 拍安全復歸橋 `applySafeResumeBridge()` × 修復輪迴肉鴿滿池（12/12 遺物）零覆蓋橫幅與行動端觸控防誤爆
 - **統一 2 拍安全復歸橋（`src/core/simulation.js`）**：將分散於 `setPaused(false)` 與 `chooseRelic()` 的 2 拍倒數（`BEAT_S * 2`）、`>= 1.2s` 無敵緩衝、牽引／冷卻／手速清零與游標歸零邏輯收斂為單一真相方法 `applySafeResumeBridge(minInvuln = 1.2)`，同步補齊遺物池已滿（`options.length === 0`）自動換幕的安全保護，並完整保留 `RHYTHM`／`HERESY-∞`（`!allowsRelics`）無縫 132 BPM 直跳節奏。
 - **修復輪迴肉鴿滿池（12/12 遺物）假選牌橫幅與 0ms 覆蓋（`src/core/rules/roguelite-mode.js`）**：`onBossDefeated()` 改先檢查剩餘遺物池；當全 12 項能力皆已集齊時，不再先發出矛盾的「選一個新能力迎戰！」並於 0ms 被 `onStageEnter()` 蓋掉，改由 `onStageEnter()` 一次性發出清晰的「第 N 輪 · 滿池共鳴」整合橫幅，搭配 `applySafeResumeBridge()` 給予全齡玩家穩定的 2 拍迎戰緩衝。

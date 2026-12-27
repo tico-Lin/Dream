@@ -150,7 +150,7 @@ hud = new HudController({
       sound.setCalibrating(false);
       if (sim.paused) {
         sound.pause();
-      } else {
+      } else if (sound.lastBeatIndex >= 0) {
         sound.lastBeatIndex = sound.beatPhase().index;
         acc = 0;
         lastTs = performance.now();
@@ -253,7 +253,17 @@ if (typeof window !== "undefined" && "DeviceMotionEvent" in window) {
 
 // Press T in Hallucination Mode to actively borrow +4 beats of Time Debt (#2)
 window.addEventListener("keydown", (e) => {
-  if (e.code === "KeyT" && !e.repeat && sim.isPlaying() && !sim.paused && !hud?.hasOpenModal() && sim.resumeCountdown <= 0) {
+  if (
+    e.code === "KeyT" &&
+    !e.repeat &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    sim.isPlaying() &&
+    !sim.paused &&
+    !hud?.hasOpenModal() &&
+    sim.resumeCountdown <= 0
+  ) {
     sim.triggerTimeDebt();
   }
 });

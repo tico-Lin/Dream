@@ -369,6 +369,7 @@ export class SoundClock {
 
   resetOrigin() {
     this.paused = false;
+    this.calibrating = false;
     this._pausedAt = null;
     this.clockOff = null;
     this.t0 = this.now();
