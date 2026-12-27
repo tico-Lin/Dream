@@ -1054,6 +1054,8 @@ export class GameSimulation {
     this.aiRightCount++;
 
     const preVentR = this.R;
+    // v1.58.0 R-as-Ammo SSOT snapshot: all score/damage payouts in this blast use pre-vent R & multiplier
+    const preVentMult = this.getMultiplier();
     this.lastCounterHits = 0;
     this.lastDownbeatBonus = false;
     const { perfectSec, goodSec } = this.rules.getTimingWindows(this);
@@ -1079,9 +1081,9 @@ export class GameSimulation {
       this.emit("sound", { name: "perfectBlast" });
       const gradeY = computeBlastFloatY(this.my, this.height, this.touchInput, 0);
       if (isDownbeatBonus) {
-        this.addFloat(this.mx, gradeY, `★ 重拍 PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#FFD166", 17);
+        this.addFloat(this.mx, gradeY, `★ 重拍 PERFECT! ×${preVentMult.toFixed(1)}`, "#FFD166", 17);
       } else {
-        this.addFloat(this.mx, gradeY, `PERFECT! ×${this.getMultiplier().toFixed(1)}`, "#00FFD1", 16);
+        this.addFloat(this.mx, gradeY, `PERFECT! ×${preVentMult.toFixed(1)}`, "#00FFD1", 16);
       }
     } else if (beatPhase.distSec <= goodSec) {
       grade = "GOOD";
@@ -1110,7 +1112,7 @@ export class GameSimulation {
     const radius = this.getBlastRadius(grade);
 
     // v1.5 R-as-Ammo: Blast power scales with live Kuramoto R, and on-beat blasts vent phase pressure
-    const ammoMult = 0.7 + this.R * 1.35;
+    const ammoMult = 0.7 + preVentR * 1.35;
     const power = this.rules.computeBlastPower(this, grade, basePower) * ammoMult;
     // v1.11/v1.13 Honest All-Ages Safety Vent: normal OFF-BEAT vents 0.08; emergency release during red overSyncWarning vents 0.20 so players genuinely escape overload
     this.lastVentAmount =
@@ -1161,7 +1163,7 @@ export class GameSimulation {
         // v1.48.0: phase venting is exclusively governed by scatterPhase(targetR, true) above
       }
     }
-    this.score += hitCount * 1.4 * power * this.getMultiplier();
+    this.score += hitCount * 1.4 * power * preVentMult;
     this.spawnEmbers(
       this.mx,
       this.my,
@@ -1190,7 +1192,7 @@ export class GameSimulation {
     if (counterHits > 0) {
       this.lastCounterHits = counterHits;
       const counterDmg = counterHits * 22 * (isDownbeatBonus ? 1.25 : 1);
-      this.score += counterHits * 18 * this.getMultiplier();
+      this.score += counterHits * 18 * preVentMult;
       this.addFloat(this.mx, computeBlastFloatY(this.my, this.height, this.touchInput, 22), `⚡ 反擊 ×${counterHits}`, "#FFD166", 15);
       if (this.state === "ACT2" && this.nodes.length > 0) {
         let bestIdx = 0;
@@ -1243,7 +1245,7 @@ export class GameSimulation {
         if (Math.hypot(tgt.x - this.mx, tgt.y - this.my) < targetRange) {
           this._swapRemove(this.act1Targets, i);
           this.act1TargetsBroken++;
-          this.score += 80 * this.getMultiplier();
+          this.score += 80 * preVentMult;
           this.hitstop = Math.max(this.hitstop, 0.045);
           this.shake = Math.max(this.shake, 8);
           this.spawnEmbers(tgt.x, tgt.y, 18, "#FFD166", 280);
@@ -1286,7 +1288,7 @@ export class GameSimulation {
           this.bossParry.pipsRemaining--;
           this.spawnEmbers(this.boss.x, this.boss.y, 18, "#00FFD1", 340);
           if (this.bossParry.pipsRemaining > 0) {
-            this.score += 150 * this.getMultiplier();
+            this.score += 150 * preVentMult;
             this.hitstop = Math.max(this.hitstop, 0.04);
             this.bossParry.timer = Math.max(this.bossParry.timer, BEAT_S * 1.15);
             this.aiWarnTimer = this.bossParry.timer;
@@ -1299,8 +1301,8 @@ export class GameSimulation {
             this.hitstop = 0.07;
             this.shake = 16;
             this.bullets.length = 0;
-            const parryDmg = Math.round(280 * (1 + this.R));
-            this.score += 420 * this.getMultiplier();
+            const parryDmg = Math.round(280 * (1 + preVentR));
+            this.score += 420 * preVentMult;
             this.addFloat(this.boss.x, this.boss.y - 96, `★ 雙拍彈反成功 -${parryDmg}！`, "#00FFD1", 21);
             this.damageBoss(parryDmg);
           }
@@ -1310,7 +1312,7 @@ export class GameSimulation {
       }
 
       if (this.state === "BOSS" && this.boss.active && dBoss < radius + 68) {
-        let dmg = 48 * power * (1 + this.R * 0.8);
+        let dmg = 48 * power * (1 + preVentR * 0.8);
         if (this.boss.phase === 1 && this.boss.ringCount > 0 && grade === "PERFECT") {
           this.boss.ringCount--;
           this.addFloat(this.boss.x, this.boss.y - 68, "外環擊破！", "#FFD166", 17);
