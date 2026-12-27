@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.50.0（終結開局／重開／選強化後 `Space` 踩拍被殘留按鈕焦點靜默吞拍 — 全齡進場焦點釋放 SSOT）
+- **修復進場與轉場按鈕殘留焦點劫持 `Space` 爆破的真實痛點（`src/platform/hud.js`）**：修正先前 v1.43 僅處理頂部 `.safe-controls` 與暫停選單按鈕，卻遺漏玩家每局必點的三個「關閉浮層進入戰鬥」入口按鈕（`#startBtn`、`#playAgainBtn` 與肉鴿／街機 `.relic-card`）的缺陷——先前點擊開局、再玩一局或選完強化後，浮層雖已隱藏，但瀏覽器焦點仍殘留在隱藏按鈕上，導致玩家在第一拍按下 `Space` 踩拍爆破時被 `InputController._isUiTarget()` 誤判為 UI 目標而靜默吞拍。
+- **抽出零 GC 純函式 `releaseBattleEntryFocus()` 單一真相原語**：於 `#startBtn`、`#playAgainBtn`、`.relic-card` 點擊與 `onRunStarted()` 關閉所有浮層進入戰鬥時統一釋放隱藏按鈕焦點（同時完整保留開啟中對話框的 WCAG 鍵盤焦點陷阱與 `.safe-controls` 鍵盤導航契約），零新增 DOM、零新按鈕、零 60Hz GC。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v150.mjs`（Suite 49a–49e），覆蓋 `releaseBattleEntryFocus()` 邊界與 `body`/無 DOM 防呆、端對端 `HudController` + `InputController` 驗證 `#startBtn`／`#playAgainBtn`／`.relic-card` 進入對局後首拍 `Space` 100% 觸發 `onBlast()` 不吞拍、`onRunStarted()` 程式化開局焦點淨空、既有鍵盤暫停焦點歸位零回歸，以及 `sw.js` 快取同步至 `dream-heresy132-v1.50.0`。
+
 ### v1.49.0（第一關能量靶心「同心圓靶心」形狀雙編碼升級 — 終結與敵彈菱形撞型）
 - **修復第一關能量靶心（`act1Targets`）與敵方子彈同為 45° 菱形的視覺衝突（`src/render/canvas-renderer.js`）**：自 v1.39.0 確立全齡形狀雙重編碼契約（「尖銳菱形＝敵彈要閃、圓形＝友方／目標要互動」）以來，第一關新手期出現的能量靶心卻仍沿用旋轉 45° 菱形且共用暖金色系，導致小朋友、長輩與色覺辨識障礙玩家在開局前 5 秒容易誤把靶心當成危險彈幕躲開。
 - **抽出零 GC 純函式 `drawAct1Target()` 並同步強化護眼減動契約**：將第一關靶心改繪為清晰直覺的**靜態同心圓靶心（外環＋內環＋中心靶點）**，徹底與敵彈菱形區隔；同時移除原本的旋轉動畫（`ctx.rotate`）與護眼模式下的拍點縮放脈動（`soft ? 0 : beatFlash * 5`），零 `save()/restore()`、零 60Hz 物件配置、零新增 HUD 按鈕。

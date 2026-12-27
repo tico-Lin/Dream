@@ -200,6 +200,31 @@ export function shouldReleaseHudButtonFocus(eventDetail) {
   return Number.isFinite(d) && d > 0;
 }
 
+/**
+ * v1.50.0 Battle-Entry Focus Release SSOT.
+ * Releases residual focus from hidden overlay/modal buttons (#startBtn, #playAgainBtn, .relic-card)
+ * when transitioning into active gameplay so Space blasts are never silently swallowed by _isUiTarget().
+ * Safe in headless/Node environments and zero-GC.
+ */
+export function releaseBattleEntryFocus(triggerEl = null, doc = globalThis.document) {
+  let released = false;
+  if (triggerEl && typeof triggerEl.blur === "function") {
+    triggerEl.blur();
+    released = true;
+  }
+  const active = doc?.activeElement;
+  if (
+    active &&
+    active !== triggerEl &&
+    active !== doc?.body &&
+    typeof active.blur === "function"
+  ) {
+    active.blur();
+    released = true;
+  }
+  return released;
+}
+
 export class HudController {
   constructor({
     initialModeId = "arcade",
@@ -401,8 +426,14 @@ export class HudController {
   }
 
   _bindButtons() {
-    document.getElementById("startBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
-    document.getElementById("playAgainBtn").addEventListener("click", () => this.onStart(this.selectedModeId));
+    document.getElementById("startBtn").addEventListener("click", (e) => {
+      releaseBattleEntryFocus(e?.currentTarget);
+      this.onStart(this.selectedModeId);
+    });
+    document.getElementById("playAgainBtn").addEventListener("click", (e) => {
+      releaseBattleEntryFocus(e?.currentTarget);
+      this.onStart(this.selectedModeId);
+    });
     document.getElementById("pauseRestartBtn")?.addEventListener("click", (e) => {
       if (shouldReleaseHudButtonFocus(e?.detail)) {
         this._focusStack.length = 0;
@@ -720,6 +751,7 @@ export class HudController {
     this.el.relicModal.classList.remove("open");
     this.setPauseOpen(false);
     this.setCalibrationOpen(false);
+    releaseBattleEntryFocus(null);
     this.el.hudBottom.classList.remove("hidden");
     if (this.el.pauseBtn) {
       this.el.pauseBtn.style.display = "inline-flex";
@@ -876,10 +908,11 @@ export class HudController {
       desc.textContent = rel.desc;
       card.appendChild(desc);
 
-      card.addEventListener("click", () => {
+      card.addEventListener("click", (e) => {
         this.el.relicModal.classList.remove("open");
         document.body.classList.remove("show-cursor");
         this._syncModalIsolation();
+        releaseBattleEntryFocus(e?.currentTarget || card);
         this.onChooseRelic(rel.id);
       });
       this.el.relicGrid.appendChild(card);
