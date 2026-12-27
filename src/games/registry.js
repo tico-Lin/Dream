@@ -45,9 +45,12 @@ export const GAME_REGISTRY = [
     accent: "#ff6b9d",
     secondary: "#5ce1e6",
     icon: "⚡",
-    status: "coming-soon",
-    badge: "Phase 2 籌備中",
-    load: null,
+    status: "playable",
+    badge: "30秒爽衝",
+    load: async () => {
+      const mod = await import("./neon-drift/index.js");
+      return mod.mountNeonDrift;
+    },
   },
   {
     id: "heresy-132",

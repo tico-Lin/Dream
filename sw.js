@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.1.0";
+const CACHE_NAME = "dream-arcade-v2.2.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -20,6 +20,8 @@ const PRECACHE_ASSETS = [
   "./src/games/orbit-merge/planets.js",
   "./src/games/orbit-merge/engine.js",
   "./src/games/orbit-merge/index.js",
+  "./src/games/neon-drift/engine.js",
+  "./src/games/neon-drift/index.js",
 ];
 
 self.addEventListener("install", (event) => {
