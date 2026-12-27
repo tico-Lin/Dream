@@ -24,6 +24,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.4.0 — 全館共用底座、離線 PWA 修復與全齡無障礙大升級
+- **修復 P0 離線快取 404 缺陷**：移除 `sw.js`、`manifest.webmanifest` 與 `index.html` 中指向不存在 PNG 圖示的殘留路徑，統一採用既有 `assets/icon.svg`，確保 `cache.addAll()` 離線安裝 100% 成功；並於自動化測試加入 `PRECACHE_ASSETS` 逐項檔案存在檢核。
+- **全館便利性與零侵入遊戲中快捷控制**：大廳升級為「整張卡片皆可點擊開玩」並新增「▶ 繼續上次玩」一鍵續玩；舞台外掛不中斷遊戲的右上角迷你膠囊（即時切換靜音／護眼），搭配 `launchGame()` 網路失敗安全回退提示與 `Esc` 關閉存檔視窗。
+- **音訊省電與破紀錄慶祝回饋**：`AudioEngine` 新增 `visibilitychange` 切分頁自動 `suspend()`/`resume()` 防背景耗電，以及零外部檔 `playNewBestFanfare()`（Cmaj9 破紀錄慶祝和弦）。
+- **行動端與護眼無障礙達標**：補齊四向安全區（`safe-area-inset-left/right`）、`44–48px` 大觸控熱區與 `touch-action: manipulation` 防雙擊縮放，首次進入自動遵循系統 `prefers-reduced-motion` 開啟護眼模式（同時保留使用者手動覆寫權）。
+- 擴充 `scripts/verify-dream2.mjs` 至 30 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.4.0`。
+
 ### v2.3.0 — 上架第四象限卡帶《光音記憶陣 / ECHO PULSE》（全齡四象限集結）
 - 推出第四款獨立卡帶 **《光音記憶陣 / ECHO PULSE》**（`src/games/echo-pulse/engine.js`、`index.js`），補齊「腦力益智／零時間壓力」象限，兼顧兒童專注訓練、銀髮族記憶保健與音樂即興快感。
 - 實作零 GC 固定容量 `Uint8Array(64)` 序列與事件位元遮罩、示範階段嚴格鎖定輸入防誤觸、3 心容錯溫和重播機制，以及高輪數節奏硬下限防護（`comfortMode` 下進一步放寬亮度衰減與間隔）。

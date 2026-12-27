@@ -1,7 +1,8 @@
 /**
- * Dream 2.0 — Arcade Hub Controller
+ * Dream 2.0 — Arcade Hub Controller (v2.4.0)
  * Renders the responsive cartridge shelf, global toggles (audio, eye-care comfort,
- * cross-device save code), lazy cartridge launcher, and isolated Legacy Vault.
+ * cross-device save code), whole-card tap launch, quick-resume, in-game non-intrusive
+ * mute/comfort capsule, visibility audio lifecycle, and isolated Legacy Vault.
  */
 
 import { AudioEngine } from "../core/audio-engine.js";
@@ -10,17 +11,24 @@ import {
   updateSettings,
   exportSaveCode,
   importSaveCode,
+  resolveInitialComfortMode,
 } from "../core/storage.js";
 import { GAME_REGISTRY, getCartridgeById } from "../games/registry.js";
 
 const audio = new AudioEngine();
 let appState = loadState();
 let activeDestroy = null;
+let toastTimer = 0;
 
 const hubView = document.getElementById("hubView");
 const stageView = document.getElementById("stageView");
+const stageQuickControls = document.getElementById("stageQuickControls");
+const stageMuteBtn = document.getElementById("stageMuteBtn");
+const stageComfortBtn = document.getElementById("stageComfortBtn");
 const featuredGrid = document.getElementById("featuredGrid");
 const legacyGrid = document.getElementById("legacyGrid");
+const quickResumeBtn = document.getElementById("quickResumeBtn");
+const hubToast = document.getElementById("hubToast");
 const muteBtn = document.getElementById("muteBtn");
 const comfortBtn = document.getElementById("comfortBtn");
 const saveCodeBtn = document.getElementById("saveCodeBtn");
@@ -32,13 +40,57 @@ const applyCodeBtn = document.getElementById("applyCodeBtn");
 const closeModalBtn = document.getElementById("closeModalBtn");
 const modalStatus = document.getElementById("modalStatus");
 
+function showToast(msg) {
+  if (!hubToast) return;
+  hubToast.textContent = msg;
+  hubToast.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    hubToast.classList.add("hidden");
+  }, 3600);
+}
+
+function initSystemAccessibility() {
+  const prefersReduced =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const resolved = resolveInitialComfortMode(appState.settings, prefersReduced);
+  if (!appState.settings.comfortInitialized && resolved) {
+    appState.settings = updateSettings({ comfortMode: true, comfortInitialized: true });
+  }
+}
+
 function syncSettingsUI() {
-  audio.setMuted(appState.settings.muted);
-  document.body.classList.toggle("comfort", appState.settings.comfortMode);
-  muteBtn.textContent = appState.settings.muted ? "🔇 靜音中" : "🔊 音效開";
-  muteBtn.setAttribute("aria-pressed", String(appState.settings.muted));
-  comfortBtn.textContent = appState.settings.comfortMode ? "👁 護眼開" : "👁 護眼";
-  comfortBtn.setAttribute("aria-pressed", String(appState.settings.comfortMode));
+  const { muted, comfortMode } = appState.settings;
+  audio.setMuted(muted);
+  document.body.classList.toggle("comfort", comfortMode);
+
+  muteBtn.textContent = muted ? "🔇 靜音中" : "🔊 音效開";
+  muteBtn.setAttribute("aria-pressed", String(muted));
+  comfortBtn.textContent = comfortMode ? "👁 護眼開" : "👁 護眼";
+  comfortBtn.setAttribute("aria-pressed", String(comfortMode));
+
+  if (stageMuteBtn) {
+    stageMuteBtn.textContent = muted ? "🔇" : "🔊";
+    stageMuteBtn.setAttribute("aria-pressed", String(muted));
+  }
+  if (stageComfortBtn) {
+    stageComfortBtn.setAttribute("aria-pressed", String(comfortMode));
+  }
+}
+
+function syncQuickResumeUI() {
+  if (!quickResumeBtn) return;
+  const lastId = appState.settings.lastPlayedId;
+  const lastGame = lastId ? getCartridgeById(lastId) : null;
+  if (lastGame && lastGame.status === "playable") {
+    quickResumeBtn.textContent = `▶ 繼續：${lastGame.title}`;
+    quickResumeBtn.dataset.launch = lastGame.id;
+    quickResumeBtn.classList.remove("hidden");
+  } else {
+    quickResumeBtn.classList.add("hidden");
+  }
 }
 
 function renderCartridgeCard(game) {
@@ -61,7 +113,7 @@ function renderCartridgeCard(game) {
         : "即將登場";
 
   return `
-    <article class="cart-card ${game.status}" style="--card-accent:${game.accent}; --card-sec:${game.secondary}">
+    <article class="cart-card ${game.status}" ${isDisabled ? "" : `data-card-launch="${game.id}"`} style="--card-accent:${game.accent}; --card-sec:${game.secondary}">
       <div class="cart-header">
         <div class="cart-icon" aria-hidden="true">${game.icon}</div>
         <div class="cart-meta">
@@ -74,7 +126,7 @@ function renderCartridgeCard(game) {
       <p class="cart-tagline">${game.tagline}</p>
       <div class="cart-footer">
         <span class="cart-record">${scoreMeta}</span>
-        <button class="cart-btn" data-launch="${game.id}" ${isDisabled ? "disabled" : ""}>${ctaLabel}</button>
+        <button class="cart-btn" type="button" data-launch="${game.id}" ${isDisabled ? "disabled" : ""}>${ctaLabel}</button>
       </div>
     </article>
   `;
@@ -93,6 +145,28 @@ function renderHub() {
       launchGame(btn.dataset.launch);
     });
   });
+
+  // Whole-card tap target (single trigger, ignoring inner button click)
+  document.querySelectorAll("[data-card-launch]").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      launchGame(card.dataset.cardLaunch);
+    });
+  });
+
+  syncQuickResumeUI();
+}
+
+function returnToHub() {
+  if (activeDestroy) {
+    activeDestroy();
+    activeDestroy = null;
+  }
+  stageView.innerHTML = "";
+  stageView.classList.add("hidden");
+  if (stageQuickControls) stageQuickControls.classList.add("hidden");
+  hubView.classList.remove("hidden");
+  renderHub();
 }
 
 async function launchGame(gameId) {
@@ -111,23 +185,20 @@ async function launchGame(gameId) {
   stageView.classList.remove("hidden");
 
   if (game.status === "legacy" && game.legacyUrl) {
+    if (stageQuickControls) stageQuickControls.classList.add("hidden");
     stageView.className = "stage-view legacy-stage";
     stageView.innerHTML = `
       <div class="legacy-bar">
-        <button class="pill-btn" id="legacyBackBtn">← 返回 Dream 2.0 大廳</button>
+        <button class="pill-btn" id="legacyBackBtn" type="button">← 返回 Dream 2.0 大廳</button>
         <span class="legacy-title">${game.title} · ${game.enTitle}</span>
       </div>
       <iframe class="legacy-frame" src="${game.legacyUrl}" title="${game.title}" allow="autoplay"></iframe>
     `;
     const back = stageView.querySelector("#legacyBackBtn");
-    const exitLegacy = () => {
+    back.addEventListener("click", () => {
       audio.playUiClick(520);
-      stageView.innerHTML = "";
-      stageView.classList.add("hidden");
-      hubView.classList.remove("hidden");
-      renderHub();
-    };
-    back.addEventListener("click", exitLegacy);
+      returnToHub();
+    });
     activeDestroy = () => {
       stageView.innerHTML = "";
     };
@@ -135,39 +206,65 @@ async function launchGame(gameId) {
   }
 
   if (typeof game.load === "function") {
-    const mountFn = await game.load();
-    activeDestroy = mountFn(stageView, {
-      audio,
-      getSettings: () => appState.settings,
-      onScoreSaved: () => {
-        appState = loadState();
-      },
-      onExit: () => {
-        if (activeDestroy) {
-          activeDestroy();
-          activeDestroy = null;
-        }
-        stageView.classList.add("hidden");
-        hubView.classList.remove("hidden");
-        renderHub();
-      },
-    });
+    try {
+      const mountFn = await game.load();
+      appState.settings = updateSettings({ lastPlayedId: game.id });
+      if (stageQuickControls) stageQuickControls.classList.remove("hidden");
+      activeDestroy = mountFn(stageView, {
+        audio,
+        getSettings: () => appState.settings,
+        onScoreSaved: () => {
+          const prevBest = appState.records[game.id]?.bestScore || 0;
+          appState = loadState();
+          const nextBest = appState.records[game.id]?.bestScore || 0;
+          if (nextBest > prevBest) {
+            audio.playNewBestFanfare();
+          }
+        },
+        onExit: () => {
+          returnToHub();
+        },
+      });
+    } catch {
+      returnToHub();
+      showToast(`無法載入「${game.title}」，請確認網路或稍後再試。`);
+    }
   }
 }
 
-muteBtn.addEventListener("click", () => {
+function toggleMute() {
   audio.unlock();
   appState.settings = updateSettings({ muted: !appState.settings.muted });
   syncSettingsUI();
   if (!appState.settings.muted) audio.playUiClick(700);
-});
+}
 
-comfortBtn.addEventListener("click", () => {
+function toggleComfort() {
   audio.unlock();
   audio.playUiClick(620);
-  appState.settings = updateSettings({ comfortMode: !appState.settings.comfortMode });
+  appState.settings = updateSettings({
+    comfortMode: !appState.settings.comfortMode,
+    comfortInitialized: true,
+  });
   syncSettingsUI();
-});
+}
+
+function closeSaveModal() {
+  if (modalBackdrop.classList.contains("hidden")) return;
+  modalBackdrop.classList.add("hidden");
+  saveCodeBtn.focus();
+}
+
+// Global & in-game quick buttons
+muteBtn.addEventListener("click", toggleMute);
+comfortBtn.addEventListener("click", toggleComfort);
+if (stageMuteBtn) stageMuteBtn.addEventListener("click", toggleMute);
+if (stageComfortBtn) stageComfortBtn.addEventListener("click", toggleComfort);
+if (quickResumeBtn) {
+  quickResumeBtn.addEventListener("click", () => {
+    if (quickResumeBtn.dataset.launch) launchGame(quickResumeBtn.dataset.launch);
+  });
+}
 
 saveCodeBtn.addEventListener("click", () => {
   audio.unlock();
@@ -178,12 +275,26 @@ saveCodeBtn.addEventListener("click", () => {
   modalBackdrop.classList.remove("hidden");
 });
 
-closeModalBtn.addEventListener("click", () => {
-  modalBackdrop.classList.add("hidden");
-});
+closeModalBtn.addEventListener("click", closeSaveModal);
 
 modalBackdrop.addEventListener("click", (e) => {
-  if (e.target === modalBackdrop) modalBackdrop.classList.add("hidden");
+  if (e.target === modalBackdrop) closeSaveModal();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !modalBackdrop.classList.contains("hidden")) {
+    e.preventDefault();
+    closeSaveModal();
+  }
+});
+
+// Safe AudioContext battery & glitch protection across tab switches
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    audio.suspend();
+  } else if (!appState.settings.muted) {
+    audio.resume();
+  }
 });
 
 copyCodeBtn.addEventListener("click", async () => {
@@ -209,6 +320,7 @@ applyCodeBtn.addEventListener("click", () => {
   }
 });
 
+// Register PWA Service Worker when running top-level over http(s)
 if (
   "serviceWorker" in navigator &&
   window.self === window.top &&
@@ -219,5 +331,6 @@ if (
   });
 }
 
+initSystemAccessibility();
 syncSettingsUI();
 renderHub();

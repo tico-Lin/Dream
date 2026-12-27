@@ -1,19 +1,37 @@
 /**
  * Dream 2.0 — Unified Local Persistence & Cross-Device Save Code
+ * Zero external dependencies; safe in both Browser and headless Node tests.
  */
 
 const STORAGE_KEY = "dream_arcade_v2";
 const SAVE_PREFIX = "DRM2-";
+const VALID_GAME_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 const DEFAULT_STATE = Object.freeze({
   version: 2,
   settings: {
     muted: false,
     comfortMode: false,
+    comfortInitialized: false,
     audioOffsetMs: 0,
+    lastPlayedId: null,
   },
   records: {},
 });
+
+function sanitizeGameId(val) {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!VALID_GAME_ID_RE.test(trimmed)) return null;
+  if (trimmed === "__proto__" || trimmed === "constructor" || trimmed === "prototype") return null;
+  return trimmed;
+}
+
+export function resolveInitialComfortMode(settings, prefersReducedMotion) {
+  if (!settings || typeof settings !== "object") return Boolean(prefersReducedMotion);
+  if (settings.comfortInitialized) return Boolean(settings.comfortMode);
+  return Boolean(settings.comfortMode) || Boolean(prefersReducedMotion);
+}
 
 function cloneDefault() {
   return {
@@ -69,15 +87,18 @@ export function normalizeState(raw) {
   if (raw.settings && typeof raw.settings === "object") {
     base.settings.muted = Boolean(raw.settings.muted);
     base.settings.comfortMode = Boolean(raw.settings.comfortMode);
+    base.settings.comfortInitialized = Boolean(raw.settings.comfortInitialized);
     const offset = Number(raw.settings.audioOffsetMs);
     base.settings.audioOffsetMs = Number.isFinite(offset)
       ? Math.max(-150, Math.min(150, Math.round(offset)))
       : 0;
+    base.settings.lastPlayedId = sanitizeGameId(raw.settings.lastPlayedId);
   }
   if (raw.records && typeof raw.records === "object") {
     for (const [gameId, rec] of Object.entries(raw.records)) {
-      if (!rec || typeof rec !== "object") continue;
-      base.records[gameId] = {
+      const safeId = sanitizeGameId(gameId);
+      if (!safeId || !rec || typeof rec !== "object") continue;
+      base.records[safeId] = {
         bestScore: Math.max(0, Math.floor(Number(rec.bestScore) || 0)),
         bestCombo: Math.max(0, Math.floor(Number(rec.bestCombo) || 0)),
         bestRank: typeof rec.bestRank === "string" ? rec.bestRank : "-",
@@ -107,8 +128,12 @@ function normalizeTracks(tracks) {
 const RANK_ORDER = { S: 4, A: 3, B: 2, C: 1, "-": 0 };
 
 export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", accuracy = 0, trackId = null }) {
+  const safeId = sanitizeGameId(gameId);
+  if (!safeId) {
+    return { state: loadState(), isNewBest: false, isTrackBest: false, record: null };
+  }
   const state = loadState();
-  const prev = state.records[gameId] || {
+  const prev = state.records[safeId] || {
     bestScore: 0,
     bestCombo: 0,
     bestRank: "-",
@@ -145,7 +170,8 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
     prev.tracks[trackId] = tp;
   }
 
-  state.records[gameId] = prev;
+  state.records[safeId] = prev;
+  state.settings.lastPlayedId = safeId;
   saveState(state);
   return { state, isNewBest, isTrackBest, record: prev };
 }

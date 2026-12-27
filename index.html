@@ -14,7 +14,7 @@
     <title>Dream 2.0 — 現代版遊戲天堂</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
-    <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+    <link rel="apple-touch-icon" href="./assets/icon.svg" />
     <link rel="stylesheet" href="./styles/hub.css" />
   </head>
   <body>
@@ -28,16 +28,19 @@
           </div>
         </div>
         <div class="topbar-controls">
-          <button class="pill-btn" id="muteBtn" aria-pressed="false">🔊 音效開</button>
-          <button class="pill-btn" id="comfortBtn" aria-pressed="false">👁 護眼</button>
-          <button class="pill-btn" id="saveCodeBtn">💾 跨裝置存檔</button>
+          <button class="pill-btn hidden" id="quickResumeBtn" type="button">▶ 繼續上次玩</button>
+          <button class="pill-btn" id="muteBtn" type="button" aria-pressed="false">🔊 音效開</button>
+          <button class="pill-btn" id="comfortBtn" type="button" aria-pressed="false">👁 護眼</button>
+          <button class="pill-btn" id="saveCodeBtn" type="button">💾 跨裝置存檔</button>
         </div>
       </header>
+
+      <div id="hubToast" class="hub-toast hidden" role="status" aria-live="polite"></div>
 
       <section aria-labelledby="featuredHeading">
         <div class="section-head">
           <h2 id="featuredHeading">精選卡帶大廳</h2>
-          <span>3 秒無字上手 · 單指即可遊玩</span>
+          <span>3 秒無字上手 · 點擊卡片即可遊玩</span>
         </div>
         <div id="featuredGrid" class="cart-grid"></div>
       </section>
@@ -53,20 +56,25 @@
 
     <section id="stageView" class="stage-view hidden" aria-label="遊戲舞台"></section>
 
+    <div id="stageQuickControls" class="stage-quick-controls hidden" data-ui-control="1" aria-label="遊戲中快速切換">
+      <button class="stage-quick-btn" id="stageMuteBtn" type="button" data-ui-control="1" aria-pressed="false" aria-label="切換靜音">🔊</button>
+      <button class="stage-quick-btn" id="stageComfortBtn" type="button" data-ui-control="1" aria-pressed="false" aria-label="切換護眼模式">👁</button>
+    </div>
+
     <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
       <div class="modal-card">
         <h3 id="saveModalTitle">跨裝置進度存檔碼</h3>
         <p>免註冊帳號，複製下方存檔碼貼到手機或電腦，即可無縫轉移最高分與設定。</p>
         <div class="code-row">
           <input id="exportCodeInput" class="code-input" readonly aria-label="匯出存檔碼" />
-          <button id="copyCodeBtn" class="pill-btn">複製</button>
+          <button id="copyCodeBtn" class="pill-btn" type="button">複製</button>
         </div>
         <div class="code-row">
           <input id="importCodeInput" class="code-input" placeholder="貼上 DRM2-... 存檔碼" aria-label="匯入存檔碼" />
-          <button id="applyCodeBtn" class="pill-btn">匯入</button>
+          <button id="applyCodeBtn" class="pill-btn" type="button">匯入</button>
         </div>
-        <div id="modalStatus" class="modal-status"></div>
-        <button id="closeModalBtn" class="secondary-cta">關閉</button>
+        <div id="modalStatus" class="modal-status" role="status" aria-live="polite"></div>
+        <button id="closeModalBtn" class="secondary-cta" type="button">關閉</button>
       </div>
     </div>
 

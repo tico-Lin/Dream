@@ -1,14 +1,15 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.3.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.4.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
- * DRM2 save-code backward compatibility, Legacy Vault isolation, and version sync.
+ * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
+ * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { midiToFreq } from "../src/core/audio-engine.js";
+import { AudioEngine, midiToFreq } from "../src/core/audio-engine.js";
 import { FeelKit } from "../src/core/feel-kit.js";
 import {
   recordGameResult,
@@ -16,6 +17,8 @@ import {
   importSaveCode,
   updateSettings,
   loadState,
+  normalizeState,
+  resolveInitialComfortMode,
 } from "../src/core/storage.js";
 import { GAME_REGISTRY } from "../src/games/registry.js";
 import { BEAT_DROP_TRACKS, buildTrackChart } from "../src/games/beat-drop/tracks.js";
@@ -93,7 +96,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.3.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.4.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -176,7 +179,6 @@ test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 4 
   const v22Code = exportSaveCode();
   assert.ok(v22Code.startsWith("DRM2-"));
 
-  // Record echo-pulse and verify v2.3 roundtrip preserves all 4 cartridges
   const savedEp = recordGameResult("echo-pulse", { score: 4200, combo: 24, rank: "S", accuracy: 100 });
   assert.equal(savedEp.isNewBest, true);
   const v23Code = exportSaveCode();
@@ -188,7 +190,6 @@ test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 4 
   assert.equal(loadState().records["neon-drift"].bestScore, 15200);
   assert.equal(loadState().records["echo-pulse"].bestScore, 4200);
 
-  // Backward compatibility: importing v2.2 code without echo-pulse must not throw
   assert.equal(importSaveCode(v22Code).ok, true);
   assert.equal(loadState().records["echo-pulse"], undefined);
 });
@@ -203,13 +204,21 @@ test("6. Cartridge registry (4 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync across package.json and sw.js (2.3.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.4.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.3.0");
-  assert.ok(sw.includes("dream-arcade-v2.3.0"));
-  assert.ok(sw.includes("./src/games/echo-pulse/engine.js"));
-  assert.ok(sw.includes("./src/games/echo-pulse/index.js"));
+  assert.equal(pkg.version, "2.4.0");
+  assert.ok(sw.includes("dream-arcade-v2.4.0"));
+
+  const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+  assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
+  const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(entries.length >= 18, "PRECACHE_ASSETS should list all core & cartridge assets");
+  for (const rel of entries) {
+    if (rel === "./") continue;
+    const abs = resolve(root, rel.replace(/^\.\//, ""));
+    assert.ok(existsSync(abs), `Missing precached asset in sw.js: ${rel}`);
+  }
 });
 
 test("8. ORBIT MERGE gravity drop, wall/floor clamping & zero NaN", () => {
@@ -459,14 +468,12 @@ test("21. ECHO PULSE prefix invariance, round expansion, combo scoring & timing 
   assert.equal(ep.state, STATE_ROUND_CLEAR);
   assert.ok(ep.score > 0);
 
-  // Advance to round 2 input and verify prefix invariance
   advanceEchoToState(ep, STATE_DEMO);
   advanceEchoToState(ep, STATE_INPUT);
   assert.equal(ep.round, 2);
   assert.equal(ep.seqLen, 2);
   assert.equal(ep.sequence[0], firstPad, "Previous sequence prefix must remain identical");
 
-  // High-round timing floors (normal & comfortMode)
   ep.round = 40;
   assert.ok(ep.getDemoLitSec(false) >= FLOOR_LIT_SEC);
   assert.ok(ep.getDemoGapSec(false) >= FLOOR_GAP_SEC);
@@ -478,18 +485,15 @@ test("22. ECHO PULSE 3-heart forgiveness replay & Game Over lockout", () => {
   advanceEchoToState(ep, STATE_INPUT);
   const wrongPad = (ep.sequence[0] + 1) % PAD_COUNT;
 
-  // Mistake 1 -> loses 1 heart, enters STATE_MISTAKE (not immediate game over)
   const m1 = ep.pressTile(wrongPad);
   assert.ok(m1 & EVT_MISTAKE);
   assert.equal(m1 & EP_EVT_GAME_OVER, 0);
   assert.equal(ep.lives, MAX_LIVES - 1);
   assert.equal(ep.state, STATE_MISTAKE);
 
-  // Spamming taps during STATE_MISTAKE must NOT deduct extra hearts
   for (let k = 0; k < 5; k++) assert.equal(ep.pressTile(wrongPad), EVT_NONE);
   assert.equal(ep.lives, MAX_LIVES - 1);
 
-  // Replays demo -> back to input -> exhaust remaining 2 hearts -> STATE_GAME_OVER
   advanceEchoToState(ep, STATE_DEMO);
   advanceEchoToState(ep, STATE_INPUT);
   ep.pressTile(wrongPad);
@@ -508,11 +512,9 @@ test("23. ECHO PULSE fixed Uint8Array zero-reallocation & MAX_SEQ victory cap", 
   assert.equal(ep.sequence.byteLength, MAX_SEQ);
   const originalBuffer = ep.sequence.buffer;
 
-  // Reset multiple times and verify underlying ArrayBuffer identity never changes
   for (let r = 0; r < 5; r++) ep.reset(makeMulberry32(1000 + r));
   assert.equal(ep.sequence.buffer, originalBuffer, "Sequence buffer must never reallocate");
 
-  // Simulate reaching MAX_SEQ cleanly without out-of-bounds write
   ep.seqLen = MAX_SEQ;
   ep.state = STATE_INPUT;
   ep.inputIdx = MAX_SEQ - 1;
@@ -561,6 +563,110 @@ test("25. ECHO PULSE pause freeze & full reset", () => {
   assert.equal(ep.lives, MAX_LIVES);
   assert.equal(ep.paused, false);
   assert.equal(ep.state, STATE_DEMO);
+});
+
+test("26. Storage lastPlayedId sanitization, persistence & DRM2 v2.2/v2.3 backward compat", () => {
+  updateSettings({ lastPlayedId: "echo-pulse" });
+  assert.equal(loadState().settings.lastPlayedId, "echo-pulse");
+
+  const code = exportSaveCode();
+  assert.equal(importSaveCode(code).ok, true);
+  assert.equal(loadState().settings.lastPlayedId, "echo-pulse");
+
+  // Malicious or invalid IDs must sanitize to null
+  assert.equal(normalizeState({ settings: { lastPlayedId: "__proto__" } }).settings.lastPlayedId, null);
+  assert.equal(normalizeState({ settings: { lastPlayedId: "../evil" } }).settings.lastPlayedId, null);
+  assert.equal(normalizeState({ settings: { lastPlayedId: 12345 } }).settings.lastPlayedId, null);
+  assert.equal(normalizeState({ settings: {} }).settings.lastPlayedId, null);
+});
+
+test("27. prefers-reduced-motion auto-comfort & manual override preservation", () => {
+  assert.equal(resolveInitialComfortMode({ comfortMode: false, comfortInitialized: false }, true), true);
+  assert.equal(resolveInitialComfortMode({ comfortMode: false, comfortInitialized: false }, false), false);
+  // Explicit user override must never be clobbered by OS preference
+  assert.equal(resolveInitialComfortMode({ comfortMode: false, comfortInitialized: true }, true), false);
+  assert.equal(resolveInitialComfortMode({ comfortMode: true, comfortInitialized: true }, false), true);
+});
+
+test("28. AudioEngine headless safety, visibility suspend/resume & fanfare mute guard", () => {
+  const ae = new AudioEngine();
+  assert.equal(ae.unlock(), false);
+  assert.equal(ae.suspend(), false);
+  assert.equal(ae.resume(), false);
+  assert.equal(ae.playNewBestFanfare(), false);
+
+  let suspendCalls = 0;
+  let resumeCalls = 0;
+  let oscCount = 0;
+  const noopParam = {
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  };
+  ae.ctx = {
+    state: "running",
+    currentTime: 1.0,
+    suspend() {
+      suspendCalls += 1;
+      this.state = "suspended";
+      return Promise.resolve();
+    },
+    resume() {
+      resumeCalls += 1;
+      this.state = "running";
+      return Promise.resolve();
+    },
+    createOscillator() {
+      oscCount += 1;
+      return { type: "sine", frequency: noopParam, detune: noopParam, connect() {}, start() {}, stop() {} };
+    },
+    createGain() {
+      return { gain: noopParam, connect() {} };
+    },
+    createBiquadFilter() {
+      return { type: "lowpass", Q: noopParam, frequency: noopParam, connect() {} };
+    },
+  };
+  ae.compressor = {};
+  ae.masterGain = { gain: noopParam };
+
+  assert.equal(ae.suspend(), true);
+  assert.equal(suspendCalls, 1);
+  assert.equal(ae.suspend(), false); // already suspended -> no-op
+  assert.equal(ae.resume(), true);
+  assert.equal(resumeCalls, 1);
+
+  assert.equal(ae.playNewBestFanfare(), true);
+  assert.ok(oscCount >= 5);
+
+  const beforeMuted = oscCount;
+  ae.setMuted(true);
+  assert.equal(ae.playNewBestFanfare(), false);
+  assert.equal(oscCount, beforeMuted);
+});
+
+test("29. Hub & CSS accessibility contracts (4-side safe-area, touch targets, visibilitychange, recovery)", () => {
+  const css = readFileSync(resolve(root, "styles/hub.css"), "utf8");
+  const app = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.ok(css.includes("safe-area-inset-left") && css.includes("safe-area-inset-right"));
+  assert.ok(css.includes("touch-action: manipulation"));
+  assert.ok(css.includes("@media (prefers-reduced-motion: reduce)"));
+  assert.ok(app.includes("visibilitychange"));
+  assert.ok(app.includes("stageQuickControls"));
+  assert.ok(app.includes("data-card-launch"));
+});
+
+test("30. PWA manifest.webmanifest & index.html icon asset integrity (zero 404)", () => {
+  const manifest = JSON.parse(readFileSync(resolve(root, "manifest.webmanifest"), "utf8"));
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 1);
+  for (const icon of manifest.icons) {
+    const abs = resolve(root, icon.src.replace(/^\.\//, ""));
+    assert.ok(existsSync(abs), `Missing icon in manifest.webmanifest: ${icon.src}`);
+  }
+  const html = readFileSync(resolve(root, "index.html"), "utf8");
+  assert.ok(!html.includes("icon-192.png") && !html.includes("icon-512.png"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

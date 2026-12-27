@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.3.0";
+const CACHE_NAME = "dream-arcade-v2.4.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -6,8 +6,6 @@ const PRECACHE_ASSETS = [
   "./manifest.webmanifest",
   "./styles/hub.css",
   "./assets/icon.svg",
-  "./assets/icon-192.png",
-  "./assets/icon-512.png",
   "./src/hub/app.js",
   "./src/core/audio-engine.js",
   "./src/core/feel-kit.js",

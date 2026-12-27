@@ -1,8 +1,8 @@
 /**
  * Dream 2.0 — Pre-Baked Multi-Track Procedural Synth & Drum Engine
  * Zero external audio files. Synthesizes punchy TR-808 kick, layered snare/clap,
- * metallic hi-hats, warm synth bass, chord stabs, and FM lead voices directly
- * into Web Audio buffers + DynamicsCompressor master bus.
+ * metallic hi-hats, warm synth bass, chord stabs, FM lead voices, and celebratory
+ * new-best fanfares directly into Web Audio buffers + DynamicsCompressor master bus.
  */
 
 export function midiToFreq(midi) {
@@ -10,6 +10,8 @@ export function midiToFreq(midi) {
 }
 
 const PENTATONIC_OFFSETS = [0, 2, 4, 7, 9, 12, 14, 16];
+const FANFARE_ARP = [60, 64, 67, 71, 74];
+const FANFARE_CHORD = [60, 64, 67, 71];
 
 export class AudioEngine {
   constructor() {
@@ -48,6 +50,24 @@ export class AudioEngine {
     return true;
   }
 
+  suspend() {
+    if (!this.ctx || this.ctx.state !== "running") return false;
+    if (typeof this.ctx.suspend === "function") {
+      Promise.resolve(this.ctx.suspend()).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+
+  resume() {
+    if (!this.ctx || this.muted || this.ctx.state !== "suspended") return false;
+    if (typeof this.ctx.resume === "function") {
+      Promise.resolve(this.ctx.resume()).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
@@ -62,6 +82,7 @@ export class AudioEngine {
   _bakeDrumBuffers(ctx) {
     const sr = ctx.sampleRate;
 
+    // 1. Punchy TR-808 Kick with sub-body + 4ms click transient
     const kickLen = Math.floor(sr * 0.36);
     const kickBuf = ctx.createBuffer(1, kickLen, sr);
     const kd = kickBuf.getChannelData(0);
@@ -76,6 +97,7 @@ export class AudioEngine {
       kd[i] = Math.tanh(raw * 1.25);
     }
 
+    // 2. Crisp Layered Snare / Clap
     const snareLen = Math.floor(sr * 0.24);
     const snareBuf = ctx.createBuffer(1, snareLen, sr);
     const sd = snareBuf.getChannelData(0);
@@ -90,6 +112,7 @@ export class AudioEngine {
       sd[i] = Math.tanh((body * 0.65 + snap * 0.9) * 1.1);
     }
 
+    // 3. Closed Hi-Hat
     const chLen = Math.floor(sr * 0.065);
     const chBuf = ctx.createBuffer(1, chLen, sr);
     const chd = chBuf.getChannelData(0);
@@ -102,6 +125,7 @@ export class AudioEngine {
       chd[i] = hp * Math.exp(-t * 58) * 0.5;
     }
 
+    // 4. Open Hi-Hat
     const ohLen = Math.floor(sr * 0.22);
     const ohBuf = ctx.createBuffer(1, ohLen, sr);
     const ohd = ohBuf.getChannelData(0);
@@ -207,6 +231,7 @@ export class AudioEngine {
     osc.type = "triangle";
     osc.frequency.setValueAtTime(freq, time);
 
+    // Subtle FM harmonic shimmer
     const mod = this.ctx.createOscillator();
     mod.type = "sine";
     mod.frequency.setValueAtTime(freq * 2, time);
@@ -228,6 +253,16 @@ export class AudioEngine {
     mod.start(time);
     osc.stop(time + dur + 0.06);
     mod.stop(time + dur + 0.06);
+  }
+
+  playNewBestFanfare() {
+    if (!this.ctx || this.muted) return false;
+    const base = this.ctx.currentTime + 0.02;
+    for (let i = 0; i < FANFARE_ARP.length; i++) {
+      this.playLead(base + i * 0.065, FANFARE_ARP[i], 0.26, 0.16);
+    }
+    this.playChord(base + 0.24, FANFARE_CHORD, 0.58, 0.14);
+    return true;
   }
 
   playHitFeedback(grade, combo = 0, rootMidi = 60) {
