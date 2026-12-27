@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.57.0（全齡護耳警示波形 SSOT — 徹底消除受傷裸方波與介面撕裂鋸齒波刺耳毛刺）
+- **修復預設模式下受傷音效（`playDamage()`）與頭目 P3 介面撕裂（`playUiTear()`）殘留未濾波裸方波／鋸齒波的聽覺疲勞痛點（`src/audio/sound-clock.js`）**：接續 v1.52.0 踢鼓護耳升級，消除整個音訊引擎最後兩處未經低通濾波的刺耳原始振盪器——先前玩家在四大模式每次失誤扣血或過載時，皆會承受未濾波 `square` 奇次諧波全頻寬刮耳蜂鳴，頭目進入第三階段時亦會觸發高調變深度（`340`）的未濾波 FM `sawtooth` 混疊雜訊。
+- **抽出零 GC 護耳警示波形單一真相函式 `resolveAlertWaveform(comfortMode)`**：在零新增 `AudioNode`、零 60Hz GC、零新增按鈕（`.safe-controls` 嚴守 4 鍵契約）前提下，將 `playDamage()` 與 `playUiTear()` 載波統一收斂為溫潤具下墜辨識度的三角波（`triangle`，護眼模式升級為純淨 `sine`），並將 `playUiTear()` 預設 FM 調變深度適度收斂至 `240`（護眼模式 `140`），實現全音訊引擎零未濾波裸方波／鋸齒波（唯一保留的 `playPerfectBlast()` 鋸齒波已具 `7500Hz → 420Hz` 低通濾波）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v157.mjs`（Suite 56a–56e），驗證 `resolveAlertWaveform()` 全矩陣零方波／鋸齒波、Mock `AudioContext` 實測 `playDamage()` 與 `playUiTear()` 在預設／護眼雙模式波形、FM 深度、`activeVoices` 歸零與 100% 節點斷開衛生、全檔靜態零裸方波 SSOT 與 `.safe-controls` 4 鍵契約，以及 `sw.js` 快取同步至 `dream-heresy132-v1.57.0`。
+
 ### v1.56.0（頭目雙拍彈反與 P3 吞噬轉場狀態機單一真相收口 — 根除過場幽靈反擊彈幕競態）
 - **修復頭目進入第三階段吞噬前兆（`triggerBossPhase3Devour()`）時殘留 `aiWarnTimer` 發射無預警幽靈彈幕的狀態機漏洞（`src/core/simulation.js`）**：修正先前在雙拍彈反預警期間（`aiWarnTimer > 0`）將頭目打進 30% 血量轉場時，雖然已關閉 `bossParry.active` 並清空場上彈幕，卻遺漏歸零 `aiWarnTimer` 與 `aiWarnType`，導致 `step()` 在 0.5 秒不可彈反的吞噬前兆倒數期間仍把計時器扣到 `<= 0`、憑空向玩家射出 10 發紅彈環（`pull`）或 7 發金扇彈（`blast`）的突襲受擊痛點。
 - **抽出零 GC 單一真相方法 `clearBossParry()` 統一 4 處頭目轉場清理**：同步覆蓋 `enterBoss()`（保護跳過遺物選單直進頭目戰的音遊／幻覺模式）、`triggerBossPhase3Devour()`（同步將 `this.bullets = []` 改為零 GC 原地 `this.bullets.length = 0`）、`triggerExecution()` 與 `finishGame()`，並於 `step()` 補上 `!this.boss.devourPending && this.aiWarnTimer > 0` 縱深防禦守衛（零新增 UI、零 GC、`.safe-controls` 嚴守 4 鍵契約）。

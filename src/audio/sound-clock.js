@@ -24,6 +24,16 @@ export function resolveKickWaveform(comfortMode, bossPhase, isDownbeat) {
   return bossPhase === 3 || isDownbeat ? "triangle" : "sine";
 }
 
+/**
+ * v1.57.0 All-Ages Ear-Safe Alert Waveform SSOT.
+ * Replaces unfiltered raw "square" (playDamage) and FM "sawtooth" (playUiTear)
+ * oscillators with warm punchy "triangle" (default) and pure "sine" (Comfort Mode),
+ * completing zero-unfiltered-buzzer audio hygiene with zero extra AudioNodes or GC.
+ */
+export function resolveAlertWaveform(comfortMode = false) {
+  return comfortMode ? "sine" : "triangle";
+}
+
 // Pre-allocated zero-GC frequency tables (v1.12 / v1.17 4/4 musical contour)
 const PERFECT_FREQS = [132, 264, 396];
 const VICTORY_FREQS = [132, 198, 264, 396, 528];
@@ -730,7 +740,7 @@ export class SoundClock {
 
   playDamage() {
     const gScale = this.comfortMode ? 0.75 : 1;
-    this._playSimpleTone(this.comfortMode ? "triangle" : "square", 300, 58, 0.16 * gScale, 0.22, 0.26, false);
+    this._playSimpleTone(resolveAlertWaveform(this.comfortMode), 300, 58, 0.16 * gScale, 0.22, 0.26, false);
   }
 
   playUiTear() {
@@ -758,8 +768,8 @@ export class SoundClock {
       car = this.ctx.createOscillator();
       g = this.ctx.createGain();
       mod.frequency.setValueAtTime(77, now);
-      modG.gain.setValueAtTime(this.comfortMode ? 160 : 340, now);
-      car.type = this.comfortMode ? "triangle" : "sawtooth";
+      modG.gain.setValueAtTime(this.comfortMode ? 140 : 240, now);
+      car.type = resolveAlertWaveform(this.comfortMode);
       car.frequency.setValueAtTime(420, now);
       car.frequency.exponentialRampToValueAtTime(75, now + 0.55);
       g.gain.setValueAtTime(0.2 * gScale, now);
