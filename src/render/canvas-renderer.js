@@ -70,6 +70,29 @@ export function drawEnemyBullet(ctx, x, y, r, fillColor, coreColor) {
 }
 
 /**
+ * v1.49.0 All-Ages Shape-Coding SSOT for ACT1 Energy Targets.
+ * Renders a static-orientation concentric bullseye circle (outer ring + inner ring + center dot)
+ * to eliminate the v1.39.0 45-degree diamond collision with enemy bullets ("diamonds dodge, bullseyes hit").
+ * Zero GC, zero save()/restore(), Comfort-Mode safe (zero spinning motion).
+ */
+export function drawAct1Target(ctx, x, y, radius, strokeColor, lineWidth = 2.2) {
+  if (!ctx || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const r = Number.isFinite(radius) && radius > 0 ? Math.max(4, radius) : 22;
+  const innerR = r * 0.48;
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.moveTo(x + innerR, y);
+  ctx.arc(x, y, innerR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = strokeColor;
+  ctx.beginPath();
+  ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
  * Zero-GC SSOT cursor geometry for desktop and touch.
  * Guarantees clear radial separation between the 6-8px core, inner dashed beat target ring,
  * outer solid R-as-Ammo energy arc, and overload release cue.
@@ -391,20 +414,9 @@ export class CanvasRenderer {
           ctx.setLineDash(EMPTY_DASH);
           ctx.restore();
         }
-        ctx.save();
-        ctx.translate(tgt.x, tgt.y);
-        ctx.rotate(sim.runTime * 1.4);
-        ctx.strokeStyle = inRange ? lockCol : resolveComfortColor("#FFD166", soft);
-        ctx.lineWidth = inRange ? 3 : 2.2;
-        const r = Math.max(4, (Number.isFinite(tgt.r) ? tgt.r : 22) + beatFlash * 5);
-        ctx.beginPath();
-        ctx.moveTo(0, -r);
-        ctx.lineTo(r, 0);
-        ctx.lineTo(0, r);
-        ctx.lineTo(-r, 0);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
+        const targetCol = inRange ? lockCol : resolveComfortColor("#FFD166", soft);
+        const r = Math.max(4, (Number.isFinite(tgt.r) ? tgt.r : 22) + (soft ? 0 : beatFlash * 5));
+        drawAct1Target(ctx, tgt.x, tgt.y, r, targetCol, inRange ? 3 : 2.2);
       }
     }
 
