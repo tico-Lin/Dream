@@ -33,6 +33,8 @@ const EMPTY_DASH = [];
 const NOTE_SEQ_LABELS = Object.freeze(["", "1", "2", "3", "4", "5", "6", "7", "8"]);
 const CURSOR_RING_DESKTOP = Object.freeze({ ringMin: 11, ringSpan: 44, rArcRadius: 18, cueOffset: 33 });
 const CURSOR_RING_TOUCH = Object.freeze({ ringMin: 24, ringSpan: 52, rArcRadius: 33, cueOffset: 51 });
+export const PARTICLE_FACTION_COLORS = Object.freeze(["#D4AF37", "#4ECDC4", "#E06D53"]);
+const TWO_PI = Math.PI * 2;
 export const BULLET_DIAMOND_SCALE = 1.25;
 export const BULLET_CORE_RATIO = 0.44;
 export const BULLET_OUTLINE_COLOR = "rgba(8, 8, 12, 0.92)";
@@ -398,24 +400,39 @@ export class CanvasRenderer {
     ctx.arc(cx, cy, dishR + 8, -Math.PI / 2, -Math.PI / 2 + sim.R * Math.PI * 2);
     ctx.stroke();
 
-    // 132 Kuramoto Particles
+    // 132 Kuramoto Particles (v1.60.0 zero-GC same-color batched draw calls: 132 -> 1 or 3)
     const hotGold = sim.R > 0.72;
+    const isExec = sim.state === "EXEC";
     const execCol = pal.core;
-    for (let i = 0; i < N; i++) {
-      const pCol =
-        sim.state === "EXEC"
-          ? execCol
-          : hotGold
-          ? "#FFE082"
-          : sim.pfac[i] === 0
-          ? "#D4AF37"
-          : sim.pfac[i] === 1
-          ? "#4ECDC4"
-          : "#E06D53";
-      ctx.fillStyle = pCol;
+    const particleR = isExec ? 3.2 : 2.5;
+    if (isExec || hotGold) {
+      ctx.fillStyle = isExec ? execCol : "#FFE082";
       ctx.beginPath();
-      ctx.arc(sim.px[i], sim.py[i], sim.state === "EXEC" ? 3.2 : 2.5, 0, Math.PI * 2);
+      for (let i = 0; i < N; i++) {
+        const px = sim.px[i];
+        const py = sim.py[i];
+        ctx.moveTo(px + particleR, py);
+        ctx.arc(px, py, particleR, 0, TWO_PI);
+      }
       ctx.fill();
+    } else {
+      for (let f = 0; f < 3; f++) {
+        let drawn = false;
+        for (let i = 0; i < N; i++) {
+          const bucket = sim.pfac[i] === 0 ? 0 : sim.pfac[i] === 1 ? 1 : 2;
+          if (bucket !== f) continue;
+          if (!drawn) {
+            ctx.fillStyle = PARTICLE_FACTION_COLORS[f];
+            ctx.beginPath();
+            drawn = true;
+          }
+          const px = sim.px[i];
+          const py = sim.py[i];
+          ctx.moveTo(px + particleR, py);
+          ctx.arc(px, py, particleR, 0, TWO_PI);
+        }
+        if (drawn) ctx.fill();
+      }
     }
 
     // Act I Energy Target Orbs (v1.33 active spatial goal for all ages)
@@ -822,10 +839,20 @@ export class CanvasRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // 256-Ember Pool
+    // 256-Ember Pool (v1.60.0 fillStyle state deduplication)
+    let lastRawEmberCol = "";
+    let lastResolvedEmberCol = "";
     for (let i = 0; i < MAX_EMBERS; i++) {
       if (sim.elife[i] > 0) {
-        ctx.fillStyle = resolveComfortColor(sim.ecol[i], soft);
+        const rawCol = sim.ecol[i];
+        if (rawCol !== lastRawEmberCol) {
+          lastRawEmberCol = rawCol;
+          const resolved = resolveComfortColor(rawCol, soft);
+          if (resolved !== lastResolvedEmberCol) {
+            lastResolvedEmberCol = resolved;
+            ctx.fillStyle = resolved;
+          }
+        }
         ctx.globalAlpha = Math.min(1, sim.elife[i] * 1.5);
         ctx.fillRect(sim.ex[i] - 1.5, sim.ey[i] - 1.5, 3, 3);
       }

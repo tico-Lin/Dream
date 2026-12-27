@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.60.0（60Hz 渲染熱路徑 132 粒子同色批次 Draw Call 合併 × 餘燼狀態去重 — 強化行動端 60fps 流暢度）
+- **132 顆倉本（Kuramoto）粒子 Draw Call 驟降 97.7%–99.2%（`src/render/canvas-renderer.js`）**：修正先前每幀對 132 顆粒子逐一執行 `ctx.fillStyle`、`beginPath()`、`arc()`、`fill()` 所產生的 132 次獨立 Draw Call（約 7,920 次/秒）；改採零暫存陣列、零 60Hz GC 的同色批次繪製（高能 `hotGold` 與 `EXEC` 處決狀態合併為 **1 次 `fill()`**、常態三陣營以模組級凍結色盤 `PARTICLE_FACTION_COLORS` 分桶合併為 **≤3 次 `fill()`**，並於每次 `arc()` 前精準補上 `moveTo(px + r, py)` 確保子路徑完全獨立、零相連雜線與 100% 像素等價）。
+- **256 顆餘燼池雙層 `fillStyle` 狀態去重（`src/render/canvas-renderer.js`）**：於餘燼繪製迴圈快取 `lastRawEmberCol` 與 `lastResolvedEmberCol`，當相鄰存活餘燼同色（或於護眼模式映射至同一安全色）時直接跳過重複 `resolveComfortColor()` 查詢與 Canvas2D CSS 色字串解析，降低低階 Android／iOS Safari WebView 繪製負擔；嚴格維持零外部依賴、零新增 UI、零 GC 與 `.safe-controls` 4 鍵契約。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v160.mjs`（Suite 59a–59e），以 Mock Canvas2D 實測常態三陣營 Draw Call `132 → 3`、高能 `hotGold` 與 `EXEC` 狀態 Draw Call `132 → 1` 與 `moveTo` 子路徑隔離、256 餘燼同色／交替色與護眼調色盤 `fillStyle` 去重、空陣營桶防呆與既有契約零回歸，以及 `sw.js` 快取同步至 `dream-heresy132-v1.60.0`。
+
 ### v1.59.0（全規則模組 `onBeatBlast` 零 GC 出膛快照穿透 — 補齊音遊、肉鴿與幻覺模式 60%–64% 高能回報缺口）
 - **修復 v1.58.0 未穿透至規則模組的爆破結算斷層（`src/core/simulation.js`、`src/core/rules/rhythm-mode.js`、`src/core/rules/roguelite-mode.js`、`src/core/rules/hallucination-mode.js`）**：修正先前 `triggerBeatBlast()` 在 `scatterPhase()` 洩壓（`PERFECT` 洩壓 64%）後才呼叫 `this.rules.onBeatBlast(this, grade, beatPhase)` 卻未傳入 `preVentR`／`preVentMult` 快照，導致三大規則模組在高能蓄力踩出 `PERFECT` 時反被折減至洩壓後低倍率與低 `R` 的真實數值倒掛——包含音遊大師重拍音符得分短少 60%、輪迴肉鴿「黃金餘燼」重拍獎分短少 60%、「⚡電弧鏈」傷害短少逾 20%，以及夢魘幻覺「時間欠條清償核爆」傷害與得分最高蒸發 64%。
 - **預配置零 GC 單例快照 `_blastCtx` 與 100% 向後相容**：於 `GameSimulation` 建構子預先配置單一複用物件 `this._blastCtx = { preVentR: 0, preVentMult: 1 }`，在 `triggerBeatBlast()` 原地寫入並作為第 4 參數傳遞給 `onBeatBlast()`（完整保留 `tesla_arc` 放電後的 `-0.08` 洩壓代價與既有 3 參數呼叫回退相容；零新增 UI／DOM、零 60Hz GC、`.safe-controls` 嚴守 4 鍵契約）。
