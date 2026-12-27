@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.54.0（全螢幕捲動覆蓋層安全置中 — 修復手機橫螢幕與 200% 縮放頂部裁切無法上捲痛點）
+- **修復標題頁（`.overlay`）與能力強化 3 選 1 視窗（`.relic-modal`）在短視窗下頂部內容永久被裁切、無法向上捲動的跨裝置排版缺陷（`styles/main.css`）**：先前兩者皆在 `overflow-y: auto` 的縱向 Flexbox 容器上直接使用 `justify-content: center`，導致在所有橫螢幕手機（如 `844×390`、`667×375`）或銀髮族／低視能玩家開啟瀏覽器 **200% 縮放（WCAG 1.4.4）** 時，超出視窗高度的內容會向 `scrollTop = 0` 上方對稱溢出，進而把標題、**四大模式切換鍵（`.mode-pills`）** 或第一張強化卡片卡死在視窗頂端之外、完全無法捲動點選。
+- **純 CSS 通用安全置中契約（零 JS、零 DOM 膨脹、100% 舊版與現代瀏覽器相容）**：將 `.overlay` 與 `.relic-modal` 收斂為 `justify-content: flex-start`，並統一為直接子元素加上 `flex-shrink: 0` 與首／末子元素 `margin-top: auto`／`margin-bottom: auto`——大螢幕下維持像素級等價的垂直置中，視窗高度不足時自動退回頂部安全區內距（`--safe-top`）起算並可順暢上下捲動到底，不壓扁任何按鈕或卡片（`.safe-controls` 嚴守 4 鍵契約、零 60Hz 效能開銷）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v154.mjs`（Suite 53a–53e），靜態稽核 `.overlay`／`.relic-modal` 安全置中與防壓縮 CSS 契約、數學模擬 5 組真實裝置／縮放視窗（桌機、直式手機、橫式 iPhone、iPhone SE 橫式、200% 縮放）零頂部溢位、檢查 `.pause-card`／`.calib-card`／`.end-card` 既有安全捲動與 4 鍵底線，以及 `sw.js` 快取同步至 `dream-heresy132-v1.54.0`。
+
 ### v1.53.0（全裝置混合指標鎖定與輸入守衛 SSOT — 消除觸控蓄能中滑鼠／觸控板誤劫持瞬移與光環驟縮）
 - **修復觸控／滑鼠混合裝置在按住蓄能時被異 ID 滑鼠事件瞬間劫持的實戰痛點（`src/platform/input.js`）**：修正先前 `pointermove` 與 `pointerdown` 僅封鎖 `e.pointerType !== "mouse"` 的次指標，導致在觸控筆電、Chromebook、iPad 觸控板或會派發相容滑鼠事件的行動瀏覽器上，玩家單指按住蓄能（`activePointerId` 鎖定中）只要手掌擦到觸控板或滑鼠微動，便直接繞過鎖定把玩家核心瞬間傳送進彈幕並將觸控防指腹大環（`24/33px`）驟縮回桌機小環（`11/18px`）的致命誤觸缺陷。
 - **抽出零 GC 純函式 `shouldBlockSecondaryPointer(activePointerId, pointerId)` 並重排輸入守衛順序**：統一由 `shouldBlockSecondaryPointer()` 在 `pointermove` 與 `pointerdown` 嚴格攔截所有異 ID 次指標（含 `mouse`／`touch`／`pen`），同時完整保留桌機右鍵快捷爆破（不破壞牽引、不瞬移核心、不誤切觸控模式）；並將 `onPointerMode()` 下移至彈窗、UI 按鈕與中鍵／側鍵守衛之後，杜絕點擊 HUD 按鈕或彈窗時誤切游標尺寸（零新增 UI、零 GC、`.safe-controls` 嚴守 4 鍵契約）。
