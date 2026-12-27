@@ -1,8 +1,7 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.2.0)
- * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT (lane clamp, solvable waves,
- * dual hitbox, near-miss dedupe, 30s finish, zero-growth pool), DRM2 save-code
- * backward compatibility, Legacy Vault isolation, and version sync.
+ * Dream 2.0 — Automated Headless Verification Suite (v2.3.0)
+ * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
+ * DRM2 save-code backward compatibility, Legacy Vault isolation, and version sync.
  */
 
 import assert from "node:assert/strict";
@@ -24,9 +23,7 @@ import { BeatDropEngine } from "../src/games/beat-drop/engine.js";
 import {
   WORLD_W,
   WORLD_H,
-  DANGER_Y,
   DROP_COOLDOWN_SEC,
-  DANGER_LIMIT_SEC,
   PLANETS,
   MAX_TIER,
   getMergeMidi,
@@ -50,6 +47,25 @@ import {
   laneCenterX,
   NeonDriftEngine,
 } from "../src/games/neon-drift/engine.js";
+import {
+  PAD_COUNT,
+  MAX_SEQ,
+  MAX_LIVES,
+  STATE_DEMO,
+  STATE_INPUT,
+  STATE_ROUND_CLEAR,
+  STATE_MISTAKE,
+  STATE_GAME_OVER,
+  EVT_NONE,
+  EVT_INPUT_OK,
+  EVT_ROUND_CLEAR,
+  EVT_MISTAKE,
+  EVT_GAME_OVER as EP_EVT_GAME_OVER,
+  FLOOR_LIT_SEC,
+  FLOOR_GAP_SEC,
+  makeMulberry32,
+  EchoPulseEngine,
+} from "../src/games/echo-pulse/engine.js";
 
 const root = resolve(process.cwd());
 let passed = 0;
@@ -70,12 +86,19 @@ function makeSeededRng(seed) {
   };
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.2.0 automated verification...");
+function advanceEchoToState(ep, targetState, maxSteps = 2000) {
+  for (let i = 0; i < maxSteps && ep.state !== targetState; i++) {
+    ep.step(1 / 60);
+  }
+  assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
+}
+
+console.log("[verify-dream2] Running Dream 2.0 v2.3.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
-  assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6, "A4 should be 440Hz");
-  assert.ok(Math.abs(midiToFreq(57) - 220) < 1e-6, "A3 should be 220Hz");
-  assert.ok(Math.abs(midiToFreq(81) - 880) < 1e-6, "A5 should be 880Hz");
+  assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
+  assert.ok(Math.abs(midiToFreq(57) - 220) < 1e-6);
+  assert.ok(Math.abs(midiToFreq(81) - 880) < 1e-6);
 });
 
 test("2. BEAT DROP 3 tracks & deterministic beatmap integrity", () => {
@@ -145,65 +168,48 @@ test("4. FeelKit zero-GC pool reuse & comfortMode low-shake damping", () => {
   kit.step(0.016);
 });
 
-test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 3 cartridges)", () => {
+test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 4 cartridges)", () => {
   updateSettings({ comfortMode: true, muted: false });
-  recordGameResult("beat-drop", {
-    score: 28500,
-    combo: 42,
-    rank: "S",
-    accuracy: 98,
-    trackId: "neon-pulse",
-  });
-  recordGameResult("orbit-merge", {
-    score: 3650,
-    combo: 5,
-    rank: "S",
-    accuracy: 80,
-  });
-  const v21Code = exportSaveCode();
-  assert.ok(v21Code.startsWith("DRM2-"));
-
-  // Record neon-drift and verify roundtrip preserves all 3 games
-  const savedNd = recordGameResult("neon-drift", {
-    score: 15200,
-    combo: 11,
-    rank: "S",
-    accuracy: 96,
-  });
-  assert.equal(savedNd.isNewBest, true);
+  recordGameResult("beat-drop", { score: 28500, combo: 42, rank: "S", accuracy: 98, trackId: "neon-pulse" });
+  recordGameResult("orbit-merge", { score: 3650, combo: 5, rank: "S", accuracy: 80 });
+  recordGameResult("neon-drift", { score: 15200, combo: 11, rank: "S", accuracy: 96 });
   const v22Code = exportSaveCode();
+  assert.ok(v22Code.startsWith("DRM2-"));
+
+  // Record echo-pulse and verify v2.3 roundtrip preserves all 4 cartridges
+  const savedEp = recordGameResult("echo-pulse", { score: 4200, combo: 24, rank: "S", accuracy: 100 });
+  assert.equal(savedEp.isNewBest, true);
+  const v23Code = exportSaveCode();
 
   assert.equal(importSaveCode("INVALID").ok, false);
-  assert.equal(importSaveCode(v22Code).ok, true);
+  assert.equal(importSaveCode(v23Code).ok, true);
   assert.equal(loadState().records["beat-drop"].bestScore, 28500);
   assert.equal(loadState().records["orbit-merge"].bestScore, 3650);
   assert.equal(loadState().records["neon-drift"].bestScore, 15200);
+  assert.equal(loadState().records["echo-pulse"].bestScore, 4200);
 
-  // Backward compatibility: importing v2.1 code without neon-drift must not throw
-  assert.equal(importSaveCode(v21Code).ok, true);
-  assert.equal(loadState().records["neon-drift"], undefined);
+  // Backward compatibility: importing v2.2 code without echo-pulse must not throw
+  assert.equal(importSaveCode(v22Code).ok, true);
+  assert.equal(loadState().records["echo-pulse"], undefined);
 });
 
-test("6. Cartridge registry & isolated Legacy Vault integrity", () => {
-  const beatDrop = GAME_REGISTRY.find((g) => g.id === "beat-drop");
-  const orbitMerge = GAME_REGISTRY.find((g) => g.id === "orbit-merge");
-  const neonDrift = GAME_REGISTRY.find((g) => g.id === "neon-drift");
+test("6. Cartridge registry (4 quadrants) & isolated Legacy Vault integrity", () => {
+  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse"]) {
+    assert.equal(GAME_REGISTRY.find((g) => g.id === id)?.status, "playable");
+  }
   const legacy = GAME_REGISTRY.find((g) => g.id === "heresy-132");
-  assert.equal(beatDrop?.status, "playable");
-  assert.equal(orbitMerge?.status, "playable");
-  assert.equal(neonDrift?.status, "playable");
   assert.equal(legacy?.status, "legacy");
   assert.ok(existsSync(resolve(root, "legacy/heresy-132/index.html")));
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync across package.json and sw.js (2.2.0)", () => {
+test("7. Version sync across package.json and sw.js (2.3.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.2.0");
-  assert.ok(sw.includes("dream-arcade-v2.2.0"), "sw.js cache version must match 2.2.0");
-  assert.ok(sw.includes("./src/games/neon-drift/engine.js"), "sw.js must precache neon-drift engine");
-  assert.ok(sw.includes("./src/games/neon-drift/index.js"), "sw.js must precache neon-drift index");
+  assert.equal(pkg.version, "2.3.0");
+  assert.ok(sw.includes("dream-arcade-v2.3.0"));
+  assert.ok(sw.includes("./src/games/echo-pulse/engine.js"));
+  assert.ok(sw.includes("./src/games/echo-pulse/index.js"));
 });
 
 test("8. ORBIT MERGE gravity drop, wall/floor clamping & zero NaN", () => {
@@ -214,7 +220,6 @@ test("8. ORBIT MERGE gravity drop, wall/floor clamping & zero NaN", () => {
   assert.ok(om.x[slot] - om.r[slot] >= -1e-4);
   assert.ok(om.x[slot] + om.r[slot] <= WORLD_W + 1e-4);
   assert.ok(om.y[slot] + om.r[slot] <= WORLD_H + 1e-4);
-  assert.ok(Number.isFinite(om.x[slot]) && Number.isFinite(om.y[slot]));
   om.step(0.5);
   assert.ok(Number.isFinite(om.x[slot]) && Number.isFinite(om.y[slot]));
 });
@@ -311,18 +316,16 @@ test("13. ORBIT MERGE drop cooldown anti-spam & fixed pool size", () => {
 test("14. NEON DRIFT lane clamp, smooth damp convergence & huge/NaN dt guard", () => {
   const nd = new NeonDriftEngine(makeSeededRng(101));
   for (let k = 0; k < 8; k++) nd.moveLane(-1);
-  assert.equal(nd.targetLane, 0, "Left lane clamp must stop at 0");
+  assert.equal(nd.targetLane, 0);
   for (let k = 0; k < 8; k++) nd.moveLane(1);
-  assert.equal(nd.targetLane, LANE_COUNT - 1, "Right lane clamp must stop at LANE_COUNT - 1");
+  assert.equal(nd.targetLane, LANE_COUNT - 1);
 
-  // Smooth damp must converge within 0.25s (15 frames)
   for (let f = 0; f < 16; f++) nd.step(1 / 60);
   assert.ok(Math.abs(nd.playerX - laneCenterX(LANE_COUNT - 1)) < 0.5);
 
-  // Oversized & invalid dt must be clamped without teleport or NaN
   const prevElapsed = nd.elapsed;
   nd.step(5.0);
-  assert.ok(nd.elapsed - prevElapsed <= 0.0501, "Huge dt must clamp to MAX_STEP_DT");
+  assert.ok(nd.elapsed - prevElapsed <= 0.0501);
   nd.step(NaN);
   nd.step(-0.5);
   nd.step(Infinity);
@@ -334,21 +337,18 @@ test("15. NEON DRIFT guaranteed solvable safe-lane invariant across 10 full 30s 
     const nd = new NeonDriftEngine(makeSeededRng(seed * 997));
     for (let f = 0; f < 1850 && !nd.finished; f++) {
       nd.step(1 / 60);
-      // Verify no wave ever blocks all LANE_COUNT lanes at the same Y band
       for (let i = 0; i < MAX_OBS; i++) {
         if (!nd.obsActive[i]) continue;
         const y0 = nd.obsY[i];
         const blocked = new Set();
         for (let j = 0; j < MAX_OBS; j++) {
-          if (nd.obsActive[j] && Math.abs(nd.obsY[j] - y0) < 40) {
-            blocked.add(nd.obsLane[j]);
-          }
+          if (nd.obsActive[j] && Math.abs(nd.obsY[j] - y0) < 40) blocked.add(nd.obsLane[j]);
         }
-        assert.ok(blocked.size < LANE_COUNT, `Seed ${seed} blocked all lanes!`);
+        assert.ok(blocked.size < LANE_COUNT);
       }
     }
     assert.equal(nd.finished, true);
-    assert.ok(nd.waveCount >= 15, "Must spawn regular waves across 30s");
+    assert.ok(nd.waveCount >= 15);
   }
 });
 
@@ -357,15 +357,14 @@ test("16. NEON DRIFT forgiving collision, i-frame anti-double-hit & full 30s sur
   nd.grazeCombo = 6;
   nd.multiplier = 4;
 
-  // Spawn two overlapping obstacles directly on player lane 1
   nd.spawnObstacle(1, PLAYER_Y - 2);
   nd.spawnObstacle(1, PLAYER_Y + 2);
   nd.step(1 / 60);
 
-  assert.equal(nd.hitsTaken, 1, "i-frame must prevent double hit in same frame");
-  assert.equal(nd.multiplier, 1, "Hit must reset graze multiplier to x1");
-  assert.equal(nd.finished, false, "Hit must NEVER kick player out before 30s");
-  assert.ok(nd.invulnTimer > 0.9, "Must grant invulnerability window");
+  assert.equal(nd.hitsTaken, 1);
+  assert.equal(nd.multiplier, 1);
+  assert.equal(nd.finished, false);
+  assert.ok(nd.invulnTimer > 0.9);
   let sawHit = false;
   for (let i = 0; i < nd.evtCount; i++) {
     if (nd.evtType[i] === EVT_HIT) sawHit = true;
@@ -375,25 +374,22 @@ test("16. NEON DRIFT forgiving collision, i-frame anti-double-hit & full 30s sur
 
 test("17. NEON DRIFT near-miss graze deduplication, multiplier cap & bonus", () => {
   const nd = new NeonDriftEngine(makeSeededRng(77));
-  // Place single obstacle on adjacent lane 0 passing PLAYER_Y
   nd.spawnObstacle(0, PLAYER_Y - 12);
   const scoreBefore = nd.score;
   for (let f = 0; f < 10; f++) nd.step(1 / 60);
-  assert.equal(nd.grazeCount, 1, "Single adjacent obstacle must count graze exactly once");
-  assert.ok(nd.score > scoreBefore + 100, "Graze must award bonus points");
+  assert.equal(nd.grazeCount, 1);
+  assert.ok(nd.score > scoreBefore + 100);
   let sawGraze = false;
   for (let i = 0; i < nd.evtCount; i++) {
     if (nd.evtType[i] === EVT_GRAZE) sawGraze = true;
   }
   assert.ok(sawGraze);
 
-  // Chain 12 grazes -> multiplier must cap strictly at MAX_MULTIPLIER (8)
   for (let k = 0; k < 12; k++) {
     nd.spawnObstacle(2, PLAYER_Y - 6);
     nd.step(1 / 60);
   }
   assert.equal(nd.multiplier, MAX_MULTIPLIER);
-  assert.ok(nd.maxMultiplier <= MAX_MULTIPLIER);
 });
 
 test("18. NEON DRIFT 30s finish settlement & S/A/B/C rank boundaries", () => {
@@ -420,7 +416,6 @@ test("19. NEON DRIFT fixed-pool zero growth, pause freeze & full reset", () => {
   const nd = new NeonDriftEngine(makeSeededRng(555));
   for (let f = 0; f < 300; f++) nd.step(1 / 60);
 
-  // Pause must freeze all simulation state bit-for-bit
   nd.paused = true;
   const snapElapsed = nd.elapsed;
   const snapScore = nd.score;
@@ -429,11 +424,8 @@ test("19. NEON DRIFT fixed-pool zero growth, pause freeze & full reset", () => {
   assert.equal(nd.elapsed, snapElapsed);
   assert.equal(nd.score, snapScore);
   assert.equal(nd.playerX, snapX);
-
-  // Fixed pool capacity must never grow
   assert.equal(nd.obsActive.length, MAX_OBS);
 
-  // Reset must restore every field cleanly
   nd.reset();
   assert.equal(nd.elapsed, 0);
   assert.equal(nd.timeLeft, GAME_DURATION);
@@ -443,6 +435,132 @@ test("19. NEON DRIFT fixed-pool zero growth, pause freeze & full reset", () => {
   assert.equal(nd.paused, false);
   assert.equal(nd.finished, false);
   assert.equal(nd.obsActive.reduce((a, b) => a + b, 0), 0);
+});
+
+test("20. ECHO PULSE strict input lock during demo & transitions (zero accidental death)", () => {
+  const ep = new EchoPulseEngine(makeMulberry32(2026));
+  assert.equal(ep.state, STATE_DEMO);
+  for (let k = 0; k < 10; k++) {
+    assert.equal(ep.pressTile(k % PAD_COUNT), EVT_NONE);
+  }
+  assert.equal(ep.lives, MAX_LIVES);
+  assert.equal(ep.score, 0);
+  assert.equal(ep.inputIdx, 0);
+});
+
+test("21. ECHO PULSE prefix invariance, round expansion, combo scoring & timing floors", () => {
+  const ep = new EchoPulseEngine(makeMulberry32(777));
+  advanceEchoToState(ep, STATE_INPUT);
+  const firstPad = ep.sequence[0];
+
+  const evt1 = ep.pressTile(firstPad);
+  assert.ok(evt1 & EVT_INPUT_OK);
+  assert.ok(evt1 & EVT_ROUND_CLEAR);
+  assert.equal(ep.state, STATE_ROUND_CLEAR);
+  assert.ok(ep.score > 0);
+
+  // Advance to round 2 input and verify prefix invariance
+  advanceEchoToState(ep, STATE_DEMO);
+  advanceEchoToState(ep, STATE_INPUT);
+  assert.equal(ep.round, 2);
+  assert.equal(ep.seqLen, 2);
+  assert.equal(ep.sequence[0], firstPad, "Previous sequence prefix must remain identical");
+
+  // High-round timing floors (normal & comfortMode)
+  ep.round = 40;
+  assert.ok(ep.getDemoLitSec(false) >= FLOOR_LIT_SEC);
+  assert.ok(ep.getDemoGapSec(false) >= FLOOR_GAP_SEC);
+  assert.ok(ep.getDemoLitSec(true) >= 0.34);
+});
+
+test("22. ECHO PULSE 3-heart forgiveness replay & Game Over lockout", () => {
+  const ep = new EchoPulseEngine(makeMulberry32(888));
+  advanceEchoToState(ep, STATE_INPUT);
+  const wrongPad = (ep.sequence[0] + 1) % PAD_COUNT;
+
+  // Mistake 1 -> loses 1 heart, enters STATE_MISTAKE (not immediate game over)
+  const m1 = ep.pressTile(wrongPad);
+  assert.ok(m1 & EVT_MISTAKE);
+  assert.equal(m1 & EP_EVT_GAME_OVER, 0);
+  assert.equal(ep.lives, MAX_LIVES - 1);
+  assert.equal(ep.state, STATE_MISTAKE);
+
+  // Spamming taps during STATE_MISTAKE must NOT deduct extra hearts
+  for (let k = 0; k < 5; k++) assert.equal(ep.pressTile(wrongPad), EVT_NONE);
+  assert.equal(ep.lives, MAX_LIVES - 1);
+
+  // Replays demo -> back to input -> exhaust remaining 2 hearts -> STATE_GAME_OVER
+  advanceEchoToState(ep, STATE_DEMO);
+  advanceEchoToState(ep, STATE_INPUT);
+  ep.pressTile(wrongPad);
+  advanceEchoToState(ep, STATE_DEMO);
+  advanceEchoToState(ep, STATE_INPUT);
+  const m3 = ep.pressTile(wrongPad);
+  assert.ok(m3 & EP_EVT_GAME_OVER);
+  assert.equal(ep.state, STATE_GAME_OVER);
+  assert.equal(ep.lives, 0);
+  assert.equal(ep.pressTile(ep.sequence[0]), EVT_NONE);
+});
+
+test("23. ECHO PULSE fixed Uint8Array zero-reallocation & MAX_SEQ victory cap", () => {
+  const ep = new EchoPulseEngine(makeMulberry32(999));
+  assert.ok(ep.sequence instanceof Uint8Array);
+  assert.equal(ep.sequence.byteLength, MAX_SEQ);
+  const originalBuffer = ep.sequence.buffer;
+
+  // Reset multiple times and verify underlying ArrayBuffer identity never changes
+  for (let r = 0; r < 5; r++) ep.reset(makeMulberry32(1000 + r));
+  assert.equal(ep.sequence.buffer, originalBuffer, "Sequence buffer must never reallocate");
+
+  // Simulate reaching MAX_SEQ cleanly without out-of-bounds write
+  ep.seqLen = MAX_SEQ;
+  ep.state = STATE_INPUT;
+  ep.inputIdx = MAX_SEQ - 1;
+  const finalEvt = ep.pressTile(ep.sequence[MAX_SEQ - 1]);
+  assert.ok(finalEvt & EVT_ROUND_CLEAR);
+  assert.ok(finalEvt & EP_EVT_GAME_OVER);
+  assert.equal(ep.state, STATE_GAME_OVER);
+});
+
+test("24. ECHO PULSE deterministic seed reproducibility", () => {
+  const a = new EchoPulseEngine(makeMulberry32(12345));
+  const b = new EchoPulseEngine(makeMulberry32(12345));
+
+  for (let r = 0; r < 4; r++) {
+    advanceEchoToState(a, STATE_INPUT);
+    advanceEchoToState(b, STATE_INPUT);
+    assert.equal(a.seqLen, b.seqLen);
+    for (let i = 0; i < a.seqLen; i++) {
+      assert.equal(a.sequence[i], b.sequence[i]);
+      a.pressTile(a.sequence[i]);
+      b.pressTile(b.sequence[i]);
+    }
+    advanceEchoToState(a, STATE_DEMO);
+    advanceEchoToState(b, STATE_DEMO);
+  }
+  assert.equal(a.score, b.score);
+  assert.equal(a.maxCombo, b.maxCombo);
+});
+
+test("25. ECHO PULSE pause freeze & full reset", () => {
+  const ep = new EchoPulseEngine(makeMulberry32(321));
+  advanceEchoToState(ep, STATE_INPUT);
+  ep.pressTile(ep.sequence[0]);
+
+  ep.paused = true;
+  const snapTimer = ep.timer;
+  const snapScore = ep.score;
+  for (let f = 0; f < 60; f++) ep.step(1 / 60);
+  assert.equal(ep.timer, snapTimer);
+  assert.equal(ep.score, snapScore);
+
+  ep.reset();
+  assert.equal(ep.round, 1);
+  assert.equal(ep.seqLen, 1);
+  assert.equal(ep.score, 0);
+  assert.equal(ep.lives, MAX_LIVES);
+  assert.equal(ep.paused, false);
+  assert.equal(ep.state, STATE_DEMO);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

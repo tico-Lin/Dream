@@ -53,6 +53,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "echo-pulse",
+    title: "光音記憶陣",
+    enTitle: "ECHO PULSE",
+    category: "腦力益智",
+    tagline: "零時間壓力光音記憶，四重編碼大按鍵與 3 心容錯",
+    accent: "#38bdf8",
+    secondary: "#e879f9",
+    icon: "❖",
+    status: "playable",
+    badge: "全齡益智",
+    load: async () => {
+      const mod = await import("./echo-pulse/index.js");
+      return mod.mountEchoPulse;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
