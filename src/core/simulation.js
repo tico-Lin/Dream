@@ -1119,14 +1119,9 @@ export class GameSimulation {
         ? 0.2
         : 0.08;
     if (this.lastVentAmount > 0) {
-      const scatterCount = Math.floor(N * this.lastVentAmount);
-      for (let i = 0; i < scatterCount; i++) {
-        const idx = (i * 7 + Math.floor(this.runTime * 60)) % N;
-        this.pth[idx] = (this.pth[idx] + Math.PI * (0.65 + (i % 5) * 0.14)) % (Math.PI * 2);
-      }
-      // Recompute R immediately after venting and sync overSyncWarning on the same frame
-      this._updateOrderParam();
-      this._syncOverSyncWarning();
+      // v1.47.0 SSOT Deterministic Vent: monotonic orthogonal reflection via scatterPhase (zero frame-parity RNG, preserves psi)
+      const targetR = Math.max(0, preVentR * (1 - 2 * this.lastVentAmount));
+      this.scatterPhase(targetR, true);
     }
     this.rules.onBeatBlast(this, grade, beatPhase);
     if (!this.isPlaying()) return grade;

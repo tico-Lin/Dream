@@ -67,6 +67,12 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.47.0 — R-as-Ammo 洩壓物理單一真相化（根除影格奇偶隨機抖動、零新介面與全模式一致手感）
+- **統一 `triggerBeatBlast()` 洩壓核心至 `scatterPhase()` 單一真相（`src/core/simulation.js`）**：
+  - 移除 `triggerBeatBlast()` 殘留的舊版影格取模暴力相位散射迴圈（`idx = (i * 7 + Math.floor(this.runTime * 60)) % N`），改以庫拉莫托（Kuramoto）正交鏡射物理公式 `targetR = Math.max(0, preVentR * (1 - 2 * this.lastVentAmount))` 直接呼叫既有 `this.scatterPhase(targetR, true)`（單趟 $O(N)$、零 GC、保留平均相位 $\psi$ 且同幀同步 `overSyncWarning`）。
+  - 根除先前在 `R ≈ 0.74` 甜區時，相同判定因 `runTime * 60` 影格索引不同而產生的劇烈能量落差（`PERFECT` 洩壓後 $R$ 散佈由 `0.1680` 收斂至理論量子化誤差 $\le 2/N \approx 0.015$ 內），並確保緊急安全洩壓（`0.20`）在全 4 種模式（含肉鴿 `glass_sync`）皆單調且 100% 確定脫離過載紅警。
+- **版本與自動化驗證**：新增 `scripts/verify-v147.mjs`（Suite 46a–46e）涵蓋 132 影格偏移確定性掃描、單調遞減與 $\psi$ 守恆、全 4 模式安全洩壓脫警保證、SSOT 靜態契約與版本同步，並更新 `package.json` 與 `sw.js` 快取至 `1.47.0`。
+
 ### v1.46.0 — 全站 DOM × Boss P3 畫布護眼減動色票單一真相化（零新介面、光敏與全齡一致柔和）
 - **修復 Boss P3 介面碎片殘留高飽和紅字（`src/render/canvas-renderer.js`）**：將終局第三階段 UI 護甲碎片文字（`【${sh.word}】`）由寫死 `"#FF6B6B"` 接入 `resolveComfortColor("#FF6B6B", soft)`，在護眼減動模式下自動映射為柔和暖橘紅 `#FF8A65`（標準模式維持原色不變，零 60Hz GC）。
 - **建立全站 DOM 護眼色票 CSS 變數單一真相（`index.html`、`styles/main.css`）**：

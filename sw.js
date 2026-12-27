@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-heresy132-v1.46.0";
+const CACHE_NAME = "dream-heresy132-v1.47.0";
 
 const PRECACHE_ASSETS = [
   "./",
