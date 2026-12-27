@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.55.0（對局中影音校準零競態音訊時序 — 根除 iOS／WebView `suspend→resume` 節拍器靜音風險）
+- **修復對局中開啟聲音延遲校準面板時 `AudioContext.suspend()` → `resume()` 非同步競態（`src/main.js`）**：修正先前 `onCalibrationToggle(true)` 先呼叫 `sim.setPaused(true)`（觸發 `sound.pause()` 在 `sound.calibrating === false` 下發出 `ctx.suspend()`），下一行才呼叫 `sound.setCalibrating(true)` 立即發出 `ctx.resume()` 的時序倒置問題；該背靠背 Promise 競態在 iOS Safari／WebKit 與部分 Android WebView 上可能使 `AudioContext` 殘留於 `suspended` 狀態，導致藍牙耳機與手機玩家中途點開校準時聽不到 132 BPM 滴答聲。
+- **極簡兩行時序收斂（零新介面、零 GC、完整保留既有狀態機與焦點契約）**：將 `sound.setCalibrating(true)` 提前至 `sim.setPaused(true)` 之前，讓 `sound.pause()` 內既有的 `!this.calibrating` 守衛真正生效——對局中開啟校準期間維持零 `ctx.suspend()` 連續發聲，同時照常凍結 `_pausedAt`；關閉校準退回暫停畫面時再精準執行單次 `ctx.suspend()`，恢復遊戲時零漂移接回 132 BPM 節拍（`.safe-controls` 維持嚴格 4 鍵契約）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v155.mjs`（Suite 54a–54e），以 Mock `AudioContext` 實測對局中開／關校準零 `suspend→resume` 競態與 132 BPM 零漂移復拍、已暫停狀態與標題頁開關校準三路徑、靜態 `src/main.js` 時序契約、`.safe-controls` 4 鍵底線，以及 `sw.js` 快取同步至 `dream-heresy132-v1.55.0`。
+
 ### v1.54.0（全螢幕捲動覆蓋層安全置中 — 修復手機橫螢幕與 200% 縮放頂部裁切無法上捲痛點）
 - **修復標題頁（`.overlay`）與能力強化 3 選 1 視窗（`.relic-modal`）在短視窗下頂部內容永久被裁切、無法向上捲動的跨裝置排版缺陷（`styles/main.css`）**：先前兩者皆在 `overflow-y: auto` 的縱向 Flexbox 容器上直接使用 `justify-content: center`，導致在所有橫螢幕手機（如 `844×390`、`667×375`）或銀髮族／低視能玩家開啟瀏覽器 **200% 縮放（WCAG 1.4.4）** 時，超出視窗高度的內容會向 `scrollTop = 0` 上方對稱溢出，進而把標題、**四大模式切換鍵（`.mode-pills`）** 或第一張強化卡片卡死在視窗頂端之外、完全無法捲動點選。
 - **純 CSS 通用安全置中契約（零 JS、零 DOM 膨脹、100% 舊版與現代瀏覽器相容）**：將 `.overlay` 與 `.relic-modal` 收斂為 `justify-content: flex-start`，並統一為直接子元素加上 `flex-shrink: 0` 與首／末子元素 `margin-top: auto`／`margin-bottom: auto`——大螢幕下維持像素級等價的垂直置中，視窗高度不足時自動退回頂部安全區內距（`--safe-top`）起算並可順暢上下捲動到底，不壓扁任何按鈕或卡片（`.safe-controls` 嚴守 4 鍵契約、零 60Hz 效能開銷）。
@@ -95,7 +100,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 ### v1.49.0（第一關能量靶心「同心圓靶心」形狀雙編碼升級 — 終結與敵彈菱形撞型）
 - **修復第一關能量靶心（`act1Targets`）與敵方子彈同為 45° 菱形的視覺衝突（`src/render/canvas-renderer.js`）**：自 v1.39.0 確立全齡形狀雙重編碼契約（「尖銳菱形＝敵彈要閃、圓形＝友方／目標要互動」）以來，第一關新手期出現的能量靶心卻仍沿用旋轉 45° 菱形且共用暖金色系，導致小朋友、長輩與色覺辨識障礙玩家在開局前 5 秒容易誤把靶心當成危險彈幕躲開。
 - **抽出零 GC 純函式 `drawAct1Target()` 並同步強化護眼減動契約**：將第一關靶心改繪為清晰直覺的**靜態同心圓靶心（外環＋內環＋中心靶點）**，徹底與敵彈菱形區隔；同時移除原本的旋轉動畫（`ctx.rotate`）與護眼模式下的拍點縮放脈動（`soft ? 0 : beatFlash * 5`），零 `save()/restore()`、零 60Hz 物件配置、零新增 HUD 按鈕。
-- **無頭模擬驗證升級**：新增 `scripts/verify-v149.mjs`（Suite 48a–48e），驗證 `drawAct1Target()` 同心圓幾何（3 次 `arc()`、零多邊形 `lineTo()`、異常半徑／`NaN` 防呆）、完整 `CanvasRenderer.render()` 實測敵彈菱形與靶心圓形零撞型、護眼模式靜態半徑零脈動與柔和色票對齊，以及 `sw.js` 快取同步至 `dream-heresy132-v1.49.0`。
+- **無頭驗證升級**：新增 `scripts/verify-v149.mjs`（Suite 48a–48e），驗證 `drawAct1Target()` 同心圓幾何（3 次 `arc()`、零多邊形 `lineTo()`、異常半徑／`NaN` 防呆）、完整 `CanvasRenderer.render()` 實測敵彈菱形與靶心圓形零撞型、護眼模式靜態半徑零脈動與柔和色票對齊，以及 `sw.js` 快取同步至 `dream-heresy132-v1.49.0`。
 
 ### v1.48.0（實戰空間震波零隨機相位跳變 — 徹底封印 16.67ms 同步度瞬移）
 - **砍除空間震波迴圈殘留的 `Math.random()` 相位攪亂（單行精準刪除）**：修復 `src/core/simulation.js` 的 `triggerBeatBlast()` 在執行完確定性 `scatterPhase(targetR, true)` 僅 34 行後，於空間推開迴圈內再次對半徑內粒子執行 `this.pth[i] += Math.PI * (0.4 + Math.random() * 0.6)` 且未重算序參量 `R` 的隱藏衝突。

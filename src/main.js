@@ -138,10 +138,10 @@ hud = new HudController({
   onCalibrationToggle(open) {
     if (open) {
       input?.resetPointerState();
+      sound.setCalibrating(true);
       if (sim.isPlaying() && !sim.paused) {
         sim.setPaused(true);
       }
-      sound.setCalibrating(true);
       if (!sim.isPlaying()) {
         sound.resetOrigin();
       }
