@@ -22,6 +22,10 @@ body.comfort {
   --accent-2: #9b8cff;
 }
 
+body.comfort .game-canvas {
+  filter: saturate(0.84) brightness(0.92);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -338,7 +342,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 30;
+  z-index: 15;
 }
 
 .stage-quick-btn {
@@ -416,7 +420,7 @@ input:focus-visible {
   inset: 0;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left));
   background: rgba(7, 9, 16, 0.72);
   backdrop-filter: blur(10px);
   z-index: 20;
@@ -631,7 +635,7 @@ input:focus-visible {
   backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left));
   z-index: 40;
 }
 

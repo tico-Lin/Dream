@@ -1,5 +1,7 @@
 /**
  * Dream 2.0 — Arcade Feel Kit (Zero-GC Game Feel Toolbox)
+ * Provides hit-stop, damped screen shake, spring pulses, pooled particles,
+ * expanding shockwave rings, and safe mobile haptics.
  */
 
 export class FeelKit {
@@ -73,8 +75,16 @@ export class FeelKit {
     this.bassPump = Math.min(1, Math.max(this.bassPump, amount * mult));
   }
 
-  kickRingSpring(impulse = 4.2) {
-    this.ringVel += impulse;
+  kickRingSpring(impulse = 4.2, comfortMode = false) {
+    const mult = comfortMode ? 0.35 : 1.0;
+    this.ringVel += impulse * mult;
+  }
+
+  dampenForComfort() {
+    this.shakeTrauma = Math.min(this.shakeTrauma, 0.18);
+    this.hitStopSec = 0;
+    this.bassPump *= 0.3;
+    this.ringVel *= 0.35;
   }
 
   spawnBurst(x, y, count, color, speedMin = 90, speedMax = 320, size = 4) {
@@ -123,13 +133,17 @@ export class FeelKit {
     }
   }
 
-  step(dt) {
+  step(dt, comfortMode = false) {
     const clamped = Math.min(0.05, Math.max(0, dt));
 
-    if (this.hitStopSec > 0) {
+    if (comfortMode) {
+      this.hitStopSec = 0;
+      if (this.shakeTrauma > 0.18) this.shakeTrauma = 0.18;
+    } else if (this.hitStopSec > 0) {
       this.hitStopSec = Math.max(0, this.hitStopSec - clamped);
     }
 
+    // Damped shake
     if (this.shakeTrauma > 0.001) {
       this.shakeTrauma = Math.max(0, this.shakeTrauma - clamped * 3.4);
       const amp = this.shakeTrauma * this.shakeTrauma * 14;
@@ -141,14 +155,17 @@ export class FeelKit {
       this.shakeY = 0;
     }
 
+    // Bass pump decay
     this.bassPump = Math.max(0, this.bassPump - clamped * 3.2);
 
+    // Critically-damped spring for target ring bounce
     const stiffness = 240;
     const damping = 18;
     const force = (1 - this.ringScale) * stiffness - this.ringVel * damping;
     this.ringVel += force * clamped;
     this.ringScale += this.ringVel * clamped;
 
+    // Particles
     const pool = this.particles;
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
@@ -163,6 +180,7 @@ export class FeelKit {
       p.y += p.vy * clamped;
     }
 
+    // Shockwave rings
     const rings = this.rings;
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
@@ -179,21 +197,27 @@ export class FeelKit {
   }
 
   render(ctx) {
+    // Shockwave rings (single batched state save/restore)
     const rings = this.rings;
+    let ringSaved = false;
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
       if (!r.active) continue;
+      if (!ringSaved) {
+        ctx.save();
+        ringSaved = true;
+      }
       const alpha = Math.max(0, r.life / r.maxLife);
-      ctx.save();
       ctx.globalAlpha = alpha * 0.85;
       ctx.strokeStyle = r.color;
       ctx.lineWidth = Math.max(1, r.lineWidth * alpha);
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
     }
+    if (ringSaved) ctx.restore();
 
+    // Particles with fillStyle deduplication
     const pool = this.particles;
     let lastColor = "";
     ctx.save();

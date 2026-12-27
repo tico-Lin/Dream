@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Arcade Hub Controller (v2.4.0)
+ * Dream 2.0 — Arcade Hub Controller (v2.5.0)
  * Renders the responsive cartridge shelf, global toggles (audio, eye-care comfort,
  * cross-device save code), whole-card tap launch, quick-resume, in-game non-intrusive
  * mute/comfort capsule, visibility audio lifecycle, and isolated Legacy Vault.
@@ -18,6 +18,7 @@ import { GAME_REGISTRY, getCartridgeById } from "../games/registry.js";
 const audio = new AudioEngine();
 let appState = loadState();
 let activeDestroy = null;
+let launchSeq = 0;
 let toastTimer = 0;
 
 const hubView = document.getElementById("hubView");
@@ -74,9 +75,12 @@ function syncSettingsUI() {
   if (stageMuteBtn) {
     stageMuteBtn.textContent = muted ? "🔇" : "🔊";
     stageMuteBtn.setAttribute("aria-pressed", String(muted));
+    stageMuteBtn.title = muted ? "靜音中（點此開啟音效）" : "音效開（點此靜音）";
   }
   if (stageComfortBtn) {
+    stageComfortBtn.textContent = comfortMode ? "🛡" : "👁";
     stageComfortBtn.setAttribute("aria-pressed", String(comfortMode));
+    stageComfortBtn.title = comfortMode ? "護眼模式：開（點此關閉）" : "護眼模式：關（點此開啟）";
   }
 }
 
@@ -158,6 +162,7 @@ function renderHub() {
 }
 
 function returnToHub() {
+  launchSeq += 1;
   if (activeDestroy) {
     activeDestroy();
     activeDestroy = null;
@@ -206,8 +211,10 @@ async function launchGame(gameId) {
   }
 
   if (typeof game.load === "function") {
+    const mySeq = ++launchSeq;
     try {
       const mountFn = await game.load();
+      if (mySeq !== launchSeq) return;
       appState.settings = updateSettings({ lastPlayedId: game.id });
       if (stageQuickControls) stageQuickControls.classList.remove("hidden");
       activeDestroy = mountFn(stageView, {
@@ -226,6 +233,7 @@ async function launchGame(gameId) {
         },
       });
     } catch {
+      if (mySeq !== launchSeq) return;
       returnToHub();
       showToast(`無法載入「${game.title}」，請確認網路或稍後再試。`);
     }
@@ -258,8 +266,18 @@ function closeSaveModal() {
 // Global & in-game quick buttons
 muteBtn.addEventListener("click", toggleMute);
 comfortBtn.addEventListener("click", toggleComfort);
-if (stageMuteBtn) stageMuteBtn.addEventListener("click", toggleMute);
-if (stageComfortBtn) stageComfortBtn.addEventListener("click", toggleComfort);
+if (stageMuteBtn) {
+  stageMuteBtn.addEventListener("click", (e) => {
+    toggleMute();
+    if (e.detail > 0) stageMuteBtn.blur();
+  });
+}
+if (stageComfortBtn) {
+  stageComfortBtn.addEventListener("click", (e) => {
+    toggleComfort();
+    if (e.detail > 0) stageComfortBtn.blur();
+  });
+}
 if (quickResumeBtn) {
   quickResumeBtn.addEventListener("click", () => {
     if (quickResumeBtn.dataset.launch) launchGame(quickResumeBtn.dataset.launch);
@@ -292,7 +310,9 @@ window.addEventListener("keydown", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     audio.suspend();
-  } else if (!appState.settings.muted) {
+  } else {
+    // Always resume AudioContext clock (masterGain stays 0 when muted)
+    // so rhythm cartridges driven by audio.currentTime never deadlock.
     audio.resume();
   }
 });

@@ -1,5 +1,7 @@
 /**
  * Dream 2.0 — Unified Cross-Platform Input Router
+ * Normalizes single/multi-finger Touch, Mouse, and Keyboard inputs into clean
+ * onPress / onRelease events with high-precision timestamps.
  */
 
 const DEFAULT_KEYS = new Set([
@@ -58,6 +60,7 @@ export class InputRouter {
       }
       const tag = e.target && e.target.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+      if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
       e.preventDefault();
       this._activeKeys.add(e.code);
       this.onPress({

@@ -1,8 +1,9 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.4.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.5.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
- * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
+ * DRM2 save-code security & backward compatibility, Service Worker precache zero-404 check,
+ * AudioEngine lifecycle/fanfare, FeelKit instant comfort damping, InputRouter UI guard,
+ * Hub anti-race & muted tab-switch contracts, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -11,6 +12,7 @@ import { resolve } from "node:path";
 
 import { AudioEngine, midiToFreq } from "../src/core/audio-engine.js";
 import { FeelKit } from "../src/core/feel-kit.js";
+import { InputRouter } from "../src/core/input-router.js";
 import {
   recordGameResult,
   exportSaveCode,
@@ -96,7 +98,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.4.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.5.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -204,11 +206,11 @@ test("6. Cartridge registry (4 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.4.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.5.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.4.0");
-  assert.ok(sw.includes("dream-arcade-v2.4.0"));
+  assert.equal(pkg.version, "2.5.0");
+  assert.ok(sw.includes("dream-arcade-v2.5.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -667,6 +669,118 @@ test("30. PWA manifest.webmanifest & index.html icon asset integrity (zero 404)"
   }
   const html = readFileSync(resolve(root, "index.html"), "utf8");
   assert.ok(!html.includes("icon-192.png") && !html.includes("icon-512.png"));
+});
+
+test("31. FeelKit instant comfort damping, spring attenuation & batched ring render", () => {
+  const fk = new FeelKit(16, 4);
+  fk.addShake(0.9, false);
+  fk.triggerHitStop(0.05, false);
+  fk.triggerBassPump(0.9, false);
+  fk.kickRingSpring(4.0, false);
+  fk.dampenForComfort();
+  assert.ok(fk.shakeTrauma <= 0.18 + 1e-9);
+  assert.equal(fk.hitStopSec, 0);
+  assert.ok(fk.bassPump <= 0.3);
+
+  const fk2 = new FeelKit(16, 4);
+  fk2.kickRingSpring(4.0, true);
+  assert.ok(fk2.ringVel < 2.0);
+  fk2.addShake(1.0, false);
+  fk2.triggerHitStop(0.05, false);
+  fk2.step(0.016, true);
+  assert.equal(fk2.hitStopSec, 0);
+  assert.ok(fk2.shakeTrauma <= 0.18 + 1e-9);
+
+  // Verify single save/restore for multiple active rings
+  fk2.spawnRing(10, 10, 5, 40, "#fff");
+  fk2.spawnRing(20, 20, 5, 40, "#0ff");
+  let saveCalls = 0;
+  let restoreCalls = 0;
+  const mockCtx = {
+    save() { saveCalls += 1; },
+    restore() { restoreCalls += 1; },
+    beginPath() {},
+    arc() {},
+    stroke() {},
+    fillRect() {},
+  };
+  fk2.render(mockCtx);
+  // 1 save/restore for rings batch + 1 save/restore for particles batch = 2
+  assert.equal(saveCalls, 2);
+  assert.equal(restoreCalls, 2);
+});
+
+test("32. InputRouter ignores [data-ui-control] for both pointerdown and keydown", () => {
+  let pressCount = 0;
+  const listeners = {};
+  const fakeEl = {
+    addEventListener(evt, fn) { listeners[evt] = fn; },
+    removeEventListener() {},
+    setPointerCapture() {},
+    releasePointerCapture() {},
+  };
+  const router = new InputRouter(fakeEl, {
+    onPress: () => { pressCount += 1; },
+    onRelease: () => {},
+  });
+  const uiTarget = { tagName: "DIV", closest: (sel) => (sel === "[data-ui-control]" ? {} : null) };
+  router._handlePointerDown({ target: uiTarget, pointerId: 1, clientX: 0, clientY: 0, preventDefault() {} });
+  router._handleKeyDown({ target: uiTarget, code: "Space", repeat: false, preventDefault() {} });
+  assert.equal(pressCount, 0);
+
+  const playTarget = { tagName: "CANVAS", closest: () => null };
+  router._handleKeyDown({ target: playTarget, code: "Space", repeat: false, preventDefault() {} });
+  assert.equal(pressCount, 1);
+  router.destroy();
+});
+
+test("33. storage.js DRM2- security hardening (max length, trackId & bestRank whitelist)", () => {
+  const huge = "DRM2-" + "A".repeat(70000);
+  const resHuge = importSaveCode(huge);
+  assert.equal(resHuge.ok, false);
+
+  const malicious = {
+    version: 2,
+    settings: { muted: false, comfortMode: false, lastPlayedId: "beat-drop", comfortInitialized: true },
+    records: {
+      "beat-drop": {
+        bestScore: 1200,
+        bestCombo: 20,
+        bestRank: "<script>",
+        plays: 2,
+        tracks: {
+          "neon-pulse": { bestScore: 1200, bestCombo: 20, bestAccuracy: 95, bestRank: "S" },
+          "__proto__": { bestScore: 99999, bestCombo: 99, bestAccuracy: 100, bestRank: "S" },
+          "bad track!": { bestScore: 500, bestCombo: 5, bestAccuracy: 50, bestRank: "INVALID" },
+        },
+      },
+    },
+  };
+  const code = exportSaveCode(malicious);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.records["beat-drop"].bestRank, "-");
+  assert.equal(imported.state.records["beat-drop"].tracks["neon-pulse"].bestRank, "S");
+  assert.equal(Object.prototype.hasOwnProperty.call(imported.state.records["beat-drop"].tracks, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(imported.state.records["beat-drop"].tracks, "bad track!"), false);
+});
+
+test("34. Hub lifecycle & anti-race contracts (launchSeq, muted tab-switch resume, pointer blur, comfort icon)", () => {
+  const app = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.ok(app.includes("let launchSeq = 0;"));
+  assert.ok(app.includes("if (mySeq !== launchSeq) return;"));
+  assert.ok(!app.includes("else if (!appState.settings.muted)"));
+  assert.ok(app.includes("stageMuteBtn.blur()"));
+  assert.ok(app.includes("stageComfortBtn.blur()"));
+  assert.ok(app.includes('comfortMode ? "🛡" : "👁"'));
+});
+
+test("35. Hub CSS comfort glare filter, z-index layering & overlay safe-area contracts", () => {
+  const css = readFileSync(resolve(root, "styles/hub.css"), "utf8");
+  assert.ok(css.includes("body.comfort .game-canvas"));
+  assert.match(css, /\.stage-quick-controls[\s\S]*?z-index:\s*15;/);
+  assert.match(css, /\.bd-overlay[\s\S]*?var\(--safe-top\)[\s\S]*?var\(--safe-bottom\)/);
+  assert.match(css, /\.modal-backdrop[\s\S]*?var\(--safe-top\)[\s\S]*?var\(--safe-bottom\)/);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

@@ -24,6 +24,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.5.0 — 靜音切頁防死鎖、非同步防競態與全館護眼無障礙深度加固
+- **修復《節拍重擊 / BEAT DROP》靜音切分頁永久凍結**：分頁切回前景時一律恢復 `AudioContext` 時鐘（靜音時維持 `masterGain = 0`），確保以 `audio.currentTime` 驅動的節奏卡帶絕不死鎖。
+- **消除非同步啟動競態與鍵盤焦點劫持**：`launchGame()` 新增單調遞增 `launchSeq` 取消權杖防止快速連點或秒退造成雙重掛載洩漏；遊戲內靜音／護眼快控按鈕於指標點擊後自動 `blur()`，並將 `InputRouter` 鍵盤攔截延伸至 `[data-ui-control]`，杜絕空白鍵誤觸靜音。
+- **全館真護眼模式與覆蓋層安全區**：`#stageQuickControls` 層級調整至 `z-index: 15`（不再壓住選歌與結算覆蓋層），護眼鈕改以 `🛡`／`👁` 明確區分開關並對 `body.comfort .game-canvas` 套用柔光降飽和；`FeelKit` 新增 `dampenForComfort()`、護眼步進即時止震與光環批次繪製；`.bd-overlay` 與 `.modal-backdrop` 全面補齊四邊 `safe-area` 留白。
+- **`DRM2-` 存檔碼安全加固**：新增 64KB 匯入長度上限、`trackId` 鍵名白名單消毒（防 `__proto__` 污染）與 `bestRank` 合法等級白名單驗證。
+- **無頭驗證擴充至 35/35 套件**：新增護眼即時止震、`InputRouter` UI 控制攔截、存檔碼安全邊界、生命週期防競態與 CSS 層級／安全區斷言。
+
 ### v2.4.0 — 全館共用底座、離線 PWA 修復與全齡無障礙大升級
 - **修復 P0 離線快取 404 缺陷**：移除 `sw.js`、`manifest.webmanifest` 與 `index.html` 中指向不存在 PNG 圖示的殘留路徑，統一採用既有 `assets/icon.svg`，確保 `cache.addAll()` 離線安裝 100% 成功；並於自動化測試加入 `PRECACHE_ASSETS` 逐項檔案存在檢核。
 - **全館便利性與零侵入遊戲中快捷控制**：大廳升級為「整張卡片皆可點擊開玩」並新增「▶ 繼續上次玩」一鍵續玩；舞台外掛不中斷遊戲的右上角迷你膠囊（即時切換靜音／護眼），搭配 `launchGame()` 網路失敗安全回退提示與 `Esc` 關閉存檔視窗。

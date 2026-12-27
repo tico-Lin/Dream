@@ -101,7 +101,7 @@ export function normalizeState(raw) {
       base.records[safeId] = {
         bestScore: Math.max(0, Math.floor(Number(rec.bestScore) || 0)),
         bestCombo: Math.max(0, Math.floor(Number(rec.bestCombo) || 0)),
-        bestRank: typeof rec.bestRank === "string" ? rec.bestRank : "-",
+        bestRank: sanitizeRank(rec.bestRank),
         plays: Math.max(0, Math.floor(Number(rec.plays) || 0)),
         tracks: normalizeTracks(rec.tracks),
       };
@@ -114,18 +114,24 @@ function normalizeTracks(tracks) {
   const out = {};
   if (!tracks || typeof tracks !== "object") return out;
   for (const [tid, t] of Object.entries(tracks)) {
-    if (!t || typeof t !== "object") continue;
-    out[tid] = {
+    const safeTid = sanitizeGameId(tid);
+    if (!safeTid || !t || typeof t !== "object") continue;
+    out[safeTid] = {
       bestScore: Math.max(0, Math.floor(Number(t.bestScore) || 0)),
       bestCombo: Math.max(0, Math.floor(Number(t.bestCombo) || 0)),
       bestAccuracy: Math.max(0, Math.min(100, Math.round(Number(t.bestAccuracy) || 0))),
-      bestRank: typeof t.bestRank === "string" ? t.bestRank : "-",
+      bestRank: sanitizeRank(t.bestRank),
     };
   }
   return out;
 }
 
+const MAX_SAVE_CODE_LEN = 65536;
 const RANK_ORDER = { S: 4, A: 3, B: 2, C: 1, "-": 0 };
+
+function sanitizeRank(rank) {
+  return typeof rank === "string" && Object.prototype.hasOwnProperty.call(RANK_ORDER, rank) ? rank : "-";
+}
 
 export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", accuracy = 0, trackId = null }) {
   const safeId = sanitizeGameId(gameId);
@@ -148,13 +154,16 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
   prev.plays += 1;
   if (cleanScore > prev.bestScore) prev.bestScore = cleanScore;
   if (cleanCombo > prev.bestCombo) prev.bestCombo = cleanCombo;
-  if ((RANK_ORDER[rank] || 0) > (RANK_ORDER[prev.bestRank] || 0)) {
-    prev.bestRank = rank;
+  const cleanRank = sanitizeRank(rank);
+  if ((RANK_ORDER[cleanRank] || 0) > (RANK_ORDER[prev.bestRank] || 0)) {
+    prev.bestRank = cleanRank;
   }
 
+  const safeRank = sanitizeRank(rank);
+  const safeTrackId = sanitizeGameId(trackId);
   let isTrackBest = false;
-  if (trackId) {
-    const tp = prev.tracks[trackId] || {
+  if (safeTrackId) {
+    const tp = prev.tracks[safeTrackId] || {
       bestScore: 0,
       bestCombo: 0,
       bestAccuracy: 0,
@@ -166,8 +175,8 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
     }
     if (cleanCombo > tp.bestCombo) tp.bestCombo = cleanCombo;
     if (Math.round(accuracy) > tp.bestAccuracy) tp.bestAccuracy = Math.round(accuracy);
-    if ((RANK_ORDER[rank] || 0) > (RANK_ORDER[tp.bestRank] || 0)) tp.bestRank = rank;
-    prev.tracks[trackId] = tp;
+    if ((RANK_ORDER[safeRank] || 0) > (RANK_ORDER[tp.bestRank] || 0)) tp.bestRank = safeRank;
+    prev.tracks[safeTrackId] = tp;
   }
 
   state.records[safeId] = prev;
@@ -215,6 +224,9 @@ export function exportSaveCode(stateOverride = null) {
 export function importSaveCode(code) {
   if (typeof code !== "string") return { ok: false, error: "存檔碼格式不正確" };
   const trimmed = code.trim();
+  if (trimmed.length > MAX_SAVE_CODE_LEN) {
+    return { ok: false, error: "存檔碼長度超出安全上限" };
+  }
   if (!trimmed.startsWith(SAVE_PREFIX)) {
     return { ok: false, error: "無效的 Dream 2.0 存檔碼（需以 DRM2- 開頭）" };
   }
