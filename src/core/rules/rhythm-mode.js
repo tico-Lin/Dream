@@ -226,7 +226,8 @@ export const RhythmRuleModule = {
     if (anyMissed) sim.emit("hud_dirty");
   },
 
-  onBeatBlast(sim, grade, beatPhase) {
+  onBeatBlast(sim, grade, beatPhase, blastCtx) {
+    const preVentMult = Number.isFinite(blastCtx?.preVentMult) ? blastCtx.preVentMult : sim.getMultiplier();
     this._ensureRhythmStats(sim);
     const st = sim.rhythmStats;
     const signedMs = Math.round((beatPhase.signedSec || 0) * 1000);
@@ -274,7 +275,7 @@ export const RhythmRuleModule = {
         st.notesHit++;
         const isAccent = hitNote.kind === "accent";
         const noteBonus = (isAccent ? 120 : 75) * (grade === "PERFECT" ? 1.35 : 1.0);
-        sim.score += noteBonus * sim.getMultiplier();
+        sim.score += noteBonus * preVentMult;
         sim.spawnEmbers(hitNote.x, hitNote.y, isAccent ? 20 : 12, isAccent ? "#FFD166" : "#00FFD1", 280);
         sim.rings.push({
           x: hitNote.x,

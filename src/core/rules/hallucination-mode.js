@@ -384,7 +384,8 @@ export const HallucinationRuleModule = {
     return true;
   },
 
-  onBeatBlast(sim, grade) {
+  onBeatBlast(sim, grade, _beatPhase, blastCtx) {
+    const preVentR = Number.isFinite(blastCtx?.preVentR) ? blastCtx.preVentR : sim.R;
     const h = sim.hallucination;
     if (!h) return;
 
@@ -399,7 +400,7 @@ export const HallucinationRuleModule = {
         if (!steady) h.debtMult = Math.min(5.0, h.debtMult + 0.25);
 
         if (h.debtBeats === 0) {
-          const burst = Math.round(h.debtMult * Math.max(0.3, sim.R) * 420);
+          const burst = Math.round(h.debtMult * Math.max(0.3, preVentR) * 420);
           sim.score += burst;
           if (sim.boss.active) sim.damageBoss(burst);
           h.debtMult = 1.0;

@@ -103,6 +103,7 @@ export class GameSimulation {
     this.lastVentAmount = 0;
     this.lastCounterHits = 0;
     this.lastDownbeatBonus = false;
+    this._blastCtx = { preVentR: 0, preVentMult: 1 };
     this.psi = 0;
     this._phaseScatterSeq = 0;
     this.K = 1.6;
@@ -1128,7 +1129,11 @@ export class GameSimulation {
       const targetR = Math.max(0, preVentR * (1 - 2 * this.lastVentAmount));
       this.scatterPhase(targetR, true);
     }
-    this.rules.onBeatBlast(this, grade, beatPhase);
+    // v1.59.0 Propagate zero-GC pre-vent R & multiplier snapshot to all rule modules
+    const blastCtx = this._blastCtx;
+    blastCtx.preVentR = preVentR;
+    blastCtx.preVentMult = preVentMult;
+    this.rules.onBeatBlast(this, grade, beatPhase, blastCtx);
     if (!this.isPlaying()) return grade;
 
     this.rings.push({

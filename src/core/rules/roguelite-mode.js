@@ -629,7 +629,9 @@ export const RogueliteRuleModule = {
     }
   },
 
-  onBeatBlast(sim, grade, beatPhase) {
+  onBeatBlast(sim, grade, beatPhase, blastCtx) {
+    const preVentR = Number.isFinite(blastCtx?.preVentR) ? blastCtx.preVentR : sim.R;
+    const preVentMult = Number.isFinite(blastCtx?.preVentMult) ? blastCtx.preVentMult : sim.getMultiplier();
     // blood_tempo disables streak healing as its drawback
     if (
       !sim.hasRelic("blood_tempo") &&
@@ -644,14 +646,14 @@ export const RogueliteRuleModule = {
 
     // Room Mutator: 黃金餘燼 — double burst bonus on downbeat PERFECT
     if (grade === "PERFECT" && beatPhase?.isDownbeat && sim.roomMutator?.id === "treasure_surge") {
-      sim.score += 120 * sim.getMultiplier();
+      sim.score += 120 * preVentMult;
       sim.spawnEmbers(sim.mx, sim.my, 18, "#FFD166", 340);
       sim.addFloat(sim.mx, computeBlastFloatY(sim.my, sim.height, sim.touchInput, 36), "✦ 黃金餘燼 +120", "#FFD166", 14);
     }
 
     // Relic: ⚡電弧鏈 — PERFECT chains lightning to enemy & clears nearby bullets
     if (grade === "PERFECT" && sim.hasRelic("tesla_arc")) {
-      strikeEnemyWithTesla(sim, sim.mx, sim.my, 85 * (1 + sim.R * 0.6), "#9BF6FF");
+      strikeEnemyWithTesla(sim, sim.mx, sim.my, 85 * (1 + preVentR * 0.6), "#9BF6FF");
       for (let i = sim.bullets.length - 1; i >= 0; i--) {
         if (Math.hypot(sim.bullets[i].x - sim.mx, sim.bullets[i].y - sim.my) < 96) {
           sim._swapRemove(sim.bullets, i);

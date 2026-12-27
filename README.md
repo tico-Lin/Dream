@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.59.0（全規則模組 `onBeatBlast` 零 GC 出膛快照穿透 — 補齊音遊、肉鴿與幻覺模式 60%–64% 高能回報缺口）
+- **修復 v1.58.0 未穿透至規則模組的爆破結算斷層（`src/core/simulation.js`、`src/core/rules/rhythm-mode.js`、`src/core/rules/roguelite-mode.js`、`src/core/rules/hallucination-mode.js`）**：修正先前 `triggerBeatBlast()` 在 `scatterPhase()` 洩壓（`PERFECT` 洩壓 64%）後才呼叫 `this.rules.onBeatBlast(this, grade, beatPhase)` 卻未傳入 `preVentR`／`preVentMult` 快照，導致三大規則模組在高能蓄力踩出 `PERFECT` 時反被折減至洩壓後低倍率與低 `R` 的真實數值倒掛——包含音遊大師重拍音符得分短少 60%、輪迴肉鴿「黃金餘燼」重拍獎分短少 60%、「⚡電弧鏈」傷害短少逾 20%，以及夢魘幻覺「時間欠條清償核爆」傷害與得分最高蒸發 64%。
+- **預配置零 GC 單例快照 `_blastCtx` 與 100% 向後相容**：於 `GameSimulation` 建構子預先配置單一複用物件 `this._blastCtx = { preVentR: 0, preVentMult: 1 }`，在 `triggerBeatBlast()` 原地寫入並作為第 4 參數傳遞給 `onBeatBlast()`（完整保留 `tesla_arc` 放電後的 `-0.08` 洩壓代價與既有 3 參數呼叫回退相容；零新增 UI／DOM、零 60Hz GC、`.safe-controls` 嚴守 4 鍵契約）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v159.mjs`（Suite 58a–58e），實測音遊音符得分、肉鴿黃金餘燼與電弧鏈傷害＋代價、夢魘幻覺時間欠條清償核爆、3 參數向後相容與 `_blastCtx` 零 GC 參考複用、跨模組靜態 SSOT 與 `.safe-controls` 4 鍵底線，以及 `sw.js` 快取同步至 `dream-heresy132-v1.59.0`。
+
 ### v1.58.0（$R$-as-Ammo 爆破結算單一真相快照 — 根除 PERFECT 雙拍彈反傷害反輸 GOOD 與浮字倍率錯位）
 - **修復 `triggerBeatBlast()` 洩壓前後混用 `this.R` 與 `this.getMultiplier()` 的核心公平性缺陷（`src/core/simulation.js`）**：修正先前同一次爆破在 `scatterPhase()` 主動洩壓前顯示 `PERFECT! ×2.5` 浮字，洩壓後（`PERFECT` 洩壓 64%、`GOOD` 僅洩壓 32%）卻在粒子得分、高能反擊得分、第一關靶心得分、頭目雙拍彈反傷害／得分與頭目直擊傷害 7 處結算中誤讀洩壓後的低 `this.R` 與 `×1.0` 倍率，導致高能蓄力下踩中 `PERFECT` 的雙拍彈反傷害竟比打偏的 `GOOD` 低 16.8%（`GOOD` 反高 +20.2%），且浮字承諾的 `×2.5` 與實際入帳倍率不一致的嚴重倒掛問題。
 - **極簡出膛快照 `preVentR` × `preVentMult` 單一真相收口（零新 UI、零 GC、全 4 模式即時受益）**：緊接 `const preVentR = this.R` 建立 `const preVentMult = this.getMultiplier()` 快照，統一整發爆破之浮字顯示、得分倍率、頭目雙拍彈反傷害（`280 * (1 + preVentR)`）與頭目直擊傷害（`48 * power * (1 + preVentR * 0.8)`），同時 100% 保留既有 `scatterPhase()` 洩壓物理與 `.safe-controls` 4 鍵契約。
@@ -205,7 +210,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 - **無頭驗證擴充（34/34）**：新增 `scripts/verify-v135.mjs`（Suite 34a–34f），覆蓋 `resolveNonOverlappingFloatY()` 向上分層／頂端翻轉／水平帶隔離／舊浮字不干擾、320×568 行動端同幀四連浮字零重疊實測、四大模式零硬編碼 `sim.my -` 防指腹閉環、`computeBossParryLabelY()` 窄屏／桌機淨空、`MAX_FLOATS = 32` 原地物件回收零 `shift()` 與凍結單例，以及 `v1.35.0` 快取與版本同步。
 
 ### v1.34.0 — 肉鴿 3 選 1 流派聯動即時預告 × 60Hz 零 GC 位元遮罩快取 × 護眼色票收尾
-- **肉鴿 3 選 1 卡片即時聯動預告（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`、`src/main.js`、`src/platform/hud.js`、`styles/main.css`）**：針對 `v1.33.0` 擴充至 12 遺物／6 流派聯動後選卡需死背配對的痛點，新增純函式 `getReadySynergyPreviews()`；依奧卡姆剃刀僅在「選下即立刻完成聯動」時，於該強化卡渲染單行靜態徽章（`★ 聯動：聯動名`）與清晰讀屏 `aria-label`（零動畫、零未湊對劇透文字牆、零新 HUD 按鈕），並補齊 `.relic-card` `min-height: 44px`、`min-width: 0`、`overflow-wrap: anywhere` 與 `body.comfort-mode` 柔金覆寫，兼顧 320px 窄螢幕可讀性與全齡構築爽感。
+- **肉鴿 3 選 1 卡片即時聯動預告（`src/core/rules/roguelite-mode.js`、`src/core/simulation.js`、`src/main.js`、`src/platform/hud.js`、`styles/main.css`）**：針對 `v1.33.0` 擴充至 12 遺物／6 組流派聯動後選卡需死背配對的痛點，新增純函式 `getReadySynergyPreviews()`；依奧卡姆剃刀僅在「選下即立刻完成聯動」時，於該強化卡渲染單行靜態徽章（`★ 聯動：聯動名`）與清晰讀屏 `aria-label`（零動畫、零未湊對劇透文字牆、零新 HUD 按鈕），並補齊 `.relic-card` `min-height: 44px`、`min-width: 0`、`overflow-wrap: anywhere` 與 `body.comfort-mode` 柔金覆寫，兼顧 320px 窄螢幕可讀性與全齡構築爽感。
 - **消除 60Hz 熱路徑重複 `filter()`／閉包配置（`src/core/rules/roguelite-mode.js`、`src/core/rules/rhythm-mode.js`、`src/core/simulation.js`）**：為肉鴿 12 遺物導入每局實例隔離的 12-bit 位元遮罩快取（`syncSynergyCache`），使 `getActiveSynergies()` 與 `getHudSummary()` 於 60Hz 穩態回傳同一凍結陣列且零配置；同步將 `sim.hasRelic()` 改為無閉包 `for` 迴圈、`rhythm-mode.js` 空清單改為 `EMPTY_LIST` 凍結單例，並補齊 `hud.js` 校準重拍與通關標題的護眼 `#FFD166` 映射。
 - **無頭驗證擴充（33/33）**：新增 `scripts/verify-v134.mjs`（Suite 33a–33f），覆蓋單一／雙重聯動預告、已啟動聯動不重複誤標、非肉鴿模式零污染、60Hz 穩態零 `filter()` 參考一致性、Mock DOM `.relic-card` 徽章／`aria-label`／護眼色票、320px CSS 契約，以及 `v1.34.0` 快取與版本同步。
 
