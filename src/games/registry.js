@@ -1,5 +1,6 @@
 /**
  * Dream 2.0 — Arcade Cartridge Registry
+ * Every game lives in its own isolated module/folder and loads on demand.
  */
 
 export const GAME_REGISTRY = [
@@ -28,9 +29,12 @@ export const GAME_REGISTRY = [
     accent: "#ffd166",
     secondary: "#ff8c42",
     icon: "◉",
-    status: "coming-soon",
-    badge: "Phase 2 籌備中",
-    load: null,
+    status: "playable",
+    badge: "全齡解壓",
+    load: async () => {
+      const mod = await import("./orbit-merge/index.js");
+      return mod.mountOrbitMerge;
+    },
   },
   {
     id: "neon-drift",

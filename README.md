@@ -11,7 +11,7 @@
 
 ## 館內遊戲陣容
 - **《節拍重擊 / BEAT DROP》**（已上線）：單指／單鍵街機節奏，內建 3 首風格截然不同的電子曲目（*NEON PULSE* / *MIDNIGHT GROOVE* / *HYPER NOVA*）、點按＋長條音符與 4 階動態樂器疊軌。
-- **《星際合成彈珠 / ORBIT MERGE》**（Phase 2 籌備中）：全齡秒懂的物理彈射合成＋五聲音階連鎖解壓。
+- **《星際合成彈珠 / ORBIT MERGE》**（已上線）：全齡秒懂的物理彈射合成，10 階三重編碼星球（尺寸＋高對比色＋幾何紋理與數字）、零 GC 6 子步防抽搐物理、五聲音階連鎖合成音效與最高階超新星湮滅獎勵。
 - **《極速霓虹衝刺 / NEON DRIFT》**（Phase 2 籌備中）：30 秒一局單指切線閃避＋貼身擦彈倍率。
 - **《HERESY-132 (v1.60 封存版)》**（經典封存館）：早期 132 BPM Kuramoto 物理節奏原型完整保留。
 
@@ -23,6 +23,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.1.0 — 上架《星際合成彈珠 / ORBIT MERGE》
+- 推出第二款獨立卡帶 **《星際合成彈珠 / ORBIT MERGE》**（`src/games/orbit-merge/planets.js`、`engine.js`、`index.js`），完整支援手機單指無遮擋拖曳落球與桌機鍵鼠操控。
+- 實作零 GC TypedArray SoA 實體池（上限 128 顆）、6 子步固定物理與 Baumgarte 位置修正、同幀防重複合成鎖、2.5 秒危險線寬限倒數（排除剛落球誤判）、落球冷卻防連點與最高階恆星超新星湮滅機制。
+- 採用尺寸＋高對比色＋幾何圖騰與數字三重編碼強化色盲與銀髮族辨識度，並加入五聲音階限流合成音效避免連爆破音。
+- 擴充 `scripts/verify-dream2.mjs` 至 13 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.1.0`。
+
 ### v2.0.0 — Dream 2.0 Phase 1 重構啟航
 - 切出 `archive/heresy-132-v1` 分支永久封存原版 v1.60.0。
 - 全新響應式遊戲天堂大廳（`index.html`、`styles/hub.css`、`src/hub/app.js`），支援全域靜音、護眼低閃爍模式與跨裝置 `DRM2-` 存檔碼。

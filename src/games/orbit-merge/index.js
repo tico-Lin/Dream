@@ -1,0 +1,501 @@
+/**
+ * Dream 2.0 — ORBIT MERGE Cartridge (All-Ages Physics Merge & Pentatonic Chime)
+ * Zero-text 3-second onboarding, thumb-safe aiming, triple-coded planets,
+ * throttled pentatonic synth chimes, and isolated cartridge teardown.
+ */
+
+import { FeelKit } from "../../core/feel-kit.js";
+import { recordGameResult, loadState } from "../../core/storage.js";
+import {
+  WORLD_W,
+  WORLD_H,
+  DROP_Y,
+  DANGER_Y,
+  DANGER_LIMIT_SEC,
+  PLANETS,
+} from "./planets.js";
+import {
+  OrbitMergeEngine,
+  MAX_BODIES,
+  EVT_MERGE,
+  EVT_SUPERNOVA,
+  EVT_DROP,
+  EVT_GAME_OVER,
+} from "./engine.js";
+
+const AUDIO_MIN_GAP_SEC = 0.038; // Prevent polyphony clipping during huge chains
+
+export function mountOrbitMerge(container, { audio, getSettings, onExit, onScoreSaved }) {
+  container.innerHTML = "";
+  container.className = "game-stage orbit-merge-stage";
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "game-canvas";
+  container.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+
+  const hud = document.createElement("div");
+  hud.className = "bd-hud";
+  hud.innerHTML = `
+    <button class="pill-btn" data-ui-control="1" id="omBackBtn" aria-label="返回大廳">← 大廳</button>
+    <div class="bd-score-box">
+      <div class="bd-score-val" id="omScore">0</div>
+      <div class="bd-stems"><span class="on" id="omBest">最佳 0</span></div>
+    </div>
+    <button class="pill-btn" data-ui-control="1" id="omRestartBtn" aria-label="重新開始">↻</button>
+  `;
+  container.appendChild(hud);
+
+  const overlay = document.createElement("div");
+  overlay.className = "bd-overlay hidden";
+  container.appendChild(overlay);
+
+  const engine = new OrbitMergeEngine();
+  const feel = new FeelKit(140, 20);
+
+  const scoreEl = hud.querySelector("#omScore");
+  const bestEl = hud.querySelector("#omBest");
+  const backBtn = hud.querySelector("#omBackBtn");
+  const restartBtn = hud.querySelector("#omRestartBtn");
+
+  let bestScore = loadState().records["orbit-merge"]?.bestScore || 0;
+  bestEl.textContent = `最佳 ${bestScore.toLocaleString()}`;
+
+  let rafId = 0;
+  let lastFrameMs = 0;
+  let destroyed = false;
+  let lastAudioTime = -1;
+
+  // Viewport transform cache (updated only on resize)
+  let viewW = 360;
+  let viewH = 640;
+  let dpr = 1;
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let canvasRect = { left: 0, top: 0, width: 360, height: 640 };
+
+  let isDragging = false;
+  let activePointerId = null;
+  let floatText = "";
+  let floatTimer = 0;
+  let floatX = WORLD_W * 0.5;
+  let floatY = WORLD_H * 0.4;
+  let floatColor = "#ffd166";
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    viewW = Math.max(280, rect.width || window.innerWidth);
+    viewH = Math.max(440, rect.height || window.innerHeight);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(viewW * dpr);
+    canvas.height = Math.floor(viewH * dpr);
+
+    // Reserve clean top safe area for HUD + bottom breathing room
+    const topPad = 78;
+    const botPad = 24;
+    const availH = Math.max(300, viewH - topPad - botPad);
+    const availW = Math.max(240, viewW - 24);
+    scale = Math.min(availW / WORLD_W, availH / WORLD_H);
+    offsetX = (viewW - WORLD_W * scale) * 0.5;
+    offsetY = topPad + (availH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
+  }
+
+  function clientToWorldX(clientX) {
+    return (clientX - canvasRect.left - offsetX) / scale;
+  }
+
+  function startNewRun() {
+    audio.unlock();
+    engine.reset();
+    feel.reset();
+    floatTimer = 0;
+    overlay.classList.add("hidden");
+    scoreEl.textContent = "0";
+  }
+
+  function showGameOver(summary, isNewBest) {
+    overlay.classList.remove("hidden");
+    const maxPlanet = PLANETS[summary.maxTier];
+    overlay.innerHTML = `
+      <div class="bd-card bd-results" data-ui-control="1">
+        <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
+        ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
+        <h2 class="bd-title">星際合成彈珠</h2>
+        <div class="bd-big-score">${summary.score.toLocaleString()}</div>
+        <div class="bd-stats-grid">
+          <div><span>最高星球</span><strong>${maxPlanet.name} (Lv.${summary.maxTier + 1})</strong></div>
+          <div><span>最高連鎖</span><strong>${summary.combo}x</strong></div>
+        </div>
+        <div class="bd-actions">
+          <button class="primary-cta" data-ui-control="1" id="omPlayAgain">再玩一局</button>
+          <button class="secondary-cta" data-ui-control="1" id="omReturnHub">返回大廳</button>
+        </div>
+      </div>
+    `;
+    overlay.querySelector("#omPlayAgain").addEventListener("click", () => {
+      audio.playUiClick(700);
+      startNewRun();
+    });
+    overlay.querySelector("#omReturnHub").addEventListener("click", () => {
+      audio.playUiClick(520);
+      onExit();
+    });
+  }
+
+  function onPointerDown(e) {
+    if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
+    if (engine.gameOver) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.cancelable) e.preventDefault();
+    audio.unlock();
+    isDragging = true;
+    activePointerId = e.pointerId;
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+    }
+    engine.setAimX(clientToWorldX(e.clientX));
+  }
+
+  function onPointerMove(e) {
+    if (!isDragging || e.pointerId !== activePointerId) return;
+    if (e.cancelable) e.preventDefault();
+    engine.setAimX(clientToWorldX(e.clientX));
+  }
+
+  function onPointerUp(e) {
+    if (!isDragging || e.pointerId !== activePointerId) return;
+    isDragging = false;
+    activePointerId = null;
+    engine.setAimX(clientToWorldX(e.clientX));
+    engine.drop(engine.aimX);
+  }
+
+  function onKeyDown(e) {
+    if (engine.gameOver) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (e.code === "ArrowLeft" || e.code === "KeyA") {
+      e.preventDefault();
+      engine.setAimX(engine.aimX - 24);
+    } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+      e.preventDefault();
+      engine.setAimX(engine.aimX + 24);
+    } else if ((e.code === "Space" || e.code === "Enter" || e.code === "ArrowDown") && !e.repeat) {
+      e.preventDefault();
+      audio.unlock();
+      engine.drop(engine.aimX);
+    } else if (e.code === "KeyR" && !e.repeat) {
+      startNewRun();
+    }
+  }
+
+  canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  window.addEventListener("pointermove", onPointerMove, { passive: false });
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("keydown", onKeyDown);
+
+  backBtn.addEventListener("click", () => {
+    audio.playUiClick(520);
+    onExit();
+  });
+
+  restartBtn.addEventListener("click", () => {
+    audio.playUiClick(660);
+    startNewRun();
+  });
+
+  function flushEngineEvents() {
+    const comfort = getSettings().comfortMode;
+    const now = audio.currentTime;
+
+    for (let i = 0; i < engine.evtCount; i++) {
+      const type = engine.evtType[i];
+      const ex = engine.evtX[i];
+      const ey = engine.evtY[i];
+      const tier = engine.evtTier[i];
+      const combo = engine.evtCombo[i];
+      const midi = engine.evtMidi[i];
+      const gain = engine.evtScore[i];
+
+      if (type === EVT_DROP) {
+        audio.playUiClick(460);
+      } else if (type === EVT_MERGE) {
+        const planet = PLANETS[tier];
+        if (audio.ctx && now - lastAudioTime >= AUDIO_MIN_GAP_SEC) {
+          audio.playLead(now, midi, 0.22, 0.22);
+          if (combo >= 3) audio.playKick(now, 0.45);
+          lastAudioTime = now;
+        }
+        feel.spawnBurst(ex, ey, Math.min(20, 8 + tier * 2), planet.color, 70, 240, 4.5);
+        feel.spawnRing(ex, ey, planet.r * 0.7, planet.r * 1.9, planet.color, 0.34, 4);
+        feel.addShake(Math.min(0.45, 0.1 + tier * 0.035), comfort);
+        if (tier >= 4 || combo >= 2) feel.vibrate(10, comfort);
+
+        floatText = combo >= 2 ? `${combo}x 連鎖 +${gain}` : `+${gain}`;
+        floatX = ex;
+        floatY = ey - planet.r * 0.6;
+        floatColor = planet.color;
+        floatTimer = 0.75;
+        scoreEl.textContent = engine.score.toLocaleString();
+      } else if (type === EVT_SUPERNOVA) {
+        if (audio.ctx) {
+          audio.playChord(now, [60, 64, 67, 72], 0.7, 0.24);
+          audio.playKick(now, 0.85);
+          lastAudioTime = now;
+        }
+        feel.spawnBurst(ex, ey, 36, "#fef08a", 120, 380, 6);
+        feel.spawnRing(ex, ey, 30, 220, "#fef08a", 0.55, 6);
+        feel.addShake(0.65, comfort);
+        feel.vibrate([18, 30, 18], comfort);
+        floatText = `SUPERNOVA! +${gain}`;
+        floatX = ex;
+        floatY = ey;
+        floatColor = "#fef08a";
+        floatTimer = 1.2;
+        scoreEl.textContent = engine.score.toLocaleString();
+      } else if (type === EVT_GAME_OVER) {
+        const summary = engine.getSummary();
+        const saved = recordGameResult("orbit-merge", summary);
+        bestScore = saved.record.bestScore;
+        bestEl.textContent = `最佳 ${bestScore.toLocaleString()}`;
+        if (onScoreSaved) onScoreSaved();
+        showGameOver(summary, saved.isNewBest);
+      }
+    }
+    engine.clearEvents();
+  }
+
+  function drawPlanet(x, y, tierIdx, squashAmt = 0) {
+    const p = PLANETS[tierIdx];
+    const rad = p.r;
+    const sx = 1 + squashAmt * 0.16;
+    const sy = 1 - squashAmt * 0.12;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(sx, sy);
+
+    // Base sphere with soft highlight
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad, 0, Math.PI * 2);
+    ctx.fill();
+
+    // High-contrast outer rim (strictly inside hitbox)
+    ctx.strokeStyle = p.rim;
+    ctx.lineWidth = Math.max(2, rad * 0.08);
+    ctx.beginPath();
+    ctx.arc(0, 0, rad - ctx.lineWidth * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Distinct non-color geometric motif inside the sphere
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.32)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.lineWidth = Math.max(1.5, rad * 0.06);
+
+    if (p.motif === "dot") {
+      ctx.beginPath();
+      ctx.arc(-rad * 0.25, -rad * 0.25, rad * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.motif === "crescent") {
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.52, -0.4, Math.PI * 1.1);
+      ctx.stroke();
+    } else if (p.motif === "craters") {
+      ctx.beginPath();
+      ctx.arc(-rad * 0.28, -rad * 0.16, rad * 0.18, 0, Math.PI * 2);
+      ctx.arc(rad * 0.24, rad * 0.22, rad * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.motif === "bands" || p.motif === "stripes") {
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.65, -rad * 0.22);
+      ctx.lineTo(rad * 0.65, -rad * 0.22);
+      ctx.moveTo(-rad * 0.72, rad * 0.22);
+      ctx.lineTo(rad * 0.72, rad * 0.22);
+      ctx.stroke();
+    } else if (p.motif === "star") {
+      ctx.beginPath();
+      ctx.moveTo(0, -rad * 0.5);
+      ctx.lineTo(0, rad * 0.5);
+      ctx.moveTo(-rad * 0.5, 0);
+      ctx.lineTo(rad * 0.5, 0);
+      ctx.stroke();
+    } else if (p.motif === "ring" || p.motif === "doubleRing") {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rad * 0.74, rad * 0.26, -0.35, 0, Math.PI * 2);
+      ctx.stroke();
+      if (p.motif === "doubleRing") {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rad * 0.52, rad * 0.18, -0.35, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (p.motif === "corona" || p.motif === "crown") {
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp tier numeral for instant colorblind / senior readability
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.font = `800 ${Math.max(10, Math.round(rad * 0.48))}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(tierIdx + 1), 0, 1);
+
+    ctx.restore();
+  }
+
+  function render() {
+    const comfort = getSettings().comfortMode;
+
+    // Reset transform to full viewport to clear backdrop
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+    bgGrad.addColorStop(0, comfort ? "#121622" : "#0b0e1a");
+    bgGrad.addColorStop(1, comfort ? "#192031" : "#141128");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Switch to logical 400x600 world coordinates
+    ctx.setTransform(
+      dpr * scale,
+      0,
+      0,
+      dpr * scale,
+      dpr * (offsetX + feel.shakeX),
+      dpr * (offsetY + feel.shakeY)
+    );
+
+    // U-shaped luminous gravity chamber
+    ctx.fillStyle = "rgba(255, 255, 255, 0.035)";
+    ctx.beginPath();
+    ctx.roundRect(0, DANGER_Y - 12, WORLD_W, WORLD_H - (DANGER_Y - 12), 18);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, DANGER_Y - 12);
+    ctx.lineTo(0, WORLD_H - 14);
+    ctx.quadraticCurveTo(0, WORLD_H, 14, WORLD_H);
+    ctx.lineTo(WORLD_W - 14, WORLD_H);
+    ctx.quadraticCurveTo(WORLD_W, WORLD_H, WORLD_W, WORLD_H - 14);
+    ctx.lineTo(WORLD_W, DANGER_Y - 12);
+    ctx.stroke();
+
+    // Danger line with smooth grace-timer warning bar
+    const dangerRatio = Math.min(1, engine.dangerTimer / DANGER_LIMIT_SEC);
+    ctx.save();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle =
+      dangerRatio > 0.05
+        ? `rgba(251, 113, 133, ${0.5 + dangerRatio * 0.5})`
+        : "rgba(148, 163, 184, 0.28)";
+    ctx.lineWidth = dangerRatio > 0.05 ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(6, DANGER_Y);
+    ctx.lineTo(WORLD_W - 6, DANGER_Y);
+    ctx.stroke();
+    ctx.restore();
+
+    if (dangerRatio > 0.02) {
+      ctx.fillStyle = "rgba(251, 113, 133, 0.85)";
+      ctx.fillRect(0, DANGER_Y - 5, WORLD_W * dangerRatio, 4);
+    }
+
+    // Top preview: Next planet badge (top-right inside world)
+    const nextP = PLANETS[engine.nextTier];
+    ctx.save();
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    ctx.beginPath();
+    ctx.roundRect(WORLD_W - 76, 8, 68, 42, 12);
+    ctx.fill();
+    ctx.fillStyle = "rgba(148,163,184,0.9)";
+    ctx.font = "700 10px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("NEXT", WORLD_W - 42, 20);
+    drawPlanet(WORLD_W - 42, 35, engine.nextTier, 0);
+    ctx.restore();
+
+    // Aiming vertical guide + current droppable planet (always above thumb!)
+    if (!engine.gameOver && engine.cooldown <= 0.05) {
+      ctx.save();
+      ctx.setLineDash([5, 7]);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(engine.aimX, DROP_Y + PLANETS[engine.currentTier].r);
+      ctx.lineTo(engine.aimX, WORLD_H - 6);
+      ctx.stroke();
+      ctx.restore();
+
+      drawPlanet(engine.aimX, DROP_Y, engine.currentTier, 0);
+
+      // 3-second zero-text visual onboarding hint before first 2 drops
+      if (engine.dropCount < 2) {
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+        ctx.font = "700 14px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("← 左右滑動放開落球，相同數字合成！ →", WORLD_W * 0.5, WORLD_H * 0.45);
+        ctx.restore();
+      }
+    }
+
+    // Active physics planets
+    for (let i = 0; i < MAX_BODIES; i++) {
+      if (!engine.active[i]) continue;
+      drawPlanet(engine.x[i], engine.y[i], engine.tier[i], engine.squash[i]);
+    }
+
+    // FeelKit particles & shockwave rings in world space
+    feel.render(ctx);
+
+    // Floating score / combo pop
+    if (floatTimer > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, floatTimer * 1.8);
+      ctx.fillStyle = floatColor;
+      ctx.font = "900 20px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(floatText, floatX, floatY - (1 - floatTimer) * 24);
+      ctx.restore();
+    }
+  }
+
+  function frame(nowMs) {
+    if (destroyed) return;
+    const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 1 / 60;
+    lastFrameMs = nowMs;
+
+    if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - dt);
+    engine.step(dt);
+    flushEngineEvents();
+    feel.step(dt);
+    render();
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  resize();
+  window.addEventListener("resize", resize);
+  rafId = requestAnimationFrame(frame);
+
+  return function destroy() {
+    destroyed = true;
+    cancelAnimationFrame(rafId);
+    window.removeEventListener("resize", resize);
+    canvas.removeEventListener("pointerdown", onPointerDown);
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
+    window.removeEventListener("keydown", onKeyDown);
+    container.innerHTML = "";
+  };
+}
