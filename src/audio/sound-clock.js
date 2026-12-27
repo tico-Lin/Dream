@@ -11,6 +11,18 @@ import { BEAT_S } from "../core/constants.js";
 const OFFSET_STORAGE_KEY = "dream_av_offset_ms";
 export const MUTE_STORAGE_KEY = "dream_muted";
 export const CLOCK_REANCHOR_DRIFT_SEC = 0.25;
+// v1.52.0 Ear-safe kick headroom (-6.74 dBFS < -6 dB 20:1 brickwall limiter threshold)
+export const KICK_PEAK_HEADROOM = 0.46;
+
+/**
+ * v1.52.0 All-Ages Ear-Safe Kick Waveform SSOT.
+ * Replaces unfiltered raw "sawtooth" buzzer kicks in Boss Phase 3 with warm punchy "triangle"
+ * (and pure "sine" in Comfort Mode), zero extra AudioNodes and zero GC.
+ */
+export function resolveKickWaveform(comfortMode, bossPhase, isDownbeat) {
+  if (comfortMode) return "sine";
+  return bossPhase === 3 || isDownbeat ? "triangle" : "sine";
+}
 
 // Pre-allocated zero-GC frequency tables (v1.12 / v1.17 4/4 musical contour)
 const PERFECT_FREQS = [132, 264, 396];
@@ -500,11 +512,14 @@ export class SoundClock {
     const now = this.ctx.currentTime;
     const gScale = this.comfortMode ? 0.78 : 1;
 
-    // Layer 1: Punchy 132 BPM Kick (strongest on Beat 1 & Beat 3, tighter body on Beats 2 & 4)
-    const kickType = this.comfortMode ? "sine" : bossPhase === 3 ? "sawtooth" : isDownbeat ? "triangle" : "sine";
+    // Layer 1: Punchy 132 BPM Kick (v1.52.0 ear-safe waveform & headroom below -6 dB brickwall limiter)
+    const kickType = resolveKickWaveform(this.comfortMode, bossPhase, isDownbeat);
     const startHz = isDownbeat ? 156 : isMidKick ? 138 : 122;
     const endHz = bossPhase === 3 ? 58 : act === 2 ? 52 : 48;
-    const peak = (bossPhase > 0 ? 0.48 : 0.42) * (isDownbeat ? 1.2 : isMidKick ? 1.02 : 0.78) * gScale;
+    const peak = Math.min(
+      KICK_PEAK_HEADROOM,
+      (bossPhase > 0 ? 0.48 : 0.42) * (isDownbeat ? 1.2 : isMidKick ? 1.02 : 0.78) * gScale
+    );
     let kickOsc = null;
     let kickGain = null;
     let kickReleased = false;
