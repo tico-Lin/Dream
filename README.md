@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.56.0（頭目雙拍彈反與 P3 吞噬轉場狀態機單一真相收口 — 根除過場幽靈反擊彈幕競態）
+- **修復頭目進入第三階段吞噬前兆（`triggerBossPhase3Devour()`）時殘留 `aiWarnTimer` 發射無預警幽靈彈幕的狀態機漏洞（`src/core/simulation.js`）**：修正先前在雙拍彈反預警期間（`aiWarnTimer > 0`）將頭目打進 30% 血量轉場時，雖然已關閉 `bossParry.active` 並清空場上彈幕，卻遺漏歸零 `aiWarnTimer` 與 `aiWarnType`，導致 `step()` 在 0.5 秒不可彈反的吞噬前兆倒數期間仍把計時器扣到 `<= 0`、憑空向玩家射出 10 發紅彈環（`pull`）或 7 發金扇彈（`blast`）的突襲受擊痛點。
+- **抽出零 GC 單一真相方法 `clearBossParry()` 統一 4 處頭目轉場清理**：同步覆蓋 `enterBoss()`（保護跳過遺物選單直進頭目戰的音遊／幻覺模式）、`triggerBossPhase3Devour()`（同步將 `this.bullets = []` 改為零 GC 原地 `this.bullets.length = 0`）、`triggerExecution()` 與 `finishGame()`，並於 `step()` 補上 `!this.boss.devourPending && this.aiWarnTimer > 0` 縱深防禦守衛（零新增 UI、零 GC、`.safe-controls` 嚴守 4 鍵契約）。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v156.mjs`（Suite 55a–55e），實測 `pull`／`blast` 雙拍預警中觸發 P3 吞噬前兆連跑 30 幀零幽靈彈幕、`enterBoss()`／`triggerExecution()`／`finishGame()` 轉場完全淨空 `aiWarnTimer`、正常雙拍彈反成功與超時反擊零回歸、靜態 `clearBossParry()` SSOT 與 `.safe-controls` 4 鍵契約，以及 `sw.js` 快取同步至 `dream-heresy132-v1.56.0`。
+
 ### v1.55.0（對局中影音校準零競態音訊時序 — 根除 iOS／WebView `suspend→resume` 節拍器靜音風險）
 - **修復對局中開啟聲音延遲校準面板時 `AudioContext.suspend()` → `resume()` 非同步競態（`src/main.js`）**：修正先前 `onCalibrationToggle(true)` 先呼叫 `sim.setPaused(true)`（觸發 `sound.pause()` 在 `sound.calibrating === false` 下發出 `ctx.suspend()`），下一行才呼叫 `sound.setCalibrating(true)` 立即發出 `ctx.resume()` 的時序倒置問題；該背靠背 Promise 競態在 iOS Safari／WebKit 與部分 Android WebView 上可能使 `AudioContext` 殘留於 `suspended` 狀態，導致藍牙耳機與手機玩家中途點開校準時聽不到 132 BPM 滴答聲。
 - **極簡兩行時序收斂（零新介面、零 GC、完整保留既有狀態機與焦點契約）**：將 `sound.setCalibrating(true)` 提前至 `sim.setPaused(true)` 之前，讓 `sound.pause()` 內既有的 `!this.calibrating` 守衛真正生效——對局中開啟校準期間維持零 `ctx.suspend()` 連續發聲，同時照常凍結 `_pausedAt`；關閉校準退回暫停畫面時再精準執行單次 `ctx.suspend()`，恢復遊戲時零漂移接回 132 BPM 節拍（`.safe-controls` 維持嚴格 4 鍵契約）。
@@ -100,7 +105,7 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 ### v1.49.0（第一關能量靶心「同心圓靶心」形狀雙編碼升級 — 終結與敵彈菱形撞型）
 - **修復第一關能量靶心（`act1Targets`）與敵方子彈同為 45° 菱形的視覺衝突（`src/render/canvas-renderer.js`）**：自 v1.39.0 確立全齡形狀雙重編碼契約（「尖銳菱形＝敵彈要閃、圓形＝友方／目標要互動」）以來，第一關新手期出現的能量靶心卻仍沿用旋轉 45° 菱形且共用暖金色系，導致小朋友、長輩與色覺辨識障礙玩家在開局前 5 秒容易誤把靶心當成危險彈幕躲開。
 - **抽出零 GC 純函式 `drawAct1Target()` 並同步強化護眼減動契約**：將第一關靶心改繪為清晰直覺的**靜態同心圓靶心（外環＋內環＋中心靶點）**，徹底與敵彈菱形區隔；同時移除原本的旋轉動畫（`ctx.rotate`）與護眼模式下的拍點縮放脈動（`soft ? 0 : beatFlash * 5`），零 `save()/restore()`、零 60Hz 物件配置、零新增 HUD 按鈕。
-- **無頭驗證升級**：新增 `scripts/verify-v149.mjs`（Suite 48a–48e），驗證 `drawAct1Target()` 同心圓幾何（3 次 `arc()`、零多邊形 `lineTo()`、異常半徑／`NaN` 防呆）、完整 `CanvasRenderer.render()` 實測敵彈菱形與靶心圓形零撞型、護眼模式靜態半徑零脈動與柔和色票對齊，以及 `sw.js` 快取同步至 `dream-heresy132-v1.49.0`。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v149.mjs`（Suite 48a–48e），驗證 `drawAct1Target()` 同心圓幾何（3 次 `arc()`、零多邊形 `lineTo()`、異常半徑／`NaN` 防呆）、完整 `CanvasRenderer.render()` 實測敵彈菱形與靶心圓形零撞型、護眼模式靜態半徑零脈動與柔和色票對齊，以及 `sw.js` 快取同步至 `dream-heresy132-v1.49.0`。
 
 ### v1.48.0（實戰空間震波零隨機相位跳變 — 徹底封印 16.67ms 同步度瞬移）
 - **砍除空間震波迴圈殘留的 `Math.random()` 相位攪亂（單行精準刪除）**：修復 `src/core/simulation.js` 的 `triggerBeatBlast()` 在執行完確定性 `scatterPhase(targetR, true)` 僅 34 行後，於空間推開迴圈內再次對半徑內粒子執行 `this.pth[i] += Math.PI * (0.4 + Math.random() * 0.6)` 且未重算序參量 `R` 的隱藏衝突。

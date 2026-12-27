@@ -781,10 +781,7 @@ export class GameSimulation {
     this.boss.vulnerable = false;
     this.boss.devourTelegraphTimer = 0;
     this.boss.devourPending = false;
-    this.bossParry.active = false;
-    this.bossParry.timer = 0;
-    this.bossParry.pipsRemaining = 0;
-    this.parryInRange = false;
+    this.clearBossParry();
     this.act1Targets.length = 0;
     this.rhythmNotes.length = 0;
     this.orbitalMines.length = 0;
@@ -810,6 +807,15 @@ export class GameSimulation {
     this._syncParryInRange();
   }
 
+  clearBossParry() {
+    this.aiWarnTimer = 0;
+    this.aiWarnType = "";
+    this.bossParry.active = false;
+    this.bossParry.timer = 0;
+    this.bossParry.pipsRemaining = 0;
+    this.parryInRange = false;
+  }
+
   triggerBossPhase3Devour() {
     // v1.5: 0.5s HUD Devour Telegraph before shards tear off screen
     this.boss.phase = 3;
@@ -818,10 +824,8 @@ export class GameSimulation {
     this.boss.vulnerable = false;
     this.boss.devourTelegraphTimer = 0.5;
     this.boss.devourPending = true;
-    this.bossParry.active = false;
-    this.bossParry.pipsRemaining = 0;
-    this.parryInRange = false;
-    this.bullets = [];
+    this.clearBossParry();
+    this.bullets.length = 0;
     this.shake = 10;
     this.chroma = 0.6;
     this.emit("devour_telegraph", { active: true });
@@ -886,9 +890,7 @@ export class GameSimulation {
     this.boss.active = false;
     this.boss.devourPending = false;
     this.boss.devourTelegraphTimer = 0;
-    this.bossParry.active = false;
-    this.bossParry.pipsRemaining = 0;
-    this.parryInRange = false;
+    this.clearBossParry();
     this.shake = 22;
     this.chroma = 1.0;
     this.setExecTargets(null);
@@ -905,6 +907,7 @@ export class GameSimulation {
     this.overSyncWarning = false;
     this._wasOverSyncWarning = false;
     this.lastVentAmount = 0;
+    this.clearBossParry();
     this.emit("devour_telegraph", { active: false });
     this.emit("devour_ui", { devoured: false });
     const accuracyPct =
@@ -1739,7 +1742,7 @@ export class GameSimulation {
 
       const spdScale = phys.bulletSpeedScale;
       this.aiCounterCd = Math.max(0, this.aiCounterCd - dt);
-      if (this.aiWarnTimer > 0) {
+      if (!this.boss.devourPending && this.aiWarnTimer > 0) {
         this.aiWarnTimer -= dt;
         if (this.bossParry.active) {
           this.bossParry.timer = Math.max(0, this.aiWarnTimer);
