@@ -1,0 +1,272 @@
+/**
+ * Dream 2.0 — Pre-Baked Multi-Track Procedural Synth & Drum Engine
+ * Zero external audio files. Synthesizes punchy TR-808 kick, layered snare/clap,
+ * metallic hi-hats, warm synth bass, chord stabs, and FM lead voices directly
+ * into Web Audio buffers + DynamicsCompressor master bus.
+ */
+
+export function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+const PENTATONIC_OFFSETS = [0, 2, 4, 7, 9, 12, 14, 16];
+
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.compressor = null;
+    this.muted = false;
+    this.buffers = null;
+  }
+
+  unlock() {
+    if (typeof window === "undefined") return false;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return false;
+
+    if (!this.ctx) {
+      this.ctx = new AudioCtx({ latencyHint: "interactive" });
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.value = -14;
+      this.compressor.knee.value = 18;
+      this.compressor.ratio.value = 4;
+      this.compressor.attack.value = 0.004;
+      this.compressor.release.value = 0.14;
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 0.85;
+
+      this.compressor.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+      this.buffers = this._bakeDrumBuffers(this.ctx);
+    }
+
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    return true;
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  get currentTime() {
+    return this.ctx ? this.ctx.currentTime : 0;
+  }
+
+  _bakeDrumBuffers(ctx) {
+    const sr = ctx.sampleRate;
+
+    const kickLen = Math.floor(sr * 0.36);
+    const kickBuf = ctx.createBuffer(1, kickLen, sr);
+    const kd = kickBuf.getChannelData(0);
+    let phase = 0;
+    for (let i = 0; i < kickLen; i++) {
+      const t = i / sr;
+      const freq = 46 + 130 * Math.exp(-t * 34);
+      phase += (2 * Math.PI * freq) / sr;
+      const env = Math.exp(-t * 8.5);
+      const click = t < 0.006 ? Math.sin(t * 2800) * (1 - t / 0.006) * 0.45 : 0;
+      const raw = Math.sin(phase) * env * 1.15 + click;
+      kd[i] = Math.tanh(raw * 1.25);
+    }
+
+    const snareLen = Math.floor(sr * 0.24);
+    const snareBuf = ctx.createBuffer(1, snareLen, sr);
+    const sd = snareBuf.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < snareLen; i++) {
+      const t = i / sr;
+      const noise = Math.random() * 2 - 1;
+      lp = lp * 0.35 + noise * 0.65;
+      const hpNoise = noise - lp * 0.4;
+      const body = Math.sin(2 * Math.PI * (195 - t * 240) * t) * Math.exp(-t * 26);
+      const snap = hpNoise * Math.exp(-t * 17);
+      sd[i] = Math.tanh((body * 0.65 + snap * 0.9) * 1.1);
+    }
+
+    const chLen = Math.floor(sr * 0.065);
+    const chBuf = ctx.createBuffer(1, chLen, sr);
+    const chd = chBuf.getChannelData(0);
+    let prev = 0;
+    for (let i = 0; i < chLen; i++) {
+      const t = i / sr;
+      const n = Math.random() * 2 - 1;
+      const hp = n - prev * 0.85;
+      prev = n;
+      chd[i] = hp * Math.exp(-t * 58) * 0.5;
+    }
+
+    const ohLen = Math.floor(sr * 0.22);
+    const ohBuf = ctx.createBuffer(1, ohLen, sr);
+    const ohd = ohBuf.getChannelData(0);
+    prev = 0;
+    for (let i = 0; i < ohLen; i++) {
+      const t = i / sr;
+      const n = Math.random() * 2 - 1;
+      const hp = n - prev * 0.88;
+      prev = n;
+      ohd[i] = hp * Math.exp(-t * 13) * 0.42;
+    }
+
+    return { kick: kickBuf, snare: snareBuf, ch: chBuf, oh: ohBuf };
+  }
+
+  _playBuffer(buf, time, gain = 0.7) {
+    if (!this.ctx || !buf || this.muted) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, time);
+    src.connect(g);
+    g.connect(this.compressor);
+    src.start(time);
+  }
+
+  playKick(time, gain = 0.85) {
+    if (this.buffers) this._playBuffer(this.buffers.kick, time, gain);
+  }
+
+  playSnare(time, gain = 0.62) {
+    if (this.buffers) this._playBuffer(this.buffers.snare, time, gain);
+  }
+
+  playHat(time, open = false, gain = 0.4) {
+    if (this.buffers) this._playBuffer(open ? this.buffers.oh : this.buffers.ch, time, gain);
+  }
+
+  playBass(time, midi, dur = 0.22, gain = 0.34) {
+    if (!this.ctx || this.muted) return;
+    const freq = midiToFreq(midi);
+    const osc = this.ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(freq, time);
+
+    const sub = this.ctx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(freq, time);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.value = 3.2;
+    filter.frequency.setValueAtTime(Math.min(1800, freq * 7), time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, freq * 1.6), time + dur);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(gain, time + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, time + dur + 0.03);
+
+    osc.connect(filter);
+    sub.connect(filter);
+    filter.connect(g);
+    g.connect(this.compressor);
+
+    osc.start(time);
+    sub.start(time);
+    osc.stop(time + dur + 0.05);
+    sub.stop(time + dur + 0.05);
+  }
+
+  playChord(time, midis, dur = 0.45, gain = 0.16) {
+    if (!this.ctx || this.muted || !midis || !midis.length) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2200, time);
+    filter.frequency.exponentialRampToValueAtTime(650, time + dur);
+
+    const g = this.ctx.createGain();
+    const perNote = gain / Math.sqrt(midis.length);
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(perNote, time + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+    filter.connect(g);
+    g.connect(this.compressor);
+
+    for (let i = 0; i < midis.length; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(midiToFreq(midis[i]), time);
+      osc.detune.setValueAtTime((i - 1) * 5, time);
+      osc.connect(filter);
+      osc.start(time);
+      osc.stop(time + dur + 0.04);
+    }
+  }
+
+  playLead(time, midi, dur = 0.18, gain = 0.2) {
+    if (!this.ctx || this.muted) return;
+    const freq = midiToFreq(midi);
+    const osc = this.ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, time);
+
+    const mod = this.ctx.createOscillator();
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(freq * 2, time);
+    const modGain = this.ctx.createGain();
+    modGain.gain.setValueAtTime(freq * 0.45, time);
+    modGain.gain.exponentialRampToValueAtTime(1, time + dur * 0.7);
+    mod.connect(modGain);
+    modGain.connect(osc.frequency);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(gain, time + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, time + dur + 0.04);
+
+    osc.connect(g);
+    g.connect(this.compressor);
+
+    osc.start(time);
+    mod.start(time);
+    osc.stop(time + dur + 0.06);
+    mod.stop(time + dur + 0.06);
+  }
+
+  playHitFeedback(grade, combo = 0, rootMidi = 60) {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (grade === "MISS") {
+      const osc = this.ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(82, now + 0.11);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(g);
+      g.connect(this.compressor);
+      osc.start(now);
+      osc.stop(now + 0.14);
+      return;
+    }
+
+    const idx = Math.min(PENTATONIC_OFFSETS.length - 1, combo % PENTATONIC_OFFSETS.length);
+    const noteMidi = rootMidi + 12 + PENTATONIC_OFFSETS[idx];
+    const amp = grade === "PERFECT" ? 0.22 : grade === "GREAT" ? 0.16 : 0.11;
+    this.playLead(now, noteMidi, grade === "PERFECT" ? 0.14 : 0.09, amp);
+  }
+
+  playUiClick(pitch = 680) {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, now + 0.055);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+}

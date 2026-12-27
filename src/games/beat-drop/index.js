@@ -1,0 +1,541 @@
+/**
+ * Dream 2.0 — BEAT DROP Cartridge (Flagship Single-Tap Rhythm Arcade)
+ */
+
+import { FeelKit } from "../../core/feel-kit.js";
+import { InputRouter } from "../../core/input-router.js";
+import { recordGameResult, loadState } from "../../core/storage.js";
+import { BEAT_DROP_TRACKS } from "./tracks.js";
+import { BeatDropEngine } from "./engine.js";
+
+const APPROACH_SEC = 1.45;
+const LOOKAHEAD_SEC = 0.14;
+
+export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSaved }) {
+  container.innerHTML = "";
+  container.className = "game-stage beat-drop-stage";
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "game-canvas";
+  container.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+
+  const hud = document.createElement("div");
+  hud.className = "bd-hud";
+  hud.innerHTML = `
+    <button class="pill-btn" data-ui-control="1" id="bdBackBtn" aria-label="返回大廳">← 大廳</button>
+    <div class="bd-score-box">
+      <div class="bd-score-val" id="bdScore">0</div>
+      <div class="bd-stems" id="bdStems">
+        <span data-stem="1" class="on">DRUM</span>
+        <span data-stem="2">BASS</span>
+        <span data-stem="3">SYNTH</span>
+        <span data-stem="4">MAX</span>
+      </div>
+    </div>
+    <button class="pill-btn" data-ui-control="1" id="bdRestartBtn" aria-label="重新開始">↻</button>
+  `;
+  container.appendChild(hud);
+
+  const overlay = document.createElement("div");
+  overlay.className = "bd-overlay";
+  container.appendChild(overlay);
+
+  const feel = new FeelKit(160, 24);
+  const engine = new BeatDropEngine(BEAT_DROP_TRACKS[0].id);
+
+  let state = "ready";
+  let selectedTrackId = BEAT_DROP_TRACKS[0].id;
+  let rafId = 0;
+  let lastFrameMs = 0;
+  let audioStartTime = 0;
+  let nextStepIndex = 0;
+  let width = 360;
+  let height = 640;
+  let dpr = 1;
+  let destroyed = false;
+  let hitFlash = 0;
+  let holdGlow = 0;
+
+  const scoreEl = hud.querySelector("#bdScore");
+  const stemEls = Array.from(hud.querySelectorAll("#bdStems span"));
+  const backBtn = hud.querySelector("#bdBackBtn");
+  const restartBtn = hud.querySelector("#bdRestartBtn");
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    width = Math.max(280, rect.width || window.innerWidth);
+    height = Math.max(420, rect.height || window.innerHeight);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function getHitPoint() {
+    return {
+      x: width * 0.5,
+      y: height * 0.78,
+      radius: Math.max(30, Math.min(44, width * 0.095)),
+    };
+  }
+
+  function renderReadyOverlay() {
+    const saved = loadState().records["beat-drop"]?.tracks || {};
+    const trackCards = BEAT_DROP_TRACKS.map((t) => {
+      const rec = saved[t.id];
+      const active = t.id === selectedTrackId ? "selected" : "";
+      const stars = "★".repeat(t.stars) + "☆".repeat(3 - t.stars);
+      const badge = rec ? `最佳 ${rec.bestScore.toLocaleString()} · ${rec.bestRank}` : `${t.bpm} BPM`;
+      return `
+        <button class="bd-track-card ${active}" data-ui-control="1" data-track="${t.id}" style="--track-accent:${t.accent}">
+          <div class="bd-track-top">
+            <span class="bd-track-title">${t.title}</span>
+            <span class="bd-track-stars">${stars}</span>
+          </div>
+          <div class="bd-track-sub">${t.subtitle} · ${badge}</div>
+        </button>
+      `;
+    }).join("");
+
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="bd-card" data-ui-control="1">
+        <div class="bd-badge">DREAM 2.0 · 單鍵街機節奏</div>
+        <h2 class="bd-title">節拍重擊</h2>
+        <p class="bd-subtitle">光球落進底部光環時點擊螢幕或按空白鍵，長條音符按住不放。</p>
+        <div class="bd-track-list">${trackCards}</div>
+        <button class="primary-cta" data-ui-control="1" id="bdStartBtn">開始打拍子</button>
+      </div>
+    `;
+
+    overlay.querySelectorAll("[data-track]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        audio.unlock();
+        audio.playUiClick(720);
+        selectedTrackId = btn.dataset.track;
+        engine.loadTrack(selectedTrackId);
+        renderReadyOverlay();
+      });
+    });
+
+    overlay.querySelector("#bdStartBtn").addEventListener("click", () => {
+      startTrack(selectedTrackId);
+    });
+  }
+
+  function renderResultsOverlay(summary, isNewBest) {
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="bd-card bd-results" data-ui-control="1">
+        <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
+        ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
+        <h2 class="bd-title">${engine.track.title}</h2>
+        <div class="bd-big-score">${summary.score.toLocaleString()}</div>
+        <div class="bd-stats-grid">
+          <div><span>準確率</span><strong>${summary.accuracy}%</strong></div>
+          <div><span>最高連擊</span><strong>${summary.combo}</strong></div>
+          <div><span>PERFECT</span><strong>${summary.counts.PERFECT}</strong></div>
+          <div><span>MISS</span><strong>${summary.counts.MISS}</strong></div>
+        </div>
+        <div class="bd-actions">
+          <button class="primary-cta" data-ui-control="1" id="bdPlayAgain">再來一局</button>
+          <button class="secondary-cta" data-ui-control="1" id="bdChangeTrack">換首歌</button>
+        </div>
+      </div>
+    `;
+
+    overlay.querySelector("#bdPlayAgain").addEventListener("click", () => {
+      startTrack(selectedTrackId);
+    });
+    overlay.querySelector("#bdChangeTrack").addEventListener("click", () => {
+      audio.playUiClick(580);
+      state = "ready";
+      renderReadyOverlay();
+    });
+  }
+
+  function startTrack(trackId) {
+    audio.unlock();
+    selectedTrackId = trackId;
+    engine.loadTrack(trackId);
+    feel.reset();
+    nextStepIndex = 0;
+    hitFlash = 0;
+    holdGlow = 0;
+    state = "playing";
+    overlay.classList.add("hidden");
+    audioStartTime = audio.currentTime + 0.08;
+    updateHud();
+  }
+
+  function getSongTimeSec() {
+    if (state !== "playing") return 0;
+    const offsetSec = (getSettings().audioOffsetMs || 0) / 1000;
+    return audio.currentTime - audioStartTime - offsetSec;
+  }
+
+  function scheduleMusic() {
+    if (state !== "playing" || !audio.ctx) return;
+    const track = engine.track;
+    const stepDur = engine.secPerBeat / 4;
+    const totalSteps = engine.totalBeats * 4;
+    const now = audio.currentTime;
+    const comfort = getSettings().comfortMode;
+
+    while (nextStepIndex < totalSteps) {
+      const stepTime = audioStartTime + nextStepIndex * stepDur;
+      if (stepTime > now + LOOKAHEAD_SEC) break;
+
+      const stepInBar = nextStepIndex % 16;
+      const barIndex = Math.floor(nextStepIndex / 16);
+      const isCountIn = barIndex === 0;
+      const progBar = (barIndex - 1) % 4;
+      const stem = engine.stemLevel;
+
+      if (isCountIn) {
+        if (stepInBar % 4 === 0) {
+          audio.playKick(stepTime, 0.72);
+          audio.playHat(stepTime, false, 0.35);
+          feel.triggerBassPump(0.45, comfort);
+        }
+      } else {
+        if (track.kick[stepInBar]) {
+          audio.playKick(stepTime, stem >= 4 ? 0.92 : 0.82);
+          feel.triggerBassPump(stem >= 4 ? 0.85 : 0.55, comfort);
+        }
+        if (track.snare[stepInBar]) {
+          audio.playSnare(stepTime, 0.62);
+        }
+        if (track.hat[stepInBar]) {
+          audio.playHat(stepTime, track.hat[stepInBar] === 2, 0.34);
+        }
+        if (stepInBar === 0 || stepInBar === 8) {
+          const chord = track.chords[progBar];
+          audio.playChord(stepTime, chord, stepDur * 7.5, stepInBar === 0 ? 0.16 : 0.1);
+        }
+        if (stem >= 2) {
+          const bassMidi = track.bassBars[progBar][stepInBar];
+          if (bassMidi > 0) {
+            audio.playBass(stepTime, bassMidi, stepDur * 1.9, 0.34);
+          }
+        }
+        if (stem >= 3) {
+          const leadMidi = track.leadBars[progBar][stepInBar];
+          if (leadMidi > 0) {
+            audio.playLead(stepTime, leadMidi, stepDur * 1.8, stem >= 4 ? 0.23 : 0.18);
+          }
+        }
+      }
+
+      nextStepIndex += 1;
+    }
+  }
+
+  function updateHud() {
+    scoreEl.textContent = engine.score.toLocaleString();
+    const stem = engine.stemLevel;
+    for (let i = 0; i < stemEls.length; i++) {
+      stemEls[i].classList.toggle("on", i + 1 <= stem);
+    }
+  }
+
+  function handlePress() {
+    if (state !== "playing") return;
+    const t = getSongTimeSec();
+    const comfort = getSettings().comfortMode;
+    const hit = getHitPoint();
+    const res = engine.press(t);
+
+    if (res.hit) {
+      const accent = engine.track.accent;
+      const color =
+        res.grade === "PERFECT" ? accent : res.grade === "GREAT" ? "#ffd166" : "#a8dadc";
+      audio.playHitFeedback(res.grade, res.combo, engine.track.rootMidi);
+      feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4);
+      feel.addShake(res.grade === "PERFECT" ? 0.36 : 0.18, comfort);
+      feel.triggerHitStop(res.grade === "PERFECT" ? 0.022 : 0, comfort);
+      feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5);
+      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5);
+      feel.vibrate(res.grade === "PERFECT" ? 14 : 8, comfort);
+      hitFlash = 1.0;
+      updateHud();
+    } else {
+      feel.kickRingSpring(1.8);
+      hitFlash = 0.35;
+    }
+  }
+
+  function handleRelease() {
+    if (state !== "playing") return;
+    const t = getSongTimeSec();
+    const comfort = getSettings().comfortMode;
+    const hit = getHitPoint();
+    const res = engine.release(t);
+    if (res.released && res.cleared) {
+      audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
+      feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5);
+      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
+      feel.addShake(0.32, comfort);
+      updateHud();
+    }
+  }
+
+  const input = new InputRouter(container, {
+    onPress: handlePress,
+    onRelease: handleRelease,
+  });
+  input.attach();
+
+  backBtn.addEventListener("click", () => {
+    audio.playUiClick(520);
+    onExit();
+  });
+
+  restartBtn.addEventListener("click", () => {
+    audio.playUiClick(660);
+    if (state === "playing" || state === "results") {
+      startTrack(selectedTrackId);
+    }
+  });
+
+  function drawScene(songTime) {
+    const comfort = getSettings().comfortMode;
+    const track = engine.track;
+    const hit = getHitPoint();
+    const laneTop = 76;
+    const travelPx = hit.y - laneTop;
+    const pxPerSec = travelPx / APPROACH_SEC;
+
+    ctx.save();
+    ctx.translate(feel.shakeX, feel.shakeY);
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    bgGrad.addColorStop(0, comfort ? "#12151f" : "#0b0d17");
+    bgGrad.addColorStop(1, comfort ? "#181d2b" : "#141026");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(-20, -20, width + 40, height + 40);
+
+    const auraR = Math.max(width, height) * (0.45 + feel.bassPump * 0.14);
+    const aura = ctx.createRadialGradient(hit.x, hit.y, 12, hit.x, hit.y, auraR);
+    aura.addColorStop(0, hexAlpha(track.accent, comfort ? 0.1 : 0.18 + feel.bassPump * 0.12));
+    aura.addColorStop(0.55, hexAlpha(track.secondary, comfort ? 0.04 : 0.08));
+    aura.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, width, height);
+
+    const laneW = Math.min(180, width * 0.42);
+    ctx.fillStyle = "rgba(255,255,255,0.035)";
+    ctx.fillRect(hit.x - laneW * 0.5, 0, laneW, height);
+
+    ctx.strokeStyle = hexAlpha(track.accent, 0.25);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(hit.x - laneW * 0.5, 0);
+    ctx.lineTo(hit.x - laneW * 0.5, height);
+    ctx.moveTo(hit.x + laneW * 0.5, 0);
+    ctx.lineTo(hit.x + laneW * 0.5, height);
+    ctx.stroke();
+
+    if (state === "playing") {
+      const startBeat = Math.max(0, Math.floor((songTime - 0.2) / engine.secPerBeat));
+      const endBeat = Math.ceil((songTime + APPROACH_SEC) / engine.secPerBeat);
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let b = startBeat; b <= endBeat; b++) {
+        const dt = b * engine.secPerBeat - songTime;
+        const y = hit.y - dt * pxPerSec;
+        if (y < 0 || y > height) continue;
+        ctx.moveTo(hit.x - laneW * 0.5, y);
+        ctx.lineTo(hit.x + laneW * 0.5, y);
+      }
+      ctx.stroke();
+    }
+
+    const targetR = hit.radius * feel.ringScale;
+    ctx.save();
+    ctx.strokeStyle = hexAlpha(track.accent, 0.55 + hitFlash * 0.45);
+    ctx.lineWidth = 4 + hitFlash * 3;
+    ctx.beginPath();
+    ctx.arc(hit.x, hit.y, targetR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = hexAlpha(track.accent, 0.12 + hitFlash * 0.28 + holdGlow * 0.25);
+    ctx.beginPath();
+    ctx.arc(hit.x, hit.y, targetR * 0.82, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (state === "playing" && songTime < engine.countInBeats * engine.secPerBeat) {
+      const beatsLeft = Math.max(1, Math.ceil(engine.countInBeats - songTime / engine.secPerBeat));
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "800 44px system-ui, -apple-system, sans-serif";
+      ctx.fillText(String(beatsLeft), hit.x, hit.y - 120);
+      ctx.fillStyle = hexAlpha(track.accent, 0.92);
+      ctx.font = "600 15px system-ui, -apple-system, sans-serif";
+      ctx.fillText("跟著光環點一下！", hit.x, hit.y + targetR + 34);
+      ctx.restore();
+    }
+
+    if (state === "playing") {
+      const notes = engine.notes;
+      for (let i = 0; i < notes.length; i++) {
+        const n = notes[i];
+        if (n.judged && !n.holding) continue;
+        const dtStart = n.timeSec - songTime;
+        const dtEnd = n.endTimeSec - songTime;
+        if (dtStart > APPROACH_SEC + 0.1) break;
+        if (dtEnd < -0.22) continue;
+
+        const yHead = n.holding ? hit.y : hit.y - dtStart * pxPerSec;
+        const noteR = hit.radius * 0.62;
+
+        if (n.type === "hold") {
+          const yTail = hit.y - dtEnd * pxPerSec;
+          const ribbonW = noteR * 1.1;
+          const topY = Math.min(yHead, yTail);
+          const botY = Math.max(yHead, yTail);
+          const grad = ctx.createLinearGradient(0, topY, 0, botY);
+          grad.addColorStop(0, hexAlpha(track.secondary, 0.92));
+          grad.addColorStop(1, hexAlpha(track.accent, 0.92));
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.roundRect(hit.x - ribbonW * 0.5, topY, ribbonW, Math.max(12, botY - topY), ribbonW * 0.5);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(hit.x, yTail, noteR * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = n.type === "hold" ? track.secondary : track.accent;
+        ctx.beginPath();
+        ctx.arc(hit.x, yHead, noteR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(255,255,255,0.88)";
+        ctx.beginPath();
+        ctx.arc(hit.x, yHead, noteR * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    feel.render(ctx);
+
+    if (state === "playing") {
+      if (engine.combo >= 2) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = hexAlpha("#ffffff", 0.95);
+        ctx.font = "900 54px system-ui, -apple-system, sans-serif";
+        ctx.fillText(String(engine.combo), hit.x, height * 0.34);
+        ctx.fillStyle = hexAlpha(track.accent, 0.9);
+        ctx.font = "700 13px system-ui, -apple-system, sans-serif";
+        ctx.fillText(`COMBO · ${engine.multiplier}x`, hit.x, height * 0.34 + 36);
+        ctx.restore();
+      }
+
+      if (engine.lastFeedback && songTime - engine.lastFeedback.at < 0.55) {
+        const age = (songTime - engine.lastFeedback.at) / 0.55;
+        const fb = engine.lastFeedback;
+        const fbColor =
+          fb.grade === "PERFECT"
+            ? track.accent
+            : fb.grade === "GREAT"
+              ? "#ffd166"
+              : fb.grade === "MISS"
+                ? "#ff5c7c"
+                : "#a8dadc";
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - age * age);
+        ctx.textAlign = "center";
+        ctx.fillStyle = fbColor;
+        ctx.font = "800 22px system-ui, -apple-system, sans-serif";
+        ctx.fillText(fb.label, hit.x, hit.y - targetR - 28 - age * 18);
+        if (fb.hint) {
+          ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+          ctx.fillStyle = "rgba(255,255,255,0.75)";
+          ctx.fillText(fb.hint, hit.x, hit.y - targetR - 8 - age * 18);
+        }
+        ctx.restore();
+      }
+
+      ctx.fillStyle = "rgba(255,255,255,0.1)";
+      ctx.fillRect(0, 0, width, 4);
+      ctx.fillStyle = track.accent;
+      ctx.fillRect(0, 0, width * engine.progress, 4);
+    }
+
+    ctx.restore();
+  }
+
+  function frame(nowMs) {
+    if (destroyed) return;
+    const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 1 / 60;
+    lastFrameMs = nowMs;
+
+    hitFlash = Math.max(0, hitFlash - dt * 5.2);
+    holdGlow = engine.activeHold ? Math.min(1, holdGlow + dt * 8) : Math.max(0, holdGlow - dt * 6);
+    feel.step(dt);
+
+    const songTime = getSongTimeSec();
+    if (state === "playing") {
+      scheduleMusic();
+      const events = engine.update(songTime);
+      const comfort = getSettings().comfortMode;
+      const hit = getHitPoint();
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (ev.type === "miss") {
+          audio.playHitFeedback("MISS", 0, engine.track.rootMidi);
+          feel.addShake(0.25, comfort);
+          updateHud();
+        } else if (ev.type === "hold-tick") {
+          feel.spawnBurst(hit.x, hit.y, 4, engine.track.secondary, 60, 180, 3.5);
+          updateHud();
+        } else if (ev.type === "hold-clear") {
+          audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
+          feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5);
+          feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
+          updateHud();
+        } else if (ev.type === "finish") {
+          state = "results";
+          const summary = engine.getSummary();
+          const saved = recordGameResult("beat-drop", summary);
+          if (onScoreSaved) onScoreSaved();
+          renderResultsOverlay(summary, saved.isTrackBest || saved.isNewBest);
+        }
+      }
+    }
+
+    drawScene(songTime);
+    rafId = requestAnimationFrame(frame);
+  }
+
+  resize();
+  window.addEventListener("resize", resize);
+  renderReadyOverlay();
+  rafId = requestAnimationFrame(frame);
+
+  return function destroy() {
+    destroyed = true;
+    cancelAnimationFrame(rafId);
+    window.removeEventListener("resize", resize);
+    input.destroy();
+    container.innerHTML = "";
+  };
+}
+
+function hexAlpha(hex, alpha) {
+  const clean = hex.replace("#", "");
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}

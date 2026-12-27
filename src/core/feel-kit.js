@@ -1,0 +1,214 @@
+/**
+ * Dream 2.0 — Arcade Feel Kit (Zero-GC Game Feel Toolbox)
+ */
+
+export class FeelKit {
+  constructor(maxParticles = 160, maxRings = 24) {
+    this.shakeTrauma = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+    this.hitStopSec = 0;
+    this.bassPump = 0;
+    this.ringScale = 1;
+    this.ringVel = 0;
+
+    this.particles = new Array(maxParticles);
+    for (let i = 0; i < maxParticles; i++) {
+      this.particles[i] = {
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        size: 3,
+        life: 0,
+        maxLife: 0.4,
+        color: "#00f5d4",
+        gravity: 340,
+      };
+    }
+    this._pCursor = 0;
+
+    this.rings = new Array(maxRings);
+    for (let i = 0; i < maxRings; i++) {
+      this.rings[i] = {
+        active: false,
+        x: 0,
+        y: 0,
+        r: 20,
+        maxR: 120,
+        life: 0,
+        maxLife: 0.35,
+        color: "#00f5d4",
+        lineWidth: 4,
+      };
+    }
+    this._rCursor = 0;
+  }
+
+  reset() {
+    this.shakeTrauma = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+    this.hitStopSec = 0;
+    this.bassPump = 0;
+    this.ringScale = 1;
+    this.ringVel = 0;
+    for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
+    for (let i = 0; i < this.rings.length; i++) this.rings[i].active = false;
+  }
+
+  addShake(amount, comfortMode = false) {
+    const mult = comfortMode ? 0.18 : 1.0;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + amount * mult);
+  }
+
+  triggerHitStop(sec, comfortMode = false) {
+    if (comfortMode) return;
+    this.hitStopSec = Math.max(this.hitStopSec, Math.min(0.055, sec));
+  }
+
+  triggerBassPump(amount = 0.7, comfortMode = false) {
+    const mult = comfortMode ? 0.3 : 1.0;
+    this.bassPump = Math.min(1, Math.max(this.bassPump, amount * mult));
+  }
+
+  kickRingSpring(impulse = 4.2) {
+    this.ringVel += impulse;
+  }
+
+  spawnBurst(x, y, count, color, speedMin = 90, speedMax = 320, size = 4) {
+    const pool = this.particles;
+    const len = pool.length;
+    for (let n = 0; n < count; n++) {
+      const p = pool[this._pCursor];
+      this._pCursor = (this._pCursor + 1) % len;
+      const angle = (Math.PI * 2 * n) / count + (Math.random() - 0.5) * 0.45;
+      const speed = speedMin + Math.random() * (speedMax - speedMin);
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed - 60;
+      p.size = size * (0.7 + Math.random() * 0.7);
+      p.maxLife = 0.28 + Math.random() * 0.26;
+      p.life = p.maxLife;
+      p.color = color;
+      p.gravity = 380;
+    }
+  }
+
+  spawnRing(x, y, startR, maxR, color, maxLife = 0.34, lineWidth = 4) {
+    const r = this.rings[this._rCursor];
+    this._rCursor = (this._rCursor + 1) % this.rings.length;
+    r.active = true;
+    r.x = x;
+    r.y = y;
+    r.r = startR;
+    r.maxR = maxR;
+    r.life = maxLife;
+    r.maxLife = maxLife;
+    r.color = color;
+    r.lineWidth = lineWidth;
+  }
+
+  vibrate(pattern, comfortMode = false) {
+    if (comfortMode) return;
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Haptics optional
+    }
+  }
+
+  step(dt) {
+    const clamped = Math.min(0.05, Math.max(0, dt));
+
+    if (this.hitStopSec > 0) {
+      this.hitStopSec = Math.max(0, this.hitStopSec - clamped);
+    }
+
+    if (this.shakeTrauma > 0.001) {
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - clamped * 3.4);
+      const amp = this.shakeTrauma * this.shakeTrauma * 14;
+      this.shakeX = (Math.random() * 2 - 1) * amp;
+      this.shakeY = (Math.random() * 2 - 1) * amp;
+    } else {
+      this.shakeTrauma = 0;
+      this.shakeX = 0;
+      this.shakeY = 0;
+    }
+
+    this.bassPump = Math.max(0, this.bassPump - clamped * 3.2);
+
+    const stiffness = 240;
+    const damping = 18;
+    const force = (1 - this.ringScale) * stiffness - this.ringVel * damping;
+    this.ringVel += force * clamped;
+    this.ringScale += this.ringVel * clamped;
+
+    const pool = this.particles;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (!p.active) continue;
+      p.life -= clamped;
+      if (p.life <= 0) {
+        p.active = false;
+        continue;
+      }
+      p.vy += p.gravity * clamped;
+      p.x += p.vx * clamped;
+      p.y += p.vy * clamped;
+    }
+
+    const rings = this.rings;
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      if (!r.active) continue;
+      r.life -= clamped;
+      if (r.life <= 0) {
+        r.active = false;
+        continue;
+      }
+      const t = 1 - r.life / r.maxLife;
+      const eased = 1 - (1 - t) * (1 - t);
+      r.r = r.r + (r.maxR - r.r) * Math.min(1, eased * 0.25 + clamped * 9);
+    }
+  }
+
+  render(ctx) {
+    const rings = this.rings;
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      if (!r.active) continue;
+      const alpha = Math.max(0, r.life / r.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = Math.max(1, r.lineWidth * alpha);
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const pool = this.particles;
+    let lastColor = "";
+    ctx.save();
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (!p.active) continue;
+      const alpha = Math.max(0, p.life / p.maxLife);
+      if (p.color !== lastColor) {
+        ctx.fillStyle = p.color;
+        lastColor = p.color;
+      }
+      ctx.globalAlpha = alpha;
+      const s = p.size * (0.4 + 0.6 * alpha);
+      ctx.fillRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
+    }
+    ctx.restore();
+  }
+}

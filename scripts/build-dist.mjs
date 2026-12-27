@@ -1,6 +1,6 @@
 /**
  * Zero-dependency static asset builder for Tauri v2 (../dist).
- * Copies only runtime web/PWA files so src-tauri/ and node_modules/ are never bundled.
+ * Copies only runtime web/PWA files (including isolated Legacy Vault) so src-tauri/ and node_modules/ are never bundled.
  */
 
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -16,6 +16,7 @@ const ENTRIES = [
   "styles",
   "assets",
   "src",
+  "legacy",
 ];
 
 if (existsSync(dist)) {

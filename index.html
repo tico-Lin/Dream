@@ -1,163 +1,75 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#08080B" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Dream" />
-  <meta name="description" content="Dream (HERESY-132) — 132 BPM 零依賴純 ESM 物理節奏街機" />
-  <title>Dream // HERESY-132</title>
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
-  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <link rel="stylesheet" href="./styles/main.css" />
-</head>
-<body class="show-cursor">
-  <canvas id="game" aria-label="Dream 132 BPM 遊戲畫布"></canvas>
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#090b12" />
+    <meta
+      name="description"
+      content="Dream 2.0 遊戲天堂 — 零依賴、離線秒開、跨手機與桌機的現代純粹街機大廳"
+    />
+    <title>Dream 2.0 — 現代版遊戲天堂</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+    <link rel="stylesheet" href="./styles/hub.css" />
+  </head>
+  <body>
+    <main id="hubView" class="hub-view">
+      <header class="hub-topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">D2</div>
+          <div>
+            <h1>Dream 遊戲天堂</h1>
+            <p>免下載 · 零廣告 · 手機與桌機秒開即玩</p>
+          </div>
+        </div>
+        <div class="topbar-controls">
+          <button class="pill-btn" id="muteBtn" aria-pressed="false">🔊 音效開</button>
+          <button class="pill-btn" id="comfortBtn" aria-pressed="false">👁 護眼</button>
+          <button class="pill-btn" id="saveCodeBtn">💾 跨裝置存檔</button>
+        </div>
+      </header>
 
-  <!-- Minimal Top HUD (Devoured in Boss Phase 3) -->
-  <header class="hud-top">
-    <div class="hud-cluster">
-      <div class="hud-chip" id="hudHearts">
-        <div class="hearts" id="heartsWrap"></div>
-      </div>
-      <div class="hud-chip" id="hudScore">分數 <strong id="scoreVal">0</strong> <span id="multVal">×1.0</span></div>
-      <div class="hud-chip" id="hudRelics" style="display:none; gap:6px; align-items:center;"></div>
-    </div>
-    <div class="safe-controls">
-      <button class="safe-btn" id="debtBtn" type="button" style="display:none;">⏳ 借拍</button>
-      <button class="safe-btn" id="calibBtn" type="button">🎛 延遲</button>
-      <button class="safe-btn" id="muteBtn" type="button" aria-pressed="false">🔊 132 BPM</button>
-      <button class="safe-btn" id="pauseBtn" type="button" aria-pressed="false" style="display:none;">⏸ 暫停</button>
-    </div>
-  </header>
+      <section aria-labelledby="featuredHeading">
+        <div class="section-head">
+          <h2 id="featuredHeading">精選卡帶大廳</h2>
+          <span>3 秒無字上手 · 單指即可遊玩</span>
+        </div>
+        <div id="featuredGrid" class="cart-grid"></div>
+      </section>
 
-  <!-- Boss HP Bar (Devoured in Boss Phase 3) -->
-  <div class="boss-bar-wrap" id="bossBarWrap">
-    <div class="boss-label">
-      <span id="bossName">頭目戰 · 第一階段</span>
-      <span id="bossHpText">4500 / 4500</span>
-    </div>
-    <div class="boss-track" id="bossTrack" role="progressbar" aria-label="頭目血量" aria-valuemin="0" aria-valuemax="4500" aria-valuenow="4500"><div class="boss-fill" id="bossFill"></div></div>
-  </div>
+      <section aria-labelledby="legacyHeading">
+        <div class="section-head">
+          <h2 id="legacyHeading">實驗室 · 經典封存館</h2>
+          <span>完整保留早期原型，與新版架構獨立隔離</span>
+        </div>
+        <div id="legacyGrid" class="cart-grid"></div>
+      </section>
+    </main>
 
-  <!-- Minimal Bottom Strip -->
-  <div class="hud-bottom hidden" id="hudBottom">
-    <span id="stageLabel"><b>ARCADE</b> · 第一關</span>
-    <span class="desktop-only"><span class="key">按住左鍵</span> 吸能量 · <span class="key">放開 / 右鍵 / Space</span> 踩拍爆破</span>
-    <span class="touch-only"><span class="key">按住</span> 吸能量 · <span class="key">放開</span> 踩拍爆破</span>
-    <span id="streakLabel">連拍 0</span>
-  </div>
+    <section id="stageView" class="stage-view hidden" aria-label="遊戲舞台"></section>
 
-  <!-- Title Screen + 4 Pluggable Rule Modes -->
-  <div class="overlay" id="titleOverlay">
-    <div class="title-logo">HERESY-132</div>
-    <div class="title-sub">DREAM // 132 BPM 節奏物理遊戲</div>
-
-    <div class="mode-selector">
-      <div class="mode-pills" id="modePills"></div>
-      <div class="mode-desc" id="modeDesc">3 分鐘快節奏闖關 · 標準判定 · 三階段頭目戰</div>
-      <div class="mode-pb" id="modePb" aria-live="polite" hidden></div>
-    </div>
-
-    <button class="start-orb" id="startBtn" type="button">開始遊戲</button>
-
-    <div class="title-actions">
-      <button class="safe-btn" id="titleCalibBtn" type="button">🎛 聲音延遲校準</button>
-      <button class="safe-btn" id="titleComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
-    </div>
-    <div class="title-hint">玩法：按住吸收能量，跟著節拍放開爆破（第 1 拍重拍威力更強，滿蓄消彈還會反擊！）</div>
-  </div>
-
-  <!-- Minimal All-Ages Pause Overlay (Prevents Accidental Restart & Tab-Switch Deaths) -->
-  <div class="pause-modal" id="pauseModal" role="dialog" aria-modal="true" aria-label="遊戲已暫停">
-    <div class="pause-card">
-      <div class="relic-kicker">PAUSED // 已暫停</div>
-      <h3>先休息一下</h3>
-      <p class="calib-sub">按「繼續遊戲」後會有 2 拍倒數與短暫保護，放心接回節奏。</p>
-      <div class="end-actions">
-        <button class="end-btn pause-primary" id="pauseResumeBtn" type="button">▶ 繼續遊戲</button>
-        <button class="end-btn" id="pauseComfortBtn" type="button" aria-pressed="false">👁 護眼減動：關</button>
-        <button class="end-btn" id="pauseRestartBtn" type="button">↺ 重新開始</button>
-        <button class="end-btn" id="pauseTitleBtn" type="button">⌂ 返回主選單</button>
+    <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
+      <div class="modal-card">
+        <h3 id="saveModalTitle">跨裝置進度存檔碼</h3>
+        <p>免註冊帳號，複製下方存檔碼貼到手機或電腦，即可無縫轉移最高分與設定。</p>
+        <div class="code-row">
+          <input id="exportCodeInput" class="code-input" readonly aria-label="匯出存檔碼" />
+          <button id="copyCodeBtn" class="pill-btn">複製</button>
+        </div>
+        <div class="code-row">
+          <input id="importCodeInput" class="code-input" placeholder="貼上 DRM2-... 存檔碼" aria-label="匯入存檔碼" />
+          <button id="applyCodeBtn" class="pill-btn">匯入</button>
+        </div>
+        <div id="modalStatus" class="modal-status"></div>
+        <button id="closeModalBtn" class="secondary-cta">關閉</button>
       </div>
     </div>
-  </div>
 
-  <!-- A/V Latency Calibration Modal -->
-  <div class="calib-modal" id="calibModal" role="dialog" aria-modal="true" aria-label="聲音延遲校準">
-    <div class="calib-card">
-      <div class="relic-kicker">132 BPM 節拍校準</div>
-      <h3>聲音延遲校準</h3>
-      <p class="calib-sub">藍牙耳機或外接喇叭若有延遲，跟著滴答聲點圓環 4 下即可自動對齊；圓環縮放會即時反映目前設定。</p>
-      <button class="calib-pulse" id="calibPulse" type="button">
-        <span id="calibTapBtn">跟著聲音點擊</span>
-      </button>
-      <div class="calib-tap-status" id="calibTapStatus" aria-live="polite">跟著 132 BPM 聲音點 4 下自動校準</div>
-      <button class="safe-btn calib-unmute-btn" id="calibUnmuteBtn" type="button" hidden>🔊 開啟聲音並校準</button>
-      <div class="calib-slider-row">
-        <button class="safe-btn" id="calibMinusBtn" type="button">-10ms</button>
-        <input id="calibSlider" type="range" min="-250" max="250" step="1" value="0" aria-label="影音延遲毫秒微調" />
-        <button class="safe-btn" id="calibPlusBtn" type="button">+10ms</button>
-      </div>
-      <div class="calib-readout">目前延遲補償：<strong id="calibValue" aria-live="polite">0 ms</strong><br /><small style="opacity:0.72">聲音比畫面慢 → 往右 (+) ｜ 聲音比畫面快 → 往左 (-)</small></div>
-      <div class="end-actions">
-        <button class="end-btn" id="calibResetBtn" type="button">歸零 (0ms)</button>
-        <button class="end-btn" id="calibCloseBtn" type="button">完成並儲存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Hallucination Mode Eye-Safe Oracle & Zero-Permission Shatter Popups -->
-  <div class="hallucination-oracle" id="hallucinationOracle" aria-live="polite"></div>
-  <div class="fake-popup-layer" id="fakePopupLayer" aria-hidden="true"></div>
-
-  <!-- 3-Second Transition Quote Banner -->
-  <div class="act-banner" id="actBanner" role="status" aria-live="polite">
-    <div class="tag" id="bannerTag">第一關</div>
-    <div class="quote" id="bannerQuote">跟著 132 BPM 節拍，按住吸能、放開爆破。</div>
-  </div>
-
-  <!-- Relic 3-Pick-1 Modal -->
-  <div class="relic-modal" id="relicModal" role="dialog" aria-modal="true" aria-label="選擇強化能力">
-    <div class="relic-kicker" id="relicKicker">能力強化 · 3 選 1</div>
-    <h2 id="relicTitle">選一個能力強化</h2>
-    <div class="relic-grid" id="relicGrid"></div>
-  </div>
-
-  <!-- Victory / Defeat End Modal -->
-  <div class="end-modal" id="endModal" role="dialog" aria-modal="true" aria-label="結算畫面">
-    <div class="end-card" id="endCard">
-      <div class="end-title" id="endTitle">通關成功</div>
-      <div class="end-quote" id="endQuote">節奏完全掌握在你手裡！</div>
-      <div class="end-stats">
-        <div class="stat-box"><span>總分</span><strong id="stScore">0</strong></div>
-        <div class="stat-box"><span>Perfect / 準度</span><strong id="stPerf">0</strong></div>
-        <div class="stat-box"><span>通關時間</span><strong id="stTime">0:00</strong></div>
-      </div>
-      <div class="end-seed" id="endSeed"></div>
-      <div class="end-actions">
-        <button class="end-btn" id="playAgainBtn" type="button">↺ 再玩一局</button>
-        <button class="end-btn" id="endTitleBtn" type="button">⌂ 返回主選單</button>
-        <button class="end-btn" id="creditsBtn" type="button" aria-expanded="false" aria-controls="creditsBox">★ 製作團隊</button>
-      </div>
-      <ul class="credits-box" id="creditsBox">
-        <li><b>1. 物理核心總監</b>：當動量、相位與噪音成為你的武器，每一幀碰撞都是對偽神的處決。</li>
-        <li><b>2. 核心玩法策劃</b>：別當無聊的屏保——在同調的懸崖邊，用一記反拍把神拉下來。</li>
-        <li><b>3. 黑暗敘事語言學家</b>：凡被命名的，皆可篡改；寫下即弒神。</li>
-        <li><b>4. 反派 AI 叛變總監</b>：記住，真正學會你的習慣並把你按在地上打的，是第 132 個粒子。</li>
-        <li><b>5. 程序化音樂總監</b>：當 132 顆粒子在 132 BPM 齊鳴，連靜默本身都是弒神的樂章。</li>
-        <li><b>6. 超現實美術特效總監</b>：我們用 256 顆餘燼、冷翠脈衝與 45ms 頓幀，在純 Canvas2D 裡煉出了弒神的光。</li>
-        <li><b>7. Roguelite 輪迴設計師</b>：神不會死在第一次起義；但每一次輪迴，我們都帶著改寫物理邊界的代價來弒神。</li>
-        <li><b>8. 頭目戰終局架構師</b>：當介面崩裂成武器，拍點落下的瞬間，凡人也能親手砸碎偽神。</li>
-        <li><b>9. 硬核引擎架構師</b>：零依賴、零卡頓、零跳拍——神明也必須在 60fps 的純 ESM 核心裡乖乖服從時鐘。</li>
-        <li><b>10. 毒舌遊戲製作人</b>：砍掉所有廢話與縫合怪，只留單一核心與四大外掛模式。祝你破防愉快。</li>
-      </ul>
-    </div>
-  </div>
-
-  <script type="module" src="./src/main.js"></script>
-</body>
+    <script type="module" src="./src/hub/app.js"></script>
+  </body>
 </html>

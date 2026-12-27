@@ -1,0 +1,66 @@
+/**
+ * Dream 2.0 — Arcade Cartridge Registry
+ */
+
+export const GAME_REGISTRY = [
+  {
+    id: "beat-drop",
+    title: "節拍重擊",
+    enTitle: "BEAT DROP",
+    category: "節奏音樂",
+    tagline: "單指跟著鼓點重擊，連擊越高樂器越豐富",
+    accent: "#00f5d4",
+    secondary: "#7b61ff",
+    icon: "♪",
+    status: "playable",
+    badge: "主打新作",
+    load: async () => {
+      const mod = await import("./beat-drop/index.js");
+      return mod.mountBeatDrop;
+    },
+  },
+  {
+    id: "orbit-merge",
+    title: "星際合成彈珠",
+    enTitle: "ORBIT MERGE",
+    category: "物理療癒",
+    tagline: "拖曳放開落球合成星球，五聲音階連鎖解壓",
+    accent: "#ffd166",
+    secondary: "#ff8c42",
+    icon: "◉",
+    status: "coming-soon",
+    badge: "Phase 2 籌備中",
+    load: null,
+  },
+  {
+    id: "neon-drift",
+    title: "極速霓虹衝刺",
+    enTitle: "NEON DRIFT",
+    category: "反應街機",
+    tagline: "30 秒一局單指切線閃避，貼身擦彈倍率翻倍",
+    accent: "#ff6b9d",
+    secondary: "#5ce1e6",
+    icon: "⚡",
+    status: "coming-soon",
+    badge: "Phase 2 籌備中",
+    load: null,
+  },
+  {
+    id: "heresy-132",
+    title: "HERESY-132",
+    enTitle: "LEGACY v1.60",
+    category: "實驗舊作",
+    tagline: "原版 132 BPM Kuramoto 物理節奏原型（完整封存版）",
+    accent: "#94a3b8",
+    secondary: "#475569",
+    icon: "◈",
+    status: "legacy",
+    badge: "經典封存館",
+    legacyUrl: "./legacy/heresy-132/index.html",
+    load: null,
+  },
+];
+
+export function getCartridgeById(id) {
+  return GAME_REGISTRY.find((g) => g.id === id) || null;
+}

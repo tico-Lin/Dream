@@ -229,7 +229,6 @@ input = new InputController({
   },
 });
 
-// v1.6 All-Ages Auto-Pause on tab switch / phone call / window blur
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && sim.isPlaying() && !sim.paused) {
     sim.setPaused(true);
@@ -241,7 +240,6 @@ window.addEventListener("blur", () => {
   }
 });
 
-// Mobile gyro / accelerometer micro-tremor input for Hallucination Mode (#9)
 if (typeof window !== "undefined" && "DeviceMotionEvent" in window) {
   window.addEventListener("devicemotion", (e) => {
     const r = e.rotationRate;
@@ -251,7 +249,6 @@ if (typeof window !== "undefined" && "DeviceMotionEvent" in window) {
   });
 }
 
-// Press T in Hallucination Mode to actively borrow +4 beats of Time Debt (#2)
 window.addEventListener("keydown", (e) => {
   if (
     e.code === "KeyT" &&
@@ -268,23 +265,20 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Register PWA Service Worker on Web (skip inside Tauri native desktop shell)
 const isTauri = "__TAURI_INTERNALS__" in window || window.location.protocol === "tauri:";
 if (
   !isTauri &&
   "serviceWorker" in navigator &&
+  window.self === window.top &&
   (window.location.protocol === "https:" ||
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1")
 ) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {
-      // Non-fatal in restricted/private browsing environments
-    });
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
   });
 }
 
-// 60Hz Fixed-Timestep Main Loop
 let lastTs = performance.now();
 let acc = 0;
 
@@ -293,8 +287,6 @@ function loop(ts) {
   lastTs = ts;
   acc += dt;
 
-  // Calibration metronome pulse when A/V calibration panel is open (silenced in hidden tabs)
-  // Audio click runs on raw clock while visual ring runs on compensated clock so alignment is visible live
   if (hud?.isCalibrating && !document.hidden) {
     const rawBp = sound.beatPhase(true);
     if (rawBp.index !== lastCalibBeatIndex) {

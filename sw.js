@@ -1,27 +1,22 @@
-const CACHE_NAME = "dream-heresy132-v1.60.0";
+const CACHE_NAME = "dream-arcade-v2.0.0";
 
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./styles/main.css",
+  "./styles/hub.css",
   "./assets/icon.svg",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
-  "./src/main.js",
-  "./src/core/constants.js",
-  "./src/core/simulation.js",
-  "./src/core/rules/index.js",
-  "./src/core/rules/arcade-mode.js",
-  "./src/core/rules/rhythm-mode.js",
-  "./src/core/rules/roguelite-mode.js",
-  "./src/core/rules/hallucination-mode.js",
-  "./src/audio/sound-clock.js",
-  "./src/render/canvas-renderer.js",
-  "./src/platform/viewport.js",
-  "./src/platform/input.js",
-  "./src/platform/hud.js",
-  "./src/platform/comfort.js",
+  "./src/hub/app.js",
+  "./src/core/audio-engine.js",
+  "./src/core/feel-kit.js",
+  "./src/core/input-router.js",
+  "./src/core/storage.js",
+  "./src/games/registry.js",
+  "./src/games/beat-drop/tracks.js",
+  "./src/games/beat-drop/engine.js",
+  "./src/games/beat-drop/index.js",
 ];
 
 self.addEventListener("install", (event) => {

@@ -1,0 +1,210 @@
+/**
+ * Dream 2.0 — Unified Local Persistence & Cross-Device Save Code
+ */
+
+const STORAGE_KEY = "dream_arcade_v2";
+const SAVE_PREFIX = "DRM2-";
+
+const DEFAULT_STATE = Object.freeze({
+  version: 2,
+  settings: {
+    muted: false,
+    comfortMode: false,
+    audioOffsetMs: 0,
+  },
+  records: {},
+});
+
+function cloneDefault() {
+  return {
+    version: 2,
+    settings: { ...DEFAULT_STATE.settings },
+    records: {},
+  };
+}
+
+function getBackingStore() {
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Restricted storage context
+  }
+  return null;
+}
+
+let memoryFallback = cloneDefault();
+
+export function loadState() {
+  const store = getBackingStore();
+  if (!store) return structuredCloneSafe(memoryFallback);
+  try {
+    const raw = store.getItem(STORAGE_KEY);
+    if (!raw) return cloneDefault();
+    const parsed = JSON.parse(raw);
+    return normalizeState(parsed);
+  } catch {
+    return cloneDefault();
+  }
+}
+
+export function saveState(nextState) {
+  const clean = normalizeState(nextState);
+  memoryFallback = structuredCloneSafe(clean);
+  const store = getBackingStore();
+  if (store) {
+    try {
+      store.setItem(STORAGE_KEY, JSON.stringify(clean));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return clean;
+}
+
+export function normalizeState(raw) {
+  const base = cloneDefault();
+  if (!raw || typeof raw !== "object") return base;
+  if (raw.settings && typeof raw.settings === "object") {
+    base.settings.muted = Boolean(raw.settings.muted);
+    base.settings.comfortMode = Boolean(raw.settings.comfortMode);
+    const offset = Number(raw.settings.audioOffsetMs);
+    base.settings.audioOffsetMs = Number.isFinite(offset)
+      ? Math.max(-150, Math.min(150, Math.round(offset)))
+      : 0;
+  }
+  if (raw.records && typeof raw.records === "object") {
+    for (const [gameId, rec] of Object.entries(raw.records)) {
+      if (!rec || typeof rec !== "object") continue;
+      base.records[gameId] = {
+        bestScore: Math.max(0, Math.floor(Number(rec.bestScore) || 0)),
+        bestCombo: Math.max(0, Math.floor(Number(rec.bestCombo) || 0)),
+        bestRank: typeof rec.bestRank === "string" ? rec.bestRank : "-",
+        plays: Math.max(0, Math.floor(Number(rec.plays) || 0)),
+        tracks: normalizeTracks(rec.tracks),
+      };
+    }
+  }
+  return base;
+}
+
+function normalizeTracks(tracks) {
+  const out = {};
+  if (!tracks || typeof tracks !== "object") return out;
+  for (const [tid, t] of Object.entries(tracks)) {
+    if (!t || typeof t !== "object") continue;
+    out[tid] = {
+      bestScore: Math.max(0, Math.floor(Number(t.bestScore) || 0)),
+      bestCombo: Math.max(0, Math.floor(Number(t.bestCombo) || 0)),
+      bestAccuracy: Math.max(0, Math.min(100, Math.round(Number(t.bestAccuracy) || 0))),
+      bestRank: typeof t.bestRank === "string" ? t.bestRank : "-",
+    };
+  }
+  return out;
+}
+
+const RANK_ORDER = { S: 4, A: 3, B: 2, C: 1, "-": 0 };
+
+export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", accuracy = 0, trackId = null }) {
+  const state = loadState();
+  const prev = state.records[gameId] || {
+    bestScore: 0,
+    bestCombo: 0,
+    bestRank: "-",
+    plays: 0,
+    tracks: {},
+  };
+
+  const cleanScore = Math.max(0, Math.floor(score));
+  const cleanCombo = Math.max(0, Math.floor(combo));
+  const isNewBest = cleanScore > prev.bestScore;
+
+  prev.plays += 1;
+  if (cleanScore > prev.bestScore) prev.bestScore = cleanScore;
+  if (cleanCombo > prev.bestCombo) prev.bestCombo = cleanCombo;
+  if ((RANK_ORDER[rank] || 0) > (RANK_ORDER[prev.bestRank] || 0)) {
+    prev.bestRank = rank;
+  }
+
+  let isTrackBest = false;
+  if (trackId) {
+    const tp = prev.tracks[trackId] || {
+      bestScore: 0,
+      bestCombo: 0,
+      bestAccuracy: 0,
+      bestRank: "-",
+    };
+    if (cleanScore > tp.bestScore) {
+      tp.bestScore = cleanScore;
+      isTrackBest = true;
+    }
+    if (cleanCombo > tp.bestCombo) tp.bestCombo = cleanCombo;
+    if (Math.round(accuracy) > tp.bestAccuracy) tp.bestAccuracy = Math.round(accuracy);
+    if ((RANK_ORDER[rank] || 0) > (RANK_ORDER[tp.bestRank] || 0)) tp.bestRank = rank;
+    prev.tracks[trackId] = tp;
+  }
+
+  state.records[gameId] = prev;
+  saveState(state);
+  return { state, isNewBest, isTrackBest, record: prev };
+}
+
+export function updateSettings(patch) {
+  const state = loadState();
+  state.settings = { ...state.settings, ...patch };
+  return saveState(state).settings;
+}
+
+function toBase64Url(str) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(str, "utf8")
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  }
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(code) {
+  const padded = code.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((code.length + 3) % 4);
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(padded, "base64").toString("utf8");
+  }
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function exportSaveCode(stateOverride = null) {
+  const state = normalizeState(stateOverride || loadState());
+  return SAVE_PREFIX + toBase64Url(JSON.stringify(state));
+}
+
+export function importSaveCode(code) {
+  if (typeof code !== "string") return { ok: false, error: "存檔碼格式不正確" };
+  const trimmed = code.trim();
+  if (!trimmed.startsWith(SAVE_PREFIX)) {
+    return { ok: false, error: "無效的 Dream 2.0 存檔碼（需以 DRM2- 開頭）" };
+  }
+  try {
+    const json = fromBase64Url(trimmed.slice(SAVE_PREFIX.length));
+    const parsed = JSON.parse(json);
+    if (!parsed || parsed.version !== 2) {
+      return { ok: false, error: "存檔版本不相容" };
+    }
+    const saved = saveState(parsed);
+    return { ok: true, state: saved };
+  } catch {
+    return { ok: false, error: "存檔碼毀損或無法解析" };
+  }
+}
+
+function structuredCloneSafe(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}

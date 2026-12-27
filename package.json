@@ -1,12 +1,12 @@
 {
-  "name": "dream-heresy132",
-  "version": "1.60.0",
+  "name": "dream-arcade",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Dream (HERESY-132) — 132 BPM zero-dependency pure ESM physics rhythm arcade for Web, Mobile PWA, and Desktop Tauri.",
+  "description": "Dream 2.0 — 零依賴純 ESM 跨平台現代版遊戲天堂（Web / Mobile PWA / Tauri v2）",
   "scripts": {
     "build:web": "node scripts/build-dist.mjs",
-    "verify": "node scripts/verify-sim.mjs",
+    "verify": "node scripts/verify-dream2.mjs",
     "dev:web": "npx --yes serve . -l 5173",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
