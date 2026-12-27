@@ -67,6 +67,11 @@ npm run tauri:build    # 產出跨平台原生安裝檔（Windows / macOS / Linu
 
 ## 版本更新日誌
 
+### v1.48.0（實戰空間震波零隨機相位跳變 — 徹底封印 16.67ms 同步度瞬移）
+- **砍除空間震波迴圈殘留的 `Math.random()` 相位攪亂（單行精準刪除）**：修復 `src/core/simulation.js` 的 `triggerBeatBlast()` 在執行完確定性 `scatterPhase(targetR, true)` 僅 34 行後，於空間推開迴圈內再次對半徑內粒子執行 `this.pth[i] += Math.PI * (0.4 + Math.random() * 0.6)` 且未重算序參量 `R` 的隱藏衝突。
+- **全模式與跨幀同步度 100% 單一真相來源（SSOT）**：現在當玩家在密集粒子群中央踩拍或觸發緊急安全洩壓時，保留完整的向外速度推力與計分回饋，同時杜絕 16.67ms 後下一幀 `step()` 突然把同步度 `R` 隨機瞬移掉出超頻門檻或反彈回過載警報的體感割裂，讓全年齡玩家對能量條的預判始終穩定可預期。
+- **無頭模擬驗證升級**：新增 `scripts/verify-v148.mjs`（Suite 47a–47e），實測密集粒子群內全等級震波 0.0000 跨幀落差、30 次試驗零隨機抖動、四大模式緊急洩壓零反彈過載與空間推力完整保留；同步更新 `sw.js` 快取版本至 `dream-heresy132-v1.48.0`。
+
 ### v1.47.0 — R-as-Ammo 洩壓物理單一真相化（根除影格奇偶隨機抖動、零新介面與全模式一致手感）
 - **統一 `triggerBeatBlast()` 洩壓核心至 `scatterPhase()` 單一真相（`src/core/simulation.js`）**：
   - 移除 `triggerBeatBlast()` 殘留的舊版影格取模暴力相位散射迴圈（`idx = (i * 7 + Math.floor(this.runTime * 60)) % N`），改以庫拉莫托（Kuramoto）正交鏡射物理公式 `targetR = Math.max(0, preVentR * (1 - 2 * this.lastVentAmount))` 直接呼叫既有 `this.scatterPhase(targetR, true)`（單趟 $O(N)$、零 GC、保留平均相位 $\psi$ 且同幀同步 `overSyncWarning`）。

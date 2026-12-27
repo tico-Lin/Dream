@@ -1155,7 +1155,7 @@ export class GameSimulation {
         const push = (1 - d / radius) * 520 * power;
         this.pvx[i] += (dx / d) * push;
         this.pvy[i] += (dy / d) * push;
-        this.pth[i] += Math.PI * (0.4 + Math.random() * 0.6);
+        // v1.48.0: phase venting is exclusively governed by scatterPhase(targetR, true) above
       }
     }
     this.score += hitCount * 1.4 * power * this.getMultiplier();
