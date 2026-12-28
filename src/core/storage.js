@@ -147,8 +147,11 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
     tracks: {},
   };
 
-  const cleanScore = Math.max(0, Math.floor(score));
-  const cleanCombo = Math.max(0, Math.floor(combo));
+  const cleanScore = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
+  const cleanCombo = Number.isFinite(combo) ? Math.max(0, Math.floor(combo)) : 0;
+  const cleanAccuracy = Number.isFinite(accuracy)
+    ? Math.max(0, Math.min(100, Math.round(accuracy)))
+    : 0;
   const isNewBest = cleanScore > prev.bestScore;
 
   prev.plays += 1;
@@ -174,15 +177,15 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
       isTrackBest = true;
     }
     if (cleanCombo > tp.bestCombo) tp.bestCombo = cleanCombo;
-    if (Math.round(accuracy) > tp.bestAccuracy) tp.bestAccuracy = Math.round(accuracy);
+    if (cleanAccuracy > tp.bestAccuracy) tp.bestAccuracy = cleanAccuracy;
     if ((RANK_ORDER[safeRank] || 0) > (RANK_ORDER[tp.bestRank] || 0)) tp.bestRank = safeRank;
     prev.tracks[safeTrackId] = tp;
   }
 
   state.records[safeId] = prev;
   state.settings.lastPlayedId = safeId;
-  saveState(state);
-  return { state, isNewBest, isTrackBest, record: prev };
+  const saved = saveState(state);
+  return { state: saved, isNewBest, isTrackBest, record: saved.records[safeId] };
 }
 
 export function updateSettings(patch) {

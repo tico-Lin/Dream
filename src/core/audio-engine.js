@@ -19,7 +19,12 @@ export class AudioEngine {
     this.masterGain = null;
     this.compressor = null;
     this.muted = false;
+    this.comfortMode = false;
     this.buffers = null;
+  }
+
+  _targetMasterGain() {
+    return this.comfortMode ? 0.66 : 0.85;
   }
 
   unlock() {
@@ -37,7 +42,7 @@ export class AudioEngine {
       this.compressor.release.value = 0.14;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.85;
+      this.masterGain.gain.value = this.muted ? 0 : this._targetMasterGain();
 
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
@@ -91,8 +96,15 @@ export class AudioEngine {
       if (this.muted) {
         this._hardZeroMasterGain();
       } else {
-        this.masterGain.gain.setTargetAtTime(0.85, this.ctx.currentTime, 0.015);
+        this.masterGain.gain.setTargetAtTime(this._targetMasterGain(), this.ctx.currentTime, 0.015);
       }
+    }
+  }
+
+  setComfortMode(enabled) {
+    this.comfortMode = Boolean(enabled);
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this._targetMasterGain(), this.ctx.currentTime, 0.02);
     }
   }
 

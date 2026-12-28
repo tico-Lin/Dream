@@ -24,6 +24,10 @@ import {
 } from "./engine.js";
 
 const AUDIO_MIN_GAP_SEC = 0.038; // Prevent polyphony clipping during huge chains
+const DROP_PENTATONIC_MIDI = Object.freeze([52, 54, 56, 59, 61]);
+const PLANET_FONT_BY_TIER = Object.freeze(
+  PLANETS.map((p) => `800 ${Math.max(10, Math.round(p.r * 0.48))}px system-ui, sans-serif`)
+);
 
 export function mountOrbitMerge(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -75,6 +79,10 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   let offsetY = 0;
   let canvasRect = { left: 0, top: 0, width: 360, height: 640 };
 
+  let bgGrad = null;
+  let bgGradH = 0;
+  let bgGradComfort = null;
+
   let isDragging = false;
   let activePointerId = null;
   let floatText = "";
@@ -91,9 +99,9 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     canvas.width = Math.floor(viewW * dpr);
     canvas.height = Math.floor(viewH * dpr);
 
-    // Reserve clean top safe area for HUD + bottom breathing room
+    // Reserve clean top safe area for HUD + bottom room for 1->10 evolution strip
     const topPad = 78;
-    const botPad = 24;
+    const botPad = 34;
     const availH = Math.max(300, viewH - topPad - botPad);
     const availW = Math.max(240, viewW - 24);
     scale = Math.min(availW / WORLD_W, availH / WORLD_H);
@@ -134,11 +142,15 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
         </div>
       </div>
     `;
-    overlay.querySelector("#omPlayAgain").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#omPlayAgain");
+    const returnHubBtn = overlay.querySelector("#omReturnHub");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
       audio.playUiClick(700);
       startNewRun();
     });
-    overlay.querySelector("#omReturnHub").addEventListener("click", () => {
+    returnHubBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) returnHubBtn.blur();
       audio.playUiClick(520);
       onExit();
     });
@@ -172,8 +184,14 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     engine.drop(engine.aimX);
   }
 
+  function onPointerCancel(e) {
+    if (!isDragging || (e && e.pointerId !== activePointerId)) return;
+    isDragging = false;
+    activePointerId = null;
+  }
+
   function onKeyDown(e) {
-    if (engine.gameOver) return;
+    if (engine.gameOver || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
@@ -194,7 +212,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("pointercancel", onPointerCancel);
   window.addEventListener("keydown", onKeyDown);
 
   backBtn.addEventListener("click", (e) => {
@@ -223,7 +241,12 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       const gain = engine.evtScore[i];
 
       if (type === EVT_DROP) {
-        audio.playUiClick(460);
+        if (audio.ctx) {
+          const dropMidi = DROP_PENTATONIC_MIDI[Math.min(DROP_PENTATONIC_MIDI.length - 1, Math.max(0, tier))];
+          audio.playLead(now, dropMidi, 0.09, comfort ? 0.12 : 0.15);
+        } else {
+          audio.playUiClick(460);
+        }
       } else if (type === EVT_MERGE) {
         const planet = PLANETS[tier];
         if (audio.ctx && now - lastAudioTime >= AUDIO_MIN_GAP_SEC) {
@@ -345,7 +368,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
 
     // Crisp tier numeral for instant colorblind / senior readability
     ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-    ctx.font = `800 ${Math.max(10, Math.round(rad * 0.48))}px system-ui, sans-serif`;
+    ctx.font = PLANET_FONT_BY_TIER[tierIdx];
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(tierIdx + 1), 0, 1);
@@ -353,14 +376,33 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     ctx.restore();
   }
 
-  function render() {
-    const comfort = getSettings().comfortMode;
+  function predictLandingY(aimX, rad) {
+    let landY = WORLD_H - rad;
+    for (let i = 0; i < MAX_BODIES; i++) {
+      if (!engine.active[i]) continue;
+      const dx = aimX - engine.x[i];
+      const sumR = rad + PLANETS[engine.tier[i]].r;
+      if (Math.abs(dx) < sumR) {
+        const dy = Math.sqrt(sumR * sumR - dx * dx);
+        const cy = engine.y[i] - dy;
+        if (cy < landY && cy >= DROP_Y) landY = cy;
+      }
+    }
+    return landY;
+  }
 
-    // Reset transform to full viewport to clear backdrop
+  function render() {
+    const comfort = Boolean(getSettings().comfortMode);
+
+    // Reset transform to full viewport to clear backdrop (cached gradient, zero GC)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, comfort ? "#121622" : "#0b0e1a");
-    bgGrad.addColorStop(1, comfort ? "#192031" : "#141128");
+    if (!bgGrad || bgGradComfort !== comfort || bgGradH !== viewH) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, comfort ? "#121622" : "#0b0e1a");
+      bgGrad.addColorStop(1, comfort ? "#192031" : "#141128");
+      bgGradComfort = comfort;
+      bgGradH = viewH;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -411,41 +453,57 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       ctx.fillRect(0, DANGER_Y - 5, WORLD_W * dangerRatio, 4);
     }
 
-    // Top preview: Next planet badge (top-right inside world)
-    const nextP = PLANETS[engine.nextTier];
+    // Top preview: Next planet badge (top-left inside world, clear of right quick-controls capsule)
     ctx.save();
     ctx.fillStyle = "rgba(255,255,255,0.06)";
     ctx.beginPath();
-    ctx.roundRect(WORLD_W - 76, 8, 68, 42, 12);
+    ctx.roundRect(8, 8, 68, 42, 12);
     ctx.fill();
     ctx.fillStyle = "rgba(148,163,184,0.9)";
     ctx.font = "700 10px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("NEXT", WORLD_W - 42, 20);
-    drawPlanet(WORLD_W - 42, 35, engine.nextTier, 0);
+    ctx.fillText("NEXT", 42, 20);
+    drawPlanet(42, 35, engine.nextTier, 0);
     ctx.restore();
 
-    // Aiming vertical guide + current droppable planet (always above thumb!)
+    // Aiming vertical guide + landing preview shadow circle + current droppable planet
     if (!engine.gameOver && engine.cooldown <= 0.05) {
+      const curP = PLANETS[engine.currentTier];
+      const landY = predictLandingY(engine.aimX, curP.r);
+
       ctx.save();
       ctx.setLineDash([5, 7]);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.strokeStyle = comfort ? "rgba(255, 255, 255, 0.2)" : "rgba(255, 255, 255, 0.28)";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(engine.aimX, DROP_Y + PLANETS[engine.currentTier].r);
-      ctx.lineTo(engine.aimX, WORLD_H - 6);
+      ctx.moveTo(engine.aimX, DROP_Y + curP.r);
+      ctx.lineTo(engine.aimX, Math.max(DROP_Y + curP.r, landY - curP.r));
+      ctx.stroke();
+
+      // Predicted landing shadow circle
+      ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
+      ctx.beginPath();
+      ctx.arc(engine.aimX, landY, curP.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = comfort ? 0.38 : 0.52;
+      ctx.strokeStyle = curP.color;
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();
 
       drawPlanet(engine.aimX, DROP_Y, engine.currentTier, 0);
 
-      // 3-second zero-text visual onboarding hint before first 2 drops
+      // 3-second zero-text directional cue flanking held planet before first 2 drops
       if (engine.dropCount < 2) {
+        const pulse = comfort ? 0.55 : 0.45 + 0.35 * Math.sin(lastFrameMs * 0.006);
+        const arrowOffset = curP.r + 18;
         ctx.save();
-        ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
-        ctx.font = "700 14px system-ui, sans-serif";
+        ctx.fillStyle = `rgba(255, 255, 255, ${pulse.toFixed(2)})`;
+        ctx.font = "800 15px system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("← 左右滑動放開落球，相同數字合成！ →", WORLD_W * 0.5, WORLD_H * 0.45);
+        ctx.textBaseline = "middle";
+        ctx.fillText("◀", Math.max(14, engine.aimX - arrowOffset), DROP_Y);
+        ctx.fillText("▶", Math.min(WORLD_W - 14, engine.aimX + arrowOffset), DROP_Y);
         ctx.restore();
       }
     }
@@ -455,6 +513,34 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       if (!engine.active[i]) continue;
       drawPlanet(engine.x[i], engine.y[i], engine.tier[i], engine.squash[i]);
     }
+
+    // Zero-text 1->10 planet evolution strip tucked cleanly beneath chamber floor
+    const stripY = WORLD_H + 15;
+    ctx.save();
+    for (let t = 0; t < PLANETS.length; t++) {
+      const cx = 24 + t * 39;
+      const dotR = 5.2 + t * 0.36;
+      const unlocked = t <= engine.maxTier;
+      ctx.globalAlpha = unlocked ? 0.95 : 0.32;
+      ctx.fillStyle = PLANETS[t].color;
+      ctx.beginPath();
+      ctx.arc(cx, stripY, dotR, 0, Math.PI * 2);
+      ctx.fill();
+      if (unlocked) {
+        ctx.strokeStyle = "rgba(255,255,255,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      if (t < PLANETS.length - 1) {
+        ctx.globalAlpha = unlocked ? 0.55 : 0.22;
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "700 10px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("›", cx + 19.5, stripY);
+      }
+    }
+    ctx.restore();
 
     // FeelKit particles & shockwave rings in world space
     feel.render(ctx);
@@ -496,7 +582,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
-    window.removeEventListener("pointercancel", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("keydown", onKeyDown);
     container.innerHTML = "";
   };

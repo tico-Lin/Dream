@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Arcade Hub Controller (v2.5.0)
+ * Dream 2.0 — Arcade Hub Controller (v2.4.0)
  * Renders the responsive cartridge shelf, global toggles (audio, eye-care comfort,
  * cross-device save code), whole-card tap launch, quick-resume, in-game non-intrusive
  * mute/comfort capsule, visibility audio lifecycle, and isolated Legacy Vault.
@@ -65,6 +65,7 @@ function initSystemAccessibility() {
 function syncSettingsUI() {
   const { muted, comfortMode } = appState.settings;
   audio.setMuted(muted);
+  audio.setComfortMode(comfortMode);
   document.body.classList.toggle("comfort", comfortMode);
 
   muteBtn.textContent = muted ? "🔇 靜音中" : "🔊 音效開";

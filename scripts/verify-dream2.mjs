@@ -138,7 +138,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.10.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.11.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -246,11 +246,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.10.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.11.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.10.0");
-  assert.ok(sw.includes("dream-arcade-v2.10.0"));
+  assert.equal(pkg.version, "2.11.0");
+  assert.ok(sw.includes("dream-arcade-v2.11.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1595,6 +1595,158 @@ test("66. DRM2- v2.9.0 -> v2.10.0 backward compatibility & sunday-breeze track r
   assert.equal(resNew.state.records["beat-drop"].tracks["sunday-breeze"]?.bestScore, 18400);
   assert.equal(resNew.state.records["beat-drop"].tracks["sunday-breeze"]?.bestRank, "S");
   assert.equal(resNew.state.records["beat-drop"].tracks["neon-pulse"]?.bestScore, 29100);
+});
+
+
+test("67. Static audit: orbit-merge pointercancel zero-misfire isolation", () => {
+  const file = readFileSync(resolve(root, "src/games/orbit-merge/index.js"), "utf8");
+  assert.ok(
+    !file.includes('addEventListener("pointercancel", onPointerUp)'),
+    "orbit-merge/index.js must never bind pointercancel directly to onPointerUp"
+  );
+  assert.ok(
+    file.includes('addEventListener("pointercancel", onPointerCancel)'),
+    "orbit-merge/index.js must bind pointercancel to onPointerCancel"
+  );
+  assert.ok(
+    file.includes('removeEventListener("pointercancel", onPointerCancel)'),
+    "orbit-merge/index.js must remove onPointerCancel on destroy"
+  );
+});
+
+test("68. Static & math audit: orbit-merge 360x640 NEXT zero-overlap, landing preview, 1->10 strip, drop audio & bgGrad cache", () => {
+  const om = readFileSync(resolve(root, "src/games/orbit-merge/index.js"), "utf8");
+  assert.ok(om.includes("function predictLandingY("), "orbit-merge must include zero-GC predictLandingY");
+  assert.ok(om.includes("ctx.roundRect(8, 8, 68, 42, 12);"), "orbit-merge NEXT badge must sit at top-left (x=8)");
+  assert.ok(!om.includes("ctx.roundRect(WORLD_W - 76, 8, 68, 42, 12);"), "Old top-right NEXT badge must be removed");
+  assert.ok(om.includes("DROP_PENTATONIC_MIDI"), "orbit-merge must use tiered pentatonic drop audio");
+  assert.ok(om.includes("PLANET_FONT_BY_TIER"), "orbit-merge must precompute PLANET_FONT_BY_TIER");
+  assert.ok(om.includes("if (!bgGrad || bgGradComfort !== comfort || bgGradH !== viewH)"), "orbit-merge must cache bgGrad");
+  assert.ok(!om.includes("左右滑動放開落球"), "orbit-merge must use zero-text directional cue instead of long instruction string");
+
+  // Mathematical 360x640 narrow-screen zero-overlap proof vs #stageQuickControls (x: 302..346, y: 66..162)
+  const viewW = 360, viewH = 640, topPad = 78, botPad = 34;
+  const availH = Math.max(300, viewH - topPad - botPad);
+  const availW = Math.max(240, viewW - 24);
+  const scale = Math.min(availW / 400, availH / 600);
+  const offsetX = (viewW - 400 * scale) * 0.5;
+  const offsetY = topPad + (availH - 600 * scale) * 0.5;
+  const nextLeft = offsetX + 8 * scale;
+  const nextRight = offsetX + 76 * scale;
+  const stripBottom = offsetY + (600 + 24) * scale;
+  assert.ok(nextRight < 302, `NEXT right (${nextRight.toFixed(1)}) must stay well clear of #stageQuickControls (302)`);
+  assert.ok(nextLeft >= 0 && stripBottom <= viewH, `NEXT left (${nextLeft.toFixed(1)}) and evolution strip bottom (${stripBottom.toFixed(1)}) must stay inside 360x640`);
+});
+
+test("69. Runtime & static audit: AudioEngine.setComfortMode() master-gain softening & hub sync", () => {
+  let lastTarget = null;
+  const mockGain = {
+    value: 0,
+    cancelScheduledValues() {},
+    setValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { lastTarget = v; this.value = v; },
+  };
+  const eng = new AudioEngine();
+  eng.ctx = { currentTime: 1.5, state: "running" };
+  eng.masterGain = { gain: mockGain };
+
+  eng.setComfortMode(true);
+  assert.equal(eng.comfortMode, true);
+  assert.ok(Math.abs(lastTarget - 0.66) < 1e-6, "Comfort mode must soften master gain to 0.66");
+
+  eng.setMuted(true);
+  assert.equal(mockGain.value, 0, "Muting must hard-zero gain even in comfort mode");
+  lastTarget = null;
+  eng.setComfortMode(false);
+  assert.equal(lastTarget, null, "Toggling comfort mode while muted must not unmute audio");
+
+  eng.setMuted(false);
+  assert.ok(Math.abs(lastTarget - 0.85) < 1e-6, "Unmuting outside comfort mode must restore 0.85 master gain");
+
+  const appSrc = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.ok(appSrc.includes("audio.setComfortMode(comfortMode);"), "app.js syncSettingsUI must sync audio.setComfortMode");
+});
+
+test("70. WCAG 1.4.4 viewport pinch-to-zoom & WCAG 2.1 contrast audit on heresy-132 archive button", () => {
+  const html = readFileSync(resolve(root, "index.html"), "utf8");
+  assert.ok(!html.includes("user-scalable=no"), "index.html must not disable pinch-to-zoom (WCAG 1.4.4)");
+  assert.ok(!html.includes("maximum-scale=1.0"), "index.html must not lock maximum-scale=1.0 (WCAG 1.4.4)");
+
+  const legacy = GAME_REGISTRY.find((g) => g.id === "heresy-132");
+  assert.ok(legacy, "heresy-132 entry must exist");
+  const relLum = (hex) => {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  };
+  const contrast = (a, b) => {
+    const la = relLum(a), lb = relLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const c1 = contrast("#090b12", legacy.accent);
+  const c2 = contrast("#090b12", legacy.secondary);
+  assert.ok(c1 >= 4.5 && c2 >= 4.5, `heresy-132 button contrast must be >= 4.5:1 (got ${c1.toFixed(2)}, ${c2.toFixed(2)})`);
+});
+
+test("71. Static audit: orbit-merge Results button blur() & Cmd/Ctrl+R modifier guard", () => {
+  const file = readFileSync(resolve(root, "src/games/orbit-merge/index.js"), "utf8");
+  for (const v of ["playAgainBtn", "returnHubBtn"]) {
+    const re = new RegExp(`${v}\\.addEventListener\\("click"[\\s\\S]*?e\\.detail\\s*>\\s*0[\\s\\S]*?${v}\\.blur\\(\\)`);
+    assert.match(file, re, `orbit-merge/index.js results ${v} must blur() on pointer click`);
+  }
+  assert.ok(file.includes("e.metaKey || e.ctrlKey || e.altKey"), "orbit-merge/index.js onKeyDown must guard Cmd/Ctrl/Alt modifiers");
+});
+
+test("72. storage.js recordGameResult() boundary sanitization for NaN, negative combo, clamped accuracy & invalid rank", () => {
+  const res = recordGameResult("orbit-merge", {
+    score: NaN,
+    combo: -9,
+    rank: "HACKED",
+    accuracy: 250,
+    trackId: "test-track",
+  });
+  assert.equal(Number.isFinite(res.record.bestScore), true);
+  assert.ok(res.record.bestScore >= 0);
+  assert.equal(Number.isFinite(res.record.bestCombo), true);
+  assert.ok(res.record.bestCombo >= 0);
+  assert.notEqual(res.record.bestRank, "HACKED");
+  assert.equal(res.record.tracks["test-track"]?.bestAccuracy, 100, "Accuracy > 100 must clamp to 100");
+
+  const resNeg = recordGameResult("orbit-merge", {
+    score: -50,
+    combo: NaN,
+    rank: "INVALID",
+    accuracy: -40,
+    trackId: "neg-track",
+  });
+  assert.equal(resNeg.record.tracks["neg-track"]?.bestAccuracy, 0, "Negative accuracy must clamp to 0");
+});
+
+test("73. DRM2- v2.10.0 -> v2.11.0 backward compatibility & sw.js cache version sync", () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const sw = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.equal(pkg.version, "2.11.0");
+  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.11.0";'), "sw.js CACHE_NAME must match v2.11.0");
+
+  const v210State = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "orbit-merge", comfortInitialized: true },
+    records: {
+      "orbit-merge": { bestScore: 6420, bestCombo: 5, bestRank: "A", plays: 4, tracks: {} },
+      "beat-drop": {
+        bestScore: 18400,
+        bestCombo: 47,
+        bestRank: "S",
+        plays: 2,
+        tracks: { "sunday-breeze": { bestScore: 18400, bestCombo: 47, bestAccuracy: 100, bestRank: "S" } },
+      },
+    },
+  };
+  const code = exportSaveCode(v210State);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.records["orbit-merge"]?.bestScore, 6420);
+  assert.equal(imported.state.records["beat-drop"]?.tracks["sunday-breeze"]?.bestRank, "S");
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
