@@ -307,8 +307,11 @@ export function importSaveCode(code, { merge = false } = {}) {
   try {
     const json = fromBase64Url(trimmed.slice(SAVE_PREFIX.length));
     const parsed = JSON.parse(json);
-    if (!parsed || parsed.version !== 2) {
+    if (!isPlainObject(parsed) || parsed.version !== 2) {
       return { ok: false, error: "存檔版本不相容" };
+    }
+    if (!isPlainObject(parsed.records) || !isPlainObject(parsed.settings)) {
+      return { ok: false, error: "存檔結構損毀或不完整" };
     }
     const nextState = merge ? mergeStates(loadState(), parsed) : parsed;
     const saved = saveState(nextState);
@@ -320,6 +323,10 @@ export function importSaveCode(code, { merge = false } = {}) {
 
 export function mergeSaveCode(code) {
   return importSaveCode(code, { merge: true });
+}
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
 function structuredCloneSafe(obj) {

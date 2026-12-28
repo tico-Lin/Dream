@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.24.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.25.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.24.0");
-  assert.ok(sw.includes("dream-arcade-v2.24.0"));
+  assert.equal(pkg.version, "2.25.0");
+  assert.ok(sw.includes("dream-arcade-v2.25.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -3237,12 +3237,98 @@ test("133. Hub launchGame() guards legacy/playable race via unified launchSeq, f
   assert.ok(legacyBlock && legacyBlock[0].includes("back.focus("),
     "Legacy stage launch must move keyboard focus to #legacyBackBtn");
 
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.24.0"));
+});
+
+// 134. v2.25.0 AudioEngine critical voice preemption (28-voice saturation) & playChord invalid-MIDI guard
+test("134. AudioEngine preserves playNewBestFanfare & playUiClick under 28-voice saturation and avoids playChord slot leak", () => {
+  const mockParam = () => ({
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    cancelScheduledValues() {},
+  });
+  let oscCreated = 0;
+  const eng = new AudioEngine();
+  eng.ctx = {
+    state: "running",
+    currentTime: 10.0,
+    createOscillator() {
+      oscCreated += 1;
+      return {
+        type: "sine",
+        frequency: mockParam(),
+        detune: mockParam(),
+        connect() {},
+        disconnect() {},
+        start() {},
+        stop() {},
+        onended: null,
+      };
+    },
+    createGain() {
+      return { gain: mockParam(), connect() {}, disconnect() {} };
+    },
+    createBiquadFilter() {
+      return { type: "lowpass", frequency: mockParam(), Q: mockParam(), connect() {}, disconnect() {} };
+    },
+  };
+  eng.compressor = { connect() {}, disconnect() {} };
+
+  // Invalid midis in playChord must return false WITHOUT consuming any voice slot
+  const beforeEnds = Array.from(eng._voiceEnds);
+  assert.equal(eng.playChord(10.0, [NaN, -5, 200], 0.4, 0.16), false, "playChord with only invalid midis must return false");
+  assert.deepEqual(Array.from(eng._voiceEnds), beforeEnds, "playChord with invalid midis must not leak a voice slot");
+
+  // Saturate all 28 voice slots with active sounds ending at t=12.0..14.7
+  for (let i = 0; i < eng._voiceEnds.length; i++) {
+    eng._voiceEnds[i] = 12.0 + i * 0.1;
+  }
+  // Normal non-critical playLead should be throttled when full
+  assert.equal(eng.playLead(10.0, 60, 0.2, 0.2), false, "Non-critical playLead should respect 28-voice cap");
+
+  // Critical playUiClick and playNewBestFanfare must still succeed by preempting soonest-ending slot
+  const oscBeforeClick = oscCreated;
+  assert.equal(eng.playUiClick(680), true, "playUiClick must succeed even when 28 voices are saturated");
+  assert.ok(oscCreated > oscBeforeClick, "playUiClick must actually schedule oscillator under saturation");
+
+  const oscBeforeFanfare = oscCreated;
+  assert.equal(eng.playNewBestFanfare(), true, "playNewBestFanfare must succeed under 28-voice saturation");
+  assert.ok(oscCreated >= oscBeforeFanfare + 12, "playNewBestFanfare must schedule all arp + chord oscillators");
+});
+
+// 135. v2.25.0 DRM2- importSaveCode rejects structurally corrupted v2 payloads without wiping local records
+test("135. DRM2- importSaveCode rejects missing/corrupted records or settings instead of silent wipe", () => {
+  recordGameResult("beat-drop", { score: 99999, combo: 50, rank: "S", accuracy: 99, trackId: "neon-pulse" });
+  const encodeV2 = (obj) => "DRM2-" + Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
+
+  const badPayloads = [
+    { version: 2 },
+    { version: 2, records: "corrupted", settings: null },
+    { version: 2, records: [], settings: {} },
+    { version: 2, records: {}, settings: "invalid" },
+  ];
+
+  for (const payload of badPayloads) {
+    const resOverwrite = importSaveCode(encodeV2(payload), { merge: false });
+    assert.equal(resOverwrite.ok, false, `Must reject corrupted overwrite payload: ${JSON.stringify(payload)}`);
+    assert.equal(
+      loadState().records["beat-drop"]?.bestScore,
+      99999,
+      "Rejected DRM2- payload must never wipe existing local records"
+    );
+    const resMerge = importSaveCode(encodeV2(payload), { merge: true });
+    assert.equal(resMerge.ok, false, `Must reject corrupted merge payload: ${JSON.stringify(payload)}`);
+  }
+
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.24.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.24.0";'));
-  assert.ok(readme.includes("### v2.24.0"));
+  assert.equal(pkg.version, "2.25.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.25.0";'));
+  assert.ok(readme.includes("### v2.25.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

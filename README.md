@@ -26,6 +26,11 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.25.0
+- **音訊關鍵聲部優先搶佔與和弦防洩漏（`src/core/audio-engine.js`）**：於 `_acquireVoice(now, endTime, critical)` 加入零 GC 關鍵音效優先權，當 28 聲部滿載時 `playNewBestFanfare()` 與 `playUiClick()` 會自動搶佔最早結束的時槽而不被靜默吃音；`playChord()` 改為先驗證合法 MIDI 音高再申請聲部，杜絕無效參數佔用時槽（全館 6/6 卡帶零改動同步受惠）。
+- **跨裝置 `DRM2-` 存檔碼防毀損歸零保護（`src/core/storage.js`）**：`importSaveCode()` 新增 `records` 與 `settings` 純物件結構檢核（拒絕缺失、`null`、字串或陣列），徹底阻斷殘缺 `DRM2-` 載荷在覆蓋匯入時靜默清空本機最高紀錄或於合併模式誤報成功，同時 100% 向下相容既有合法存檔碼。
+- **維護與自動化驗證同步**：`package.json` 升版至 `2.25.0`、`sw.js` 快取升至 `dream-arcade-v2.25.0`，`scripts/verify-dream2.mjs` 擴充至 **135/135** 測試套件（含 28 聲部滿載搶佔行為驗證與殘缺 `DRM2-` 抗歸零驗證）。
+
 ### v2.24.0
 - **PWA 版本一致性升級（Network-First 防混版）**：將 `sw.js` 對同源 HTML 導覽與 `.js`／`.css` 模組的快取策略升級為 Network-First（離線或網路失敗時才自動退回本機快取），靜態圖示與清單維持 Stale-While-Revalidate，根除發版後首次開啟殘留舊版或動態 `import()` 新舊混版白屏風險（全館 6 款卡帶與大廳同步受惠，零卡帶改動）。
 - **大廳啟動競態修復與經典封存館無障礙移焦**：`src/hub/app.js` 的 `launchGame()` 統一在入口遞增 `launchSeq`，防止非同步載入卡帶時切換經典封存館遭到後到回呼覆蓋；開啟經典封存館後自動將鍵盤焦點移入 `#legacyBackBtn`。

@@ -44,14 +44,24 @@ export class AudioEngine {
     return this.comfortMode ? COMFORT_FILTER_HZ : VIVID_FILTER_HZ;
   }
 
-  _acquireVoice(now, endTime) {
+  _acquireVoice(now, endTime, critical = false) {
     const ends = this._voiceEnds;
+    let earliestIdx = 0;
+    let earliestEnd = Infinity;
     for (let i = 0; i < ends.length; i++) {
       const end = ends[i];
       if (end <= now || end - now > 10) {
         ends[i] = endTime;
         return true;
       }
+      if (critical && end < earliestEnd) {
+        earliestEnd = end;
+        earliestIdx = i;
+      }
+    }
+    if (critical) {
+      ends[earliestIdx] = endTime;
+      return true;
     }
     return false;
   }
@@ -326,7 +336,7 @@ export class AudioEngine {
     return true;
   }
 
-  playChord(time, midis, dur = 0.45, gain = 0.16) {
+  playChord(time, midis, dur = 0.45, gain = 0.16, critical = false) {
     if (
       !this.ctx ||
       this.ctx.state === "closed" ||
@@ -340,8 +350,17 @@ export class AudioEngine {
     ) {
       return false;
     }
+    let hasValidMidi = false;
+    for (let i = 0; i < midis.length; i++) {
+      const m = midis[i];
+      if (typeof m === "number" && Number.isFinite(m) && m >= 12 && m <= 127) {
+        hasValidMidi = true;
+        break;
+      }
+    }
+    if (!hasValidMidi) return false;
     const t = this._safeTime(time);
-    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.04)) return false;
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.04, critical)) return false;
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.setValueAtTime(2200, t);
@@ -379,7 +398,7 @@ export class AudioEngine {
     return scheduled > 0;
   }
 
-  playLead(time, midi, dur = 0.18, gain = 0.2) {
+  playLead(time, midi, dur = 0.18, gain = 0.2, critical = false) {
     if (
       !this.ctx ||
       this.ctx.state === "closed" ||
@@ -396,7 +415,7 @@ export class AudioEngine {
       return false;
     }
     const t = this._safeTime(time);
-    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.06)) return false;
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.06, critical)) return false;
     const freq = midiToFreq(midi);
     const osc = this.ctx.createOscillator();
     osc.type = "triangle";
@@ -440,9 +459,9 @@ export class AudioEngine {
     const arpGain = this.comfortMode ? 0.11 : 0.16;
     const chordGain = this.comfortMode ? 0.095 : 0.14;
     for (let i = 0; i < FANFARE_ARP.length; i++) {
-      this.playLead(base + i * 0.065, FANFARE_ARP[i], 0.26, arpGain);
+      this.playLead(base + i * 0.065, FANFARE_ARP[i], 0.26, arpGain, true);
     }
-    this.playChord(base + 0.24, FANFARE_CHORD, 0.58, chordGain);
+    this.playChord(base + 0.24, FANFARE_CHORD, 0.58, chordGain, true);
     return true;
   }
 
@@ -475,9 +494,9 @@ export class AudioEngine {
   }
 
   playUiClick(pitch = 680) {
-    if (!this.ctx || this.ctx.state === "closed" || this.muted || !Number.isFinite(pitch) || pitch <= 0) return;
+    if (!this.ctx || this.ctx.state === "closed" || this.muted || !Number.isFinite(pitch) || pitch <= 0) return false;
     const now = this.ctx.currentTime;
-    if (!this._acquireVoice(now, now + 0.075)) return;
+    if (!this._acquireVoice(now, now + 0.075, true)) return false;
     const osc = this.ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.setValueAtTime(pitch, now);
@@ -492,5 +511,6 @@ export class AudioEngine {
     this._bindDisconnect(osc, [osc, g]);
     osc.start(now);
     osc.stop(now + 0.075);
+    return true;
   }
 }
