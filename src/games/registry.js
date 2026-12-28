@@ -69,6 +69,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "star-ricochet",
+    title: "星軌彈射",
+    enTitle: "STAR RICOCHET",
+    category: "瞄準彈射",
+    tagline: "單指直覺瞄準多球連彈，五聲音階碎磚清屏超解壓",
+    accent: "#38bdf8",
+    secondary: "#f59e0b",
+    icon: "✦",
+    status: "playable",
+    badge: "第五象限",
+    load: async () => {
+      const mod = await import("./star-ricochet/index.js");
+      return mod.mountStarRicochet;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

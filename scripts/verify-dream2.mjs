@@ -1,9 +1,8 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.5.0)
- * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
- * DRM2 save-code security & backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare, FeelKit instant comfort damping, InputRouter UI guard,
- * Hub anti-race & muted tab-switch contracts, and Legacy Vault isolation.
+ * Dream 2.0 — Automated Headless Verification Suite (v2.6.0)
+ * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE, STAR RICOCHET,
+ * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
+ * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -71,6 +70,30 @@ import {
   makeMulberry32,
   EchoPulseEngine,
 } from "../src/games/echo-pulse/engine.js";
+import {
+  WORLD_W as SR_WORLD_W,
+  WORLD_H as SR_WORLD_H,
+  COLS as SR_COLS,
+  ROWS as SR_ROWS,
+  GRID_TOP as SR_GRID_TOP,
+  MAX_BALLS as SR_MAX_BALLS,
+  MIN_AIM_ANGLE,
+  MAX_AIM_ANGLE,
+  KIND_EMPTY,
+  KIND_BRICK,
+  KIND_PLUS_BALL,
+  KIND_GOLD,
+  STATE_AIM,
+  STATE_SHOOTING,
+  STATE_GAME_OVER as SR_STATE_GAME_OVER,
+  EVT_BRICK_BREAK,
+  EVT_PLUS_BALL,
+  EVT_ALL_CLEAR,
+  EVT_GAME_OVER as SR_EVT_GAME_OVER,
+  makeMulberry32 as makeSrRng,
+  clampAimAngle,
+  StarRicochetEngine,
+} from "../src/games/star-ricochet/engine.js";
 
 const root = resolve(process.cwd());
 let passed = 0;
@@ -98,7 +121,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.5.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.6.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -196,8 +219,8 @@ test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 4 
   assert.equal(loadState().records["echo-pulse"], undefined);
 });
 
-test("6. Cartridge registry (4 quadrants) & isolated Legacy Vault integrity", () => {
-  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse"]) {
+test("6. Cartridge registry (5 quadrants) & isolated Legacy Vault integrity", () => {
+  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet"]) {
     assert.equal(GAME_REGISTRY.find((g) => g.id === id)?.status, "playable");
   }
   const legacy = GAME_REGISTRY.find((g) => g.id === "heresy-132");
@@ -206,11 +229,11 @@ test("6. Cartridge registry (4 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.5.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.6.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.5.0");
-  assert.ok(sw.includes("dream-arcade-v2.5.0"));
+  assert.equal(pkg.version, "2.6.0");
+  assert.ok(sw.includes("dream-arcade-v2.6.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -781,6 +804,161 @@ test("35. Hub CSS comfort glare filter, z-index layering & overlay safe-area con
   assert.match(css, /\.stage-quick-controls[\s\S]*?z-index:\s*15;/);
   assert.match(css, /\.bd-overlay[\s\S]*?var\(--safe-top\)[\s\S]*?var\(--safe-bottom\)/);
   assert.match(css, /\.modal-backdrop[\s\S]*?var\(--safe-top\)[\s\S]*?var\(--safe-bottom\)/);
+});
+
+test("36. STAR RICOCHET boundary clamping, aim angle clamp & extreme/NaN dt guard", () => {
+  assert.ok(clampAimAngle(-0.01) <= MAX_AIM_ANGLE + 1e-9);
+  assert.ok(clampAimAngle(-Math.PI + 0.01) >= MIN_AIM_ANGLE - 1e-9);
+  assert.ok(Number.isFinite(clampAimAngle(NaN)));
+
+  const sr = new StarRicochetEngine(makeSrRng(2026));
+  assert.equal(sr.state, STATE_AIM);
+  assert.equal(sr.setAimToward(180, SR_WORLD_H), false); // below launch line -> cancel
+  assert.equal(sr.setAimToward(180, 100), true);
+  assert.equal(sr.launch(), true);
+  assert.equal(sr.state, STATE_SHOOTING);
+
+  sr.step(5.0);
+  sr.step(NaN);
+  sr.step(-1);
+  sr.step(Infinity);
+  for (let i = 0; i < SR_MAX_BALLS; i++) {
+    if (!sr.ballActive[i]) continue;
+    assert.ok(Number.isFinite(sr.ballX[i]) && Number.isFinite(sr.ballY[i]));
+    assert.ok(sr.ballX[i] >= 0 && sr.ballX[i] <= SR_WORLD_W);
+    assert.ok(sr.ballY[i] >= SR_GRID_TOP && sr.ballY[i] <= SR_WORLD_H);
+  }
+});
+
+test("37. STAR RICOCHET brick damage/break, gold 2x score & +1 ball cap at MAX_BALLS", () => {
+  const sr = new StarRicochetEngine(makeSrRng(101));
+  sr.brickKind.fill(KIND_EMPTY);
+  sr.brickHp.fill(0);
+
+  // Place a 1-HP gold brick and a +1 star orb straight above center
+  const goldIdx = 2 * SR_COLS + 3;
+  sr.brickKind[goldIdx] = KIND_GOLD;
+  sr.brickHp[goldIdx] = 1;
+  sr.brickMaxHp[goldIdx] = 1;
+
+  const plusIdx = 4 * SR_COLS + 3;
+  sr.brickKind[plusIdx] = KIND_PLUS_BALL;
+  sr.brickHp[plusIdx] = 1;
+
+  sr.totalBalls = SR_MAX_BALLS; // test hard cap
+  sr.launchX = 3 * 60 + 30;
+  sr.launch(-Math.PI * 0.5);
+
+  let sawBreak = false;
+  let sawPlus = false;
+  for (let f = 0; f < 300 && sr.state === STATE_SHOOTING; f++) {
+    sr.clearEvents();
+    sr.step(1 / 60);
+    for (let e = 0; e < sr.evtCount; e++) {
+      if (sr.evtType[e] === EVT_BRICK_BREAK) sawBreak = true;
+      if (sr.evtType[e] === EVT_PLUS_BALL) sawPlus = true;
+    }
+  }
+  assert.ok(sawBreak, "Gold brick should break");
+  assert.ok(sawPlus, "+1 star orb should be collected");
+  assert.ok(sr.score >= 80);
+  assert.equal(sr.totalBalls, SR_MAX_BALLS, "Total balls must stay capped at MAX_BALLS");
+});
+
+test("38. STAR RICOCHET anti-horizontal-stall guarantee (near-flat angle resolves cleanly)", () => {
+  const sr = new StarRicochetEngine(makeSrRng(77));
+  sr.brickKind.fill(KIND_EMPTY);
+  sr.brickHp.fill(0);
+  sr.totalBalls = 1;
+  // Attempt a near-flat 2-degree shot; engine clamps & deflects so turn finishes quickly
+  sr.launch(-0.035);
+  let steps = 0;
+  while (sr.state === STATE_SHOOTING && steps < 900) {
+    sr.step(1 / 60);
+    steps += 1;
+  }
+  assert.equal(sr.state, STATE_AIM, "Near-horizontal shot must resolve without infinite stall");
+  assert.ok(steps < 900);
+});
+
+test("39. STAR RICOCHET one-tap recallBalls, All-Clear bonus & wave advancement", () => {
+  const sr = new StarRicochetEngine(makeSrRng(333));
+  sr.brickKind.fill(KIND_EMPTY);
+  sr.brickHp.fill(0);
+  const startWave = sr.wave;
+  sr.launch(-Math.PI * 0.4);
+  sr.step(1 / 60);
+  sr.clearEvents();
+  assert.equal(sr.recallBalls(), true);
+  assert.equal(sr.state, STATE_AIM);
+  assert.equal(sr.wave, startWave + 1);
+
+  let sawAllClear = false;
+  for (let e = 0; e < sr.evtCount; e++) {
+    if (sr.evtType[e] === EVT_ALL_CLEAR) sawAllClear = true;
+  }
+  assert.ok(sawAllClear, "Clearing all solid bricks must trigger EVT_ALL_CLEAR");
+  assert.ok(sr.score >= 150);
+});
+
+test("40. STAR RICOCHET danger-row Game Over, summary ranks & zero-GC buffer reuse", () => {
+  const sr = new StarRicochetEngine(makeSrRng(444));
+  const origBrickBuf = sr.brickHp.buffer;
+  const origBallBuf = sr.ballX.buffer;
+
+  // Place brick on row ROWS - 2 so next shift hits danger row ROWS - 1
+  const preDangerIdx = (SR_ROWS - 2) * SR_COLS + 2;
+  sr.brickKind[preDangerIdx] = KIND_BRICK;
+  sr.brickHp[preDangerIdx] = 50;
+  sr.launch(-Math.PI * 0.5);
+  sr.clearEvents();
+  sr.recallBalls();
+
+  assert.equal(sr.state, SR_STATE_GAME_OVER);
+  let sawGameOver = false;
+  for (let e = 0; e < sr.evtCount; e++) {
+    if (sr.evtType[e] === SR_EVT_GAME_OVER) sawGameOver = true;
+  }
+  assert.ok(sawGameOver);
+
+  const summary = sr.getSummary();
+  assert.ok(["S", "A", "B", "C"].includes(summary.rank));
+
+  sr.reset(makeSrRng(445));
+  assert.equal(sr.brickHp.buffer, origBrickBuf);
+  assert.equal(sr.ballX.buffer, origBallBuf);
+  assert.equal(sr.state, STATE_AIM);
+  assert.equal(sr.wave, 1);
+});
+
+test("41. STAR RICOCHET pause freeze & zero-GC aim preview bounce geometry", () => {
+  const sr = new StarRicochetEngine(makeSrRng(555));
+  const preview = new Float32Array(6);
+  sr.setAimAngle(-Math.PI * 0.25);
+  sr.getAimPreview(preview);
+  for (let i = 0; i < 6; i++) assert.ok(Number.isFinite(preview[i]));
+  assert.ok(preview[3] < preview[1], "Aim ray must travel upward");
+
+  sr.launch();
+  sr.step(1 / 60);
+  sr.paused = true;
+  const snapX = sr.ballX[0];
+  const snapY = sr.ballY[0];
+  const snapElapsed = sr.roundElapsed;
+  for (let f = 0; f < 30; f++) sr.step(1 / 60);
+  assert.equal(sr.ballX[0], snapX);
+  assert.equal(sr.ballY[0], snapY);
+  assert.equal(sr.roundElapsed, snapElapsed);
+});
+
+test("42. DRM2- 5-cartridge save-code roundtrip including star-ricochet", () => {
+  const saved = recordGameResult("star-ricochet", { score: 6400, combo: 28, rank: "A", accuracy: 88 });
+  assert.equal(saved.isNewBest, true);
+  const code = exportSaveCode();
+  const res = importSaveCode(code);
+  assert.equal(res.ok, true);
+  assert.equal(res.state.records["star-ricochet"].bestScore, 6400);
+  assert.equal(res.state.records["star-ricochet"].bestRank, "A");
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
