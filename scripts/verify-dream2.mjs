@@ -1,8 +1,8 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.7.0)
- * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE, STAR RICOCHET,
+ * Dream 2.0 — Automated Headless Verification Suite (v2.4.0)
+ * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare/runtime guards, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
+ * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -94,6 +94,23 @@ import {
   clampAimAngle,
   StarRicochetEngine,
 } from "../src/games/star-ricochet/engine.js";
+import {
+  WORLD_W as SS_WORLD_W,
+  INITIAL_W as SS_INITIAL_W,
+  PERFECT_EPS as SS_PERFECT_EPS,
+  EXPAND_STEP as SS_EXPAND_STEP,
+  EXPAND_STREAK as SS_EXPAND_STREAK,
+  DROP_DEBOUNCE_SEC as SS_DROP_DEBOUNCE_SEC,
+  MAX_LAYERS as SS_MAX_LAYERS,
+  MAX_DEBRIS as SS_MAX_DEBRIS,
+  STATE_PLAYING as SS_STATE_PLAYING,
+  STATE_GAME_OVER as SS_STATE_GAME_OVER,
+  EVT_PLACE as SS_EVT_PLACE,
+  EVT_PERFECT as SS_EVT_PERFECT,
+  EVT_EXPAND as SS_EVT_EXPAND,
+  EVT_GAME_OVER as SS_EVT_GAME_OVER,
+  SkyStackEngine,
+} from "../src/games/sky-stack/engine.js";
 
 const root = resolve(process.cwd());
 let passed = 0;
@@ -121,7 +138,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.7.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.8.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -219,8 +236,8 @@ test("5. Storage persistence & DRM2 cross-device save-code compatibility (all 4 
   assert.equal(loadState().records["echo-pulse"], undefined);
 });
 
-test("6. Cartridge registry (5 quadrants) & isolated Legacy Vault integrity", () => {
-  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet"]) {
+test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", () => {
+  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"]) {
     assert.equal(GAME_REGISTRY.find((g) => g.id === id)?.status, "playable");
   }
   const legacy = GAME_REGISTRY.find((g) => g.id === "heresy-132");
@@ -229,11 +246,11 @@ test("6. Cartridge registry (5 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.7.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.8.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.7.0");
-  assert.ok(sw.includes("dream-arcade-v2.7.0"));
+  assert.equal(pkg.version, "2.8.0");
+  assert.ok(sw.includes("dream-arcade-v2.8.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -961,12 +978,14 @@ test("42. DRM2- 5-cartridge save-code roundtrip including star-ricochet", () => 
   assert.equal(res.state.records["star-ricochet"].bestRank, "A");
 });
 
+
 const CARTRIDGE_IDS = [
   "beat-drop",
   "orbit-merge",
   "neon-drift",
   "echo-pulse",
   "star-ricochet",
+  "sky-stack",
 ];
 
 function createMockAudioEngine() {
@@ -1187,6 +1206,168 @@ test("49. DRM2- full 5-cartridge roundtrip + comfort/mute state preservation", (
     assert.equal(res.state.records[id]?.bestScore, payload.score);
     assert.equal(res.state.records[id]?.bestRank, payload.rank);
   }
+});
+
+
+test("50. SKY STACK boundary bounce, extreme/NaN dt guard & anti-double-drop debounce", () => {
+  const ss = new SkyStackEngine();
+  assert.equal(ss.state, SS_STATE_PLAYING);
+  for (let f = 0; f < 300; f++) {
+    ss.step(1 / 60);
+    assert.ok(ss.curX >= 10 - 1e-6 && ss.curX + ss.curW <= SS_WORLD_W - 10 + 1e-6);
+  }
+  ss.step(5.0);
+  ss.step(NaN);
+  ss.step(-0.5);
+  ss.step(Infinity);
+  assert.ok(Number.isFinite(ss.curX) && Number.isFinite(ss.camY));
+
+  ss.curX = ss.topX;
+  assert.equal(ss.drop(), true);
+  assert.equal(ss.floors, 1);
+  assert.equal(ss.drop(), false, "Immediate double drop must be debounced");
+  assert.equal(ss.floors, 1);
+
+  for (let f = 0; f < 6; f++) ss.step(1 / 60);
+  ss.curX = ss.topX;
+  assert.equal(ss.drop(), true);
+  assert.equal(ss.floors, 2);
+});
+
+test("51. SKY STACK non-perfect slicing invariant (0 < newW < prevW), debris spawn & combo reset", () => {
+  const ss = new SkyStackEngine();
+  ss.curX = ss.topX;
+  ss.drop();
+  assert.equal(ss.perfectStreak, 1);
+  for (let f = 0; f < 6; f++) ss.step(1 / 60);
+
+  const prevW = ss.topW;
+  const offset = 30;
+  ss.curX = ss.topX + offset;
+  ss.clearEvents();
+  assert.equal(ss.drop(), true);
+
+  assert.equal(ss.floors, 2);
+  assert.equal(ss.perfectStreak, 0, "Non-perfect drop must reset perfectStreak");
+  assert.ok(ss.topW > 0 && ss.topW < prevW, "Sliced width must satisfy 0 < newW < prevW");
+  assert.ok(Math.abs(ss.topW - (prevW - offset)) < 1e-4);
+
+  let sawPlace = false;
+  for (let i = 0; i < ss.evtCount; i++) {
+    if (ss.evtType[i] === SS_EVT_PLACE) sawPlace = true;
+  }
+  assert.ok(sawPlace);
+  const activeDebris = ss.debrisActive.reduce((a, b) => a + b, 0);
+  assert.ok(activeDebris >= 1, "Sliced overhang must spawn parabolic debris");
+});
+
+test("52. SKY STACK generous Perfect snap & 3+ streak comeback expansion capped at INITIAL_W", () => {
+  const ss = new SkyStackEngine();
+  ss.curX = ss.topX + 20;
+  ss.drop();
+  const slicedW = ss.topW;
+  assert.ok(slicedW < SS_INITIAL_W);
+
+  let sawExpand = false;
+  for (let k = 0; k < SS_EXPAND_STREAK + 4; k++) {
+    for (let f = 0; f < 6; f++) ss.step(1 / 60);
+    ss.clearEvents();
+    ss.curX = ss.topX + (SS_PERFECT_EPS - 1);
+    assert.equal(ss.drop(), true);
+    for (let i = 0; i < ss.evtCount; i++) {
+      if (ss.evtType[i] === SS_EVT_EXPAND) sawExpand = true;
+    }
+    assert.ok(ss.topW <= SS_INITIAL_W + 1e-6, "Expanded width must never exceed INITIAL_W");
+  }
+  assert.ok(sawExpand, "3+ consecutive Perfects must expand narrowed slab");
+  assert.equal(ss.topW, SS_INITIAL_W);
+  assert.ok(ss.maxStreak >= SS_EXPAND_STREAK);
+});
+
+test("53. SKY STACK zero-overlap miss -> immediate Game Over & valid S/A/B/C summary", () => {
+  const ss = new SkyStackEngine();
+  ss.curX = ss.topX + ss.topW + 40;
+  ss.clearEvents();
+  assert.equal(ss.drop(), true);
+  assert.equal(ss.state, SS_STATE_GAME_OVER);
+  assert.ok(ss.topW > 0, "Width must never become negative");
+
+  let sawGameOver = false;
+  for (let i = 0; i < ss.evtCount; i++) {
+    if (ss.evtType[i] === SS_EVT_GAME_OVER) sawGameOver = true;
+  }
+  assert.ok(sawGameOver);
+  assert.equal(ss.drop(), false, "Drop must lock out after Game Over");
+
+  const summary = ss.getSummary();
+  assert.ok(["S", "A", "B", "C"].includes(summary.rank));
+  assert.ok(summary.accuracy >= 0 && summary.accuracy <= 100);
+});
+
+test("54. SKY STACK 100-floor ring-buffer & debris-pool zero-GC reuse, pause freeze & full reset", () => {
+  const ss = new SkyStackEngine();
+  const origLayerBuf = ss.layerX.buffer;
+  const origDebrisBuf = ss.debrisX.buffer;
+
+  for (let fl = 0; fl < 100; fl++) {
+    for (let f = 0; f < 6; f++) ss.step(1 / 60);
+    ss.curX = ss.topX;
+    assert.equal(ss.drop(), true);
+  }
+  assert.equal(ss.floors, 100);
+  assert.equal(ss.layerCount, SS_MAX_LAYERS);
+  assert.equal(ss.layerX.buffer, origLayerBuf, "Layer ring buffer must never reallocate");
+  assert.equal(ss.debrisX.buffer, origDebrisBuf, "Debris pool buffer must never reallocate");
+
+  ss.paused = true;
+  const snapX = ss.curX;
+  const snapCam = ss.camY;
+  for (let f = 0; f < 30; f++) ss.step(1 / 60);
+  assert.equal(ss.curX, snapX);
+  assert.equal(ss.camY, snapCam);
+
+  ss.reset();
+  assert.equal(ss.floors, 0);
+  assert.equal(ss.score, 0);
+  assert.equal(ss.state, SS_STATE_PLAYING);
+  assert.equal(ss.paused, false);
+  assert.equal(ss.layerX.buffer, origLayerBuf);
+  assert.equal(ss.debrisX.buffer, origDebrisBuf);
+});
+
+test("55. SKY STACK pointerdown zero-latency & bounded pentatonic audio contract audit", () => {
+  const ssSrc = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  assert.ok(ssSrc.includes('canvas.addEventListener("pointerdown", onPointerDown'), "Must bind pointerdown (not click)");
+  assert.ok(ssSrc.includes("% PENTATONIC_MIDI.length"), "Pentatonic pitch must cycle within bounded 1-octave scale");
+  assert.ok(ssSrc.includes("if (e.repeat) return;"), "Must ignore keydown repeat");
+  assert.ok(ssSrc.includes("const audioNow = audio.currentTime;"));
+});
+
+test("56. DRM2- 6-cartridge save-code roundtrip & v2.7.0 5-cartridge backward compatibility", () => {
+  const legacy5 = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "star-ricochet", comfortInitialized: true },
+    records: {
+      "beat-drop": { bestScore: 29100, bestCombo: 48, bestRank: "S", plays: 3, tracks: {} },
+      "orbit-merge": { bestScore: 4100, bestCombo: 6, bestRank: "S", plays: 2 },
+      "neon-drift": { bestScore: 16800, bestCombo: 14, bestRank: "S", plays: 2 },
+      "echo-pulse": { bestScore: 5000, bestCombo: 26, bestRank: "S", plays: 2 },
+      "star-ricochet": { bestScore: 7800, bestCombo: 34, bestRank: "S", plays: 2 },
+    },
+  };
+  const v27Code = exportSaveCode(legacy5);
+  const resOld = importSaveCode(v27Code);
+  assert.equal(resOld.ok, true);
+  assert.equal(resOld.state.records["sky-stack"], undefined);
+
+  const savedSs = recordGameResult("sky-stack", { score: 5200, combo: 12, rank: "S", accuracy: 85 });
+  assert.equal(savedSs.isNewBest, true);
+  const v28Code = exportSaveCode();
+  const resNew = importSaveCode(v28Code);
+  assert.equal(resNew.ok, true);
+  assert.equal(resNew.state.records["sky-stack"]?.bestScore, 5200);
+  assert.equal(resNew.state.records["sky-stack"]?.bestRank, "S");
+  assert.equal(resNew.state.records["star-ricochet"]?.bestScore, 7800);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

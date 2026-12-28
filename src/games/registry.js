@@ -85,6 +85,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "sky-stack",
+    title: "星塔疊韻",
+    enTitle: "SKY STACK",
+    category: "精準疊塔",
+    tagline: "純 2D 一鍵精準疊塔，3 連完美自動擴寬與五聲音階和弦",
+    accent: "#a78bfa",
+    secondary: "#38bdf8",
+    icon: "▤",
+    status: "playable",
+    badge: "第六象限",
+    load: async () => {
+      const mod = await import("./sky-stack/index.js");
+      return mod.mountSkyStack;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
