@@ -97,6 +97,8 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const engine = new NeonDriftEngine();
@@ -225,6 +227,9 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
       audio.playUiClick(520);
       onExit();
     });
+    if (resumeBtn && typeof resumeBtn.focus === "function") {
+      resumeBtn.focus({ preventScroll: true });
+    }
   }
 
   function setPaused(nextPaused) {
@@ -305,6 +310,9 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
       audio.playUiClick(520);
       onExit();
     });
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") {
+      playAgainBtn.focus({ preventScroll: true });
+    }
   }
 
   function scheduleGroove() {
@@ -375,7 +383,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
         }
       } else if (type === EVT_GRAZE) {
         if (audio.ctx) audio.playLead(now, midi, 0.14, 0.22 * gainScale);
-        feel.spawnRing(ex, ey, 14, 54, COLOR_ACCENT, 0.28, 3.5);
+        feel.spawnRing(ex, ey, 14, 54, COLOR_ACCENT, 0.28, 3.5, comfort);
         feel.spawnBurst(ex, ey, comfort ? 5 : 10, COLOR_ACCENT, 80, 240, 3.5);
         feel.addShake(0.18, comfort);
         feel.vibrate(10, comfort);
@@ -398,7 +406,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
           audio.playBass(now, 33, 0.16, 0.28 * gainScale);
         }
         feel.spawnBurst(ex, ey, comfort ? 8 : 18, COLOR_PRIMARY, 90, 290, 4.5);
-        feel.spawnRing(ex, ey, 18, 72, COLOR_PRIMARY, 0.34, 4);
+        feel.spawnRing(ex, ey, 18, 72, COLOR_PRIMARY, 0.34, 4, comfort);
         feel.addShake(0.42, comfort);
         feel.triggerHitStop(0.035, comfort);
         feel.vibrate([22, 24, 18], comfort);
@@ -418,7 +426,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
             audio.playChord(now, CHORD_FINISH, 0.65, 0.22 * gainScale);
           }
         }
-        if (onScoreSaved) onScoreSaved();
+        if (onScoreSaved) onScoreSaved(saved);
         showResults(summary, saved.isNewBest);
       }
     }

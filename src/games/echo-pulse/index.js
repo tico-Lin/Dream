@@ -61,6 +61,8 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const engine = new EchoPulseEngine(makeMulberry32((Date.now() ^ 0x51a7f3) >>> 0));
@@ -195,6 +197,9 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       audio.playUiClick(520);
       onExit();
     });
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") {
+      playAgainBtn.focus({ preventScroll: true });
+    }
   }
 
   function writePadCenter(idx, out) {
@@ -239,7 +244,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
         const pad = ECHO_PADS[idx];
         const c = writePadCenter(idx, _padPt);
         if (audio.ctx) audio.playLead(now, pad.midi, 0.24, 0.24 * gainScale);
-        feel.spawnRing(c.x, c.y, c.r * 0.6, c.r * 1.35, pad.lit, 0.34, 3);
+        feel.spawnRing(c.x, c.y, c.r * 0.6, c.r * 1.35, pad.lit, 0.34, 3, comfort);
       }
     }
 
@@ -250,7 +255,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
         const c = writePadCenter(idx, _padPt);
         if (audio.ctx) audio.playLead(now, pad.midi, 0.22, 0.26 * gainScale);
         feel.spawnBurst(c.x, c.y, comfort ? 5 : 10, pad.lit, 65, 210, 4);
-        feel.spawnRing(c.x, c.y, c.r * 0.5, c.r * 1.45, pad.lit, 0.32, 3.5);
+        feel.spawnRing(c.x, c.y, c.r * 0.5, c.r * 1.45, pad.lit, 0.32, 3.5, comfort);
         feel.vibrate(10, comfort);
       }
     }
@@ -284,7 +289,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
           audio.playChord(now, CHORD_OVER, 0.45, 0.16 * gainScale);
         }
       }
-      if (onScoreSaved) onScoreSaved();
+      if (onScoreSaved) onScoreSaved(saved);
       showResults(summary, saved.isNewBest);
     }
 

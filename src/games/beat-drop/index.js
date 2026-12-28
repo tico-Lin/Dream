@@ -44,6 +44,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   // Ready / Track Select / Results Overlay
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const feel = new FeelKit(160, 24);
@@ -95,7 +97,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     };
   }
 
-  function renderReadyOverlay() {
+  function renderReadyOverlay(focusTrackId = null) {
     const saved = loadState().records["beat-drop"]?.tracks || {};
     const trackCards = BEAT_DROP_TRACKS.map((t) => {
       const rec = saved[t.id];
@@ -127,12 +129,13 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
 
     overlay.querySelectorAll("[data-track]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
-        if (e.detail > 0) btn.blur();
+        const viaKeyboard = e.detail === 0;
+        if (!viaKeyboard) btn.blur();
         audio.unlock();
         audio.playUiClick(720);
         selectedTrackId = btn.dataset.track;
         engine.loadTrack(selectedTrackId);
-        renderReadyOverlay();
+        renderReadyOverlay(viaKeyboard ? selectedTrackId : null);
       });
     });
 
@@ -141,6 +144,12 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       if (e.detail > 0) startBtn.blur();
       startTrack(selectedTrackId);
     });
+    if (focusTrackId) {
+      const activeTrackBtn = overlay.querySelector(`[data-track="${focusTrackId}"]`);
+      if (activeTrackBtn && typeof activeTrackBtn.focus === "function") {
+        activeTrackBtn.focus({ preventScroll: true });
+      }
+    }
   }
 
   function renderResultsOverlay(summary, isNewBest) {
@@ -176,6 +185,9 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       state = "ready";
       renderReadyOverlay();
     });
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") {
+      playAgainBtn.focus({ preventScroll: true });
+    }
   }
 
   function renderPauseOverlay() {
@@ -208,7 +220,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       audio.playUiClick(520);
       onExit();
     });
-    if (resumeBtn && typeof resumeBtn.focus === "function") resumeBtn.focus();
+    if (resumeBtn && typeof resumeBtn.focus === "function") resumeBtn.focus({ preventScroll: true });
   }
 
   function setPaused(nextPaused) {
@@ -344,7 +356,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4, comfort);
       feel.addShake(res.grade === "PERFECT" ? 0.36 : 0.18, comfort);
       feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5, comfort);
-      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5);
+      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5, comfort);
       feel.vibrate(res.grade === "PERFECT" ? 14 : 8, comfort);
       hitFlash = comfort ? 0.45 : 1.0;
       updateHud();
@@ -365,7 +377,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     if (res.released && res.cleared) {
       audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
       feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
-      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
+      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5, comfort);
       feel.addShake(0.32, comfort);
       updateHud();
     }
@@ -626,7 +638,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         } else if (ev.type === "hold-clear") {
           audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
           feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
-          feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
+          feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5, comfort);
           updateHud();
         } else if (ev.type === "finish") {
           state = "results";
@@ -636,7 +648,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           if (isBest) {
             audio.playNewBestFanfare();
           }
-          if (onScoreSaved) onScoreSaved();
+          if (onScoreSaved) onScoreSaved(saved);
           renderResultsOverlay(summary, isBest);
         }
       }

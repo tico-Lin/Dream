@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.20.0 (6/6 Cartridge Comfort Ring, Dialog A11y & Metadata Parity Closeout)
+- **全館 6/6 卡帶護眼震波環全面對齊（`beat-drop` / `echo-pulse` / `neon-drift`）**：補齊剩餘三款卡帶共 7 處 `feel.spawnRing(..., comfort)` 護眼傳參（`beat-drop` 3 處、`echo-pulse` 2 處、`neon-drift` 2 處），開啟 `comfortMode` 時全館所有擴散光環皆自動柔化線寬。
+- **全館 6/6 卡帶對話框無障礙與鍵盤焦點封口（`beat-drop` / `echo-pulse` / `neon-drift`）**：為剩餘三款卡帶遮罩補齊 `role="dialog"` 與 `aria-modal="true"`；補上 `neon-drift` 暫停（`#ndResumeBtn`）與三款卡帶結算按鈕（`#bdPlayAgain`、`#epPlayAgain`、`#ndPlayAgain`）自動聚焦（`{ preventScroll: true }`），並修復 `beat-drop` 鍵盤切換曲目重繪後焦點掉回 `body` 的斷裂問題。
+- **統一結算 `onScoreSaved(saved)` 契約（6/6 一致）**：三款卡帶結算同步回傳 `saved` metadata 至大廳 `onScoreSaved(saved)`，與 `orbit-merge`、`sky-stack`、`star-ricochet` 及 `src/hub/app.js` 完全對齊。
+- **自動化驗證擴充（116 → 120 項）**：新增 Tests 117–120 進行全館 6/6 卡帶 `spawnRing(..., comfort)`、對話框無障礙／鍵盤焦點、`onScoreSaved` 元資料契約與 `v2.20.0` 版本同步稽核。
+
 ### v2.19.0 (Sky-Stack & Star-Ricochet New-Best Audio Clash Fix, Comfort Rings & Dialog A11y)
 - **修復破紀錄結算大小調音效撞車（`sky-stack` / `star-ricochet`）**：先前兩款卡帶在 `EVT_GAME_OVER` 無條件播放 C 小調 `CHORD_GAME_OVER = [48, 51, 55]`，下一毫秒又於破紀錄時疊加大廳 Cmaj9 慶祝號角；現將 `CHORD_GAME_OVER` 移入 `showGameOverOverlay()` 並以 `if (!isNewBest)` 保護，同時統一傳遞 `onScoreSaved(result)` metadata，讓破紀錄只播放純淨明亮的勝利號角。
 - **護眼擴散光環與零 GC 繪製對齊（`sky-stack` / `star-ricochet`）**：補齊兩款卡帶共 5 處 `feel.spawnRing(..., comfort)` 護眼參數，讓 `comfortMode` 自動柔化光環線寬；將 `sky-stack` 每幀配置的 `setLineDash([4, 6])` 提升為模組級 `DASH_GUIDE = Object.freeze([4, 6])`，並凍結 `star-ricochet` 的 `DASH_DANGER`／`DASH_AIM`。

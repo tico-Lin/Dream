@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.19.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.20.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.19.0");
-  assert.ok(sw.includes("dream-arcade-v2.19.0"));
+  assert.equal(pkg.version, "2.20.0");
+  assert.ok(sw.includes("dream-arcade-v2.20.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2651,7 +2651,7 @@ test("104. Static audit: beat-drop plays fanfare on track best, caches auraGrad,
   assert.ok(!src.includes("feel.triggerHitStop("), "dead triggerHitStop call must be removed from beat-drop");
   assert.ok(src.includes('aria-pressed="${t.id === selectedTrackId ? "true" : "false"}"'), "track cards must expose aria-pressed");
   assert.ok(src.includes('id="bdStartBtn"') && src.includes('type="button" data-ui-control="1" id="bdStartBtn"'), "#bdStartBtn must have type=button");
-  assert.ok(src.includes("resumeBtn.focus()"), "pause overlay must move keyboard focus to #bdResumeBtn");
+  assert.ok(src.includes("resumeBtn.focus("), "pause overlay must move keyboard focus to #bdResumeBtn");
 });
 
 // 105. v2.17.0 Hub badges, modal scroll/inert isolation & manual comfort transition audit
@@ -2847,14 +2847,62 @@ test("115. Static audit: sky-stack & star-ricochet set dialog ARIA & focus prima
   assert.ok(ss.includes("resumeBtn.focus({ preventScroll: true })"), "sky-stack must focus resumeBtn on pause");
 });
 
-// 116. v2.19.0 release version alignment
-test("116. v2.19.0 version sync across package.json, sw.js, and README.md", () => {
+// 116. v2.19.0 README changelog preservation
+test("116. README preserves v2.19.0 changelog entry", () => {
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.19.0"));
+});
+
+// 117. v2.20.0 6/6 cartridge comfortMode spawnRing parity
+test("117. Static audit: all 6 cartridges pass comfort to every feel.spawnRing call", () => {
+  const ids = ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"];
+  for (const id of ids) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    const calls = src.match(/feel\.spawnRing\([^;]+\)/g) || [];
+    assert.ok(calls.length >= 2, `${id} should have at least 2 feel.spawnRing calls`);
+    for (const c of calls) {
+      assert.ok(/,\s*comfort\)$/.test(c), `${id} spawnRing call missing comfort arg: ${c}`);
+    }
+  }
+});
+
+// 118. v2.20.0 6/6 cartridge dialog ARIA, focus management & beat-drop keyboard track focus
+test("118. Static audit: all 6 cartridges set dialog ARIA & remaining 3 focus primary CTAs + preserve track focus", () => {
+  const ids = ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"];
+  for (const id of ids) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(src.includes('setAttribute("role", "dialog")'), `${id} overlay must set role=dialog`);
+    assert.ok(src.includes('setAttribute("aria-modal", "true")'), `${id} overlay must set aria-modal=true`);
+  }
+  const bd = readFileSync(resolve(root, "src/games/beat-drop/index.js"), "utf8");
+  const ep = readFileSync(resolve(root, "src/games/echo-pulse/index.js"), "utf8");
+  const nd = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
+  assert.ok(bd.includes("resumeBtn.focus({ preventScroll: true })"), "beat-drop must focus resumeBtn with preventScroll");
+  assert.ok(bd.includes("playAgainBtn.focus({ preventScroll: true })"), "beat-drop must focus playAgainBtn on results");
+  assert.ok(bd.includes("activeTrackBtn.focus({ preventScroll: true })"), "beat-drop must preserve keyboard track focus");
+  assert.ok(ep.includes("playAgainBtn.focus({ preventScroll: true })"), "echo-pulse must focus playAgainBtn on results");
+  assert.ok(nd.includes("resumeBtn.focus({ preventScroll: true })"), "neon-drift must focus resumeBtn on pause");
+  assert.ok(nd.includes("playAgainBtn.focus({ preventScroll: true })"), "neon-drift must focus playAgainBtn on results");
+});
+
+// 119. v2.20.0 6/6 cartridge onScoreSaved(meta) contract parity
+test("119. Static audit: all 6 cartridges pass saved/result metadata to onScoreSaved", () => {
+  const ids = ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"];
+  for (const id of ids) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(!src.includes("onScoreSaved();"), `${id} must not call onScoreSaved() without metadata`);
+    assert.ok(/onScoreSaved\((saved|result)\);/.test(src), `${id} must pass saved/result to onScoreSaved`);
+  }
+});
+
+// 120. v2.20.0 release version alignment
+test("120. v2.20.0 version sync across package.json, sw.js, and README.md", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.19.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.19.0";'));
-  assert.ok(readme.includes("### v2.19.0"));
+  assert.equal(pkg.version, "2.20.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.20.0";'));
+  assert.ok(readme.includes("### v2.20.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
