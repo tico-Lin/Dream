@@ -401,12 +401,12 @@ input:focus-visible {
 }
 
 .bd-stems span {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   padding: 2px 6px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.62);
   transition: all 0.2s ease;
 }
 
@@ -429,7 +429,10 @@ input:focus-visible {
 .bd-card {
   width: 100%;
   max-width: 400px;
-  padding: 24px 22px;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 22px 20px;
   border-radius: 24px;
   background: #131728;
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -464,14 +467,14 @@ input:focus-visible {
 .bd-track-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-bottom: 18px;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .bd-track-card {
   width: 100%;
   text-align: left;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);

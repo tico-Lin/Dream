@@ -12,6 +12,7 @@ import { BeatDropEngine } from "./engine.js";
 
 const APPROACH_SEC = 1.45; // Note travel time from top to hit ring
 const LOOKAHEAD_SEC = 0.14; // Audio scheduler lookahead window
+const DEFAULT_MIX = Object.freeze({ kick: 1, snare: 1, hat: 1, chord: 1, bass: 1, lead: 1 });
 
 export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -62,6 +63,9 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let holdGlow = 0;
   let pausedAtAudioTime = 0;
   let resumeGuardUntilMs = 0;
+  let bgGrad = null;
+  let bgGradComfort = null;
+  let bgGradH = 0;
 
   const scoreEl = hud.querySelector("#bdScore");
   const stemEls = Array.from(hud.querySelectorAll("#bdStems span"));
@@ -91,7 +95,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const trackCards = BEAT_DROP_TRACKS.map((t) => {
       const rec = saved[t.id];
       const active = t.id === selectedTrackId ? "selected" : "";
-      const stars = "★".repeat(t.stars) + "☆".repeat(3 - t.stars);
+      const filledStars = Math.max(0, Math.min(3, Math.round(t.stars || 1)));
+      const stars = "★".repeat(filledStars) + "☆".repeat(3 - filledStars);
       const badge = rec ? `最佳 ${rec.bestScore.toLocaleString()} · ${rec.bestRank}` : `${t.bpm} BPM`;
       return `
         <button class="bd-track-card ${active}" data-ui-control="1" data-track="${t.id}" style="--track-accent:${t.accent}">
@@ -116,7 +121,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     `;
 
     overlay.querySelectorAll("[data-track]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (e) => {
+        if (e.detail > 0) btn.blur();
         audio.unlock();
         audio.playUiClick(720);
         selectedTrackId = btn.dataset.track;
@@ -125,7 +131,9 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       });
     });
 
-    overlay.querySelector("#bdStartBtn").addEventListener("click", () => {
+    const startBtn = overlay.querySelector("#bdStartBtn");
+    startBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) startBtn.blur();
       startTrack(selectedTrackId);
     });
   }
@@ -151,10 +159,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
 
-    overlay.querySelector("#bdPlayAgain").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#bdPlayAgain");
+    const changeTrackBtn = overlay.querySelector("#bdChangeTrack");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
       startTrack(selectedTrackId);
     });
-    overlay.querySelector("#bdChangeTrack").addEventListener("click", () => {
+    changeTrackBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) changeTrackBtn.blur();
       audio.playUiClick(580);
       state = "ready";
       renderReadyOverlay();
@@ -244,7 +256,9 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const stepDur = engine.secPerBeat / 4; // 16th note
     const totalSteps = engine.totalBeats * 4;
     const now = audio.currentTime;
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const mix = track.mix || DEFAULT_MIX;
+    const gainScale = comfort ? 0.8 : 1.0;
 
     while (nextStepIndex < totalSteps) {
       const stepTime = audioStartTime + nextStepIndex * stepDur;
@@ -259,32 +273,32 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       if (isCountIn) {
         // Crisp 4-beat count-in kick + hi-hat so player immediately locks into the BPM
         if (stepInBar % 4 === 0) {
-          audio.playKick(stepTime, 0.72);
-          audio.playHat(stepTime, false, 0.35);
+          audio.playKick(stepTime, 0.72 * mix.kick * gainScale);
+          audio.playHat(stepTime, false, 0.35 * mix.hat * gainScale);
           feel.triggerBassPump(0.45, comfort);
         }
       } else {
         // Tier 1 (always): Punchy Drums + Warm Chords
         if (track.kick[stepInBar]) {
-          audio.playKick(stepTime, stem >= 4 ? 0.92 : 0.82);
+          audio.playKick(stepTime, (stem >= 4 ? 0.92 : 0.82) * mix.kick * gainScale);
           feel.triggerBassPump(stem >= 4 ? 0.85 : 0.55, comfort);
         }
         if (track.snare[stepInBar]) {
-          audio.playSnare(stepTime, 0.62);
+          audio.playSnare(stepTime, 0.62 * mix.snare * gainScale);
         }
         if (track.hat[stepInBar]) {
-          audio.playHat(stepTime, track.hat[stepInBar] === 2, 0.34);
+          audio.playHat(stepTime, track.hat[stepInBar] === 2, 0.34 * mix.hat * gainScale);
         }
         if (stepInBar === 0 || stepInBar === 8) {
           const chord = track.chords[progBar];
-          audio.playChord(stepTime, chord, stepDur * 7.5, stepInBar === 0 ? 0.16 : 0.1);
+          audio.playChord(stepTime, chord, stepDur * 7.5, (stepInBar === 0 ? 0.16 : 0.1) * mix.chord * gainScale);
         }
 
         // Tier 2 (combo >= 6): Driving Synth Bassline
         if (stem >= 2) {
           const bassMidi = track.bassBars[progBar][stepInBar];
           if (bassMidi > 0) {
-            audio.playBass(stepTime, bassMidi, stepDur * 1.9, 0.34);
+            audio.playBass(stepTime, bassMidi, stepDur * 1.9, 0.34 * mix.bass * gainScale);
           }
         }
 
@@ -292,7 +306,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         if (stem >= 3) {
           const leadMidi = track.leadBars[progBar][stepInBar];
           if (leadMidi > 0) {
-            audio.playLead(stepTime, leadMidi, stepDur * 1.8, stem >= 4 ? 0.23 : 0.18);
+            audio.playLead(stepTime, leadMidi, stepDur * 1.8, (stem >= 4 ? 0.23 : 0.18) * mix.lead * gainScale);
           }
         }
       }
@@ -327,17 +341,18 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5);
       feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5);
       feel.vibrate(res.grade === "PERFECT" ? 14 : 8, comfort);
-      hitFlash = 1.0;
+      hitFlash = comfort ? 0.45 : 1.0;
       updateHud();
     } else {
       // Gentle tap pulse so the screen still feels responsive even between notes
       feel.kickRingSpring(1.8, comfort);
-      hitFlash = 0.35;
+      hitFlash = comfort ? 0.2 : 0.35;
     }
   }
 
-  function handleRelease() {
+  function handleRelease(ev) {
     if (state !== "playing" || engine.paused) return;
+    if (ev && ev.activeCount > 0) return;
     const t = getSongTimeSec();
     const comfort = getSettings().comfortMode;
     const hit = getHitPoint();
@@ -382,10 +397,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.save();
     ctx.translate(feel.shakeX, feel.shakeY);
 
-    // 1. Deep arcade backdrop with subtle bass-pump radial aura
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-    bgGrad.addColorStop(0, comfort ? "#12151f" : "#0b0d17");
-    bgGrad.addColorStop(1, comfort ? "#181d2b" : "#141026");
+    // 1. Deep arcade backdrop with cached gradient (zero per-frame allocation)
+    if (!bgGrad || bgGradComfort !== comfort || bgGradH !== height) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, comfort ? "#12151f" : "#0b0d17");
+      bgGrad.addColorStop(1, comfort ? "#181d2b" : "#141026");
+      bgGradComfort = comfort;
+      bgGradH = height;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(-20, -20, width + 40, height + 40);
 
@@ -630,6 +649,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     window.removeEventListener("resize", resize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("keydown", onPauseKeyDown);
+    bgGrad = null;
     input.destroy();
     container.innerHTML = "";
   };

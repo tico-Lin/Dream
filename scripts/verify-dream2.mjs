@@ -1,8 +1,8 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.9.0)
- * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE, STAR RICOCHET, SKY STACK,
+ * Dream 2.0 — Automated Headless Verification Suite (v2.10.0)
+ * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, pause safety, and Legacy Vault isolation.
+ * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -138,7 +138,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.9.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.10.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -146,8 +146,8 @@ test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(81) - 880) < 1e-6);
 });
 
-test("2. BEAT DROP 3 tracks & deterministic beatmap integrity", () => {
-  assert.equal(BEAT_DROP_TRACKS.length, 3);
+test("2. BEAT DROP 4 tracks & deterministic beatmap integrity", () => {
+  assert.ok(BEAT_DROP_TRACKS.length >= 4);
   for (const track of BEAT_DROP_TRACKS) {
     assert.equal(track.kick.length, 16);
     assert.equal(track.snare.length, 16);
@@ -246,11 +246,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.9.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.10.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.9.0");
-  assert.ok(sw.includes("dream-arcade-v2.9.0"));
+  assert.equal(pkg.version, "2.10.0");
+  assert.ok(sw.includes("dream-arcade-v2.10.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1468,6 +1468,133 @@ test("61. BeatDrop simulated 15.5s background pause audioStartTime drift compens
 
   const afterResume = getSongTime();
   assert.ok(Math.abs(afterResume - beforePause) < 1e-9, "Song time must resume with zero drift after background pause");
+});
+
+
+test("62. BEAT DROP SUNDAY BREEZE 92 BPM all-ages floor & zero hold-overlap invariant across all tracks", () => {
+  const seenIds = new Set();
+  for (const track of BEAT_DROP_TRACKS) {
+    assert.match(track.id, /^[a-z0-9][a-z0-9-]{0,31}$/, `Invalid track id: ${track.id}`);
+    assert.equal(seenIds.has(track.id), false, `Duplicate track id: ${track.id}`);
+    seenIds.add(track.id);
+    assert.ok(Number.isInteger(track.stars) && track.stars >= 1 && track.stars <= 3);
+
+    const chart = buildTrackChart(track);
+    assert.ok(chart.durationSec >= 25 && chart.durationSec <= 60, `${track.id} duration out of golden range`);
+    assert.ok(chart.countInBeats >= 4);
+    for (let i = 0; i < chart.notes.length - 1; i++) {
+      const cur = chart.notes[i];
+      const nxt = chart.notes[i + 1];
+      assert.ok(nxt.timeSec > cur.timeSec, `${track.id} notes must be strictly increasing`);
+      if (cur.type === "hold") {
+        assert.ok(cur.endTimeSec <= nxt.timeSec - 0.1, `${track.id} hold overlaps next note`);
+      }
+    }
+  }
+
+  const gentle = BEAT_DROP_TRACKS.find((t) => t.id === "sunday-breeze");
+  assert.ok(gentle, "sunday-breeze gentle track must exist");
+  assert.ok(gentle.bpm >= 90 && gentle.bpm <= 96);
+  assert.equal(gentle.rootMidi, 60);
+  const gChart = buildTrackChart(gentle);
+  assert.ok(gChart.notes.length >= 45);
+  let minGapMs = Infinity;
+  let minHoldMs = Infinity;
+  for (let i = 0; i < gChart.notes.length; i++) {
+    const cur = gChart.notes[i];
+    if (cur.type === "hold") {
+      minHoldMs = Math.min(minHoldMs, (cur.endTimeSec - cur.timeSec) * 1000);
+    }
+    if (i > 0) {
+      minGapMs = Math.min(minGapMs, (cur.timeSec - gChart.notes[i - 1].timeSec) * 1000);
+    }
+  }
+  assert.ok(minGapMs >= 600, `sunday-breeze minGapMs (${minGapMs.toFixed(1)}) should stay >= 600ms`);
+  assert.ok(minHoldMs >= 600, `sunday-breeze minHoldMs (${minHoldMs.toFixed(1)}) should stay >= 600ms`);
+});
+
+test("63. BeatDropEngine consecutive Hold safe handoff & SUNDAY BREEZE full S-rank playthrough", () => {
+  const bd = new BeatDropEngine("sunday-breeze");
+  const holds = bd.notes.filter((n) => n.type === "hold");
+  assert.ok(holds.length >= 4);
+
+  // Hit first hold without releasing, then hit second hold -> first hold must clear holding=false
+  const h1 = holds[0];
+  const h2 = holds[1];
+  assert.equal(bd.press(h1.timeSec).hit, true);
+  assert.equal(bd.activeHold, h1);
+  assert.equal(h1.holding, true);
+  assert.equal(bd.press(h2.timeSec).hit, true);
+  assert.equal(h1.holding, false, "Previous activeHold must clear holding flag on consecutive hold hit");
+  assert.equal(bd.activeHold, h2);
+
+  // Full clean S-rank playthrough on sunday-breeze
+  const clean = new BeatDropEngine("sunday-breeze");
+  for (const n of clean.notes) {
+    const res = clean.press(n.timeSec);
+    assert.equal(res.hit, true);
+    if (n.type === "hold") {
+      assert.equal(clean.release(n.endTimeSec - 0.02).cleared, true);
+    }
+  }
+  assert.equal(clean.rank, "S");
+  assert.equal(clean.accuracy, 100);
+});
+
+test("64. Static audit: beat-drop safe stars, multi-finger hold guard, mix/comfort audio, cached bgGrad & overlay blur", () => {
+  const src = readFileSync(resolve(root, "src/games/beat-drop/index.js"), "utf8");
+  assert.ok(src.includes("Math.max(0, Math.min(3, Math.round(t.stars || 1)))"), "Must clamp stars safely");
+  assert.ok(src.includes("if (ev && ev.activeCount > 0) return;"), "Must protect active Hold from multi-finger lift");
+  assert.ok(src.includes("const DEFAULT_MIX = Object.freeze("), "Must use zero-GC frozen DEFAULT_MIX");
+  assert.ok(src.includes("const gainScale = comfort ? 0.8 : 1.0;"), "Must soften audio gain in comfortMode");
+  assert.ok(src.includes("hitFlash = comfort ? 0.45 : 1.0;"), "Must soften hitFlash in comfortMode");
+  assert.ok(src.includes("if (!bgGrad || bgGradComfort !== comfort || bgGradH !== height)"), "Must cache background gradient");
+  assert.match(src, /startBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?startBtn\.blur\(\)/);
+  assert.match(src, /playAgainBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?playAgainBtn\.blur\(\)/);
+  assert.match(src, /changeTrackBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?changeTrackBtn\.blur\(\)/);
+});
+
+test("65. Static audit: styles/hub.css 4-track narrow-screen scroll safety & WCAG AA stem contrast", () => {
+  const css = readFileSync(resolve(root, "styles/hub.css"), "utf8");
+  assert.match(css, /\.bd-card\s*\{[\s\S]*?max-height:\s*calc\(100%\s*-\s*16px\);[\s\S]*?overflow-y:\s*auto;/);
+  assert.match(css, /\.bd-stems span\s*\{[\s\S]*?font-size:\s*11px;[\s\S]*?color:\s*rgba\(255,\s*255,\s*255,\s*0\.62\);/);
+});
+
+test("66. DRM2- v2.9.0 -> v2.10.0 backward compatibility & sunday-breeze track record roundtrip", () => {
+  const legacy29 = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "beat-drop", comfortInitialized: true },
+    records: {
+      "beat-drop": {
+        bestScore: 29100,
+        bestCombo: 48,
+        bestRank: "S",
+        plays: 3,
+        tracks: {
+          "neon-pulse": { bestScore: 29100, bestCombo: 48, bestAccuracy: 99, bestRank: "S" },
+        },
+      },
+    },
+  };
+  const oldCode = exportSaveCode(legacy29);
+  const resOld = importSaveCode(oldCode);
+  assert.equal(resOld.ok, true);
+  assert.equal(resOld.state.records["beat-drop"].tracks["neon-pulse"].bestScore, 29100);
+
+  const savedGentle = recordGameResult("beat-drop", {
+    score: 18400,
+    combo: 47,
+    rank: "S",
+    accuracy: 100,
+    trackId: "sunday-breeze",
+  });
+  assert.equal(savedGentle.isTrackBest, true);
+  const newCode = exportSaveCode();
+  const resNew = importSaveCode(newCode);
+  assert.equal(resNew.ok, true);
+  assert.equal(resNew.state.records["beat-drop"].tracks["sunday-breeze"]?.bestScore, 18400);
+  assert.equal(resNew.state.records["beat-drop"].tracks["sunday-breeze"]?.bestRank, "S");
+  assert.equal(resNew.state.records["beat-drop"].tracks["neon-pulse"]?.bestScore, 29100);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

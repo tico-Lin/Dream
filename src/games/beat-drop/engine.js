@@ -202,6 +202,9 @@ export class BeatDropEngine {
     this.score += GRADE_SCORE[grade] * this.multiplier;
 
     if (bestNote.type === "hold") {
+      if (this.activeHold && this.activeHold !== bestNote) {
+        this.activeHold.holding = false;
+      }
       bestNote.holding = true;
       this.activeHold = bestNote;
     }
