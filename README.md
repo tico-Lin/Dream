@@ -26,6 +26,14 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.27.0
+- **《極速霓虹衝刺》單手觸控防誤切、多指防搶奪與失焦歸位（`src/games/neon-drift/index.js`）**：
+  - 修正垂直滑動誤觸換道（`onPointerUp`）：手指垂直滑動達 `SWIPE_THRESHOLD` 但未觸發水平換道時，不再被誤判為左右點按而把飛船硬切撞牆；同步加入零寬度 `canvasRect` 防呆。
+  - 補齊多指 `pointerdown` 防搶奪守衛（`if (... || pointerDown) return`），防止單手握持時掌緣或第二指覆蓋 `activePointerId` 與滑動起點。
+  - 補掛 `canvas` `lostpointercapture` 與 `window blur` 拖曳歸位（null-safe `onPointerCancel`），並於 `destroy()` 成對卸載，徹底消除系統手勢或彈窗中斷後的觸控狀態殘留。
+- **自動化驗證升級至 139 套（`scripts/verify-dream2.mjs`）**：新增 Tests 138–139 無頭實機掛載行為測試（驗證 `neon-drift` 垂直滑動不誤切車道、右鍵忽略、多指防搶奪、`lostpointercapture`／`window blur` 復原、`destroy()` 清理與 v2.27.0 版本同步）。
+- **離線快取更新**：`package.json` 升級至 `2.27.0`，`sw.js` 快取命名空間更新為 `dream-arcade-v2.27.0`。
+
 ### v2.26.0
 - **《星際合成彈珠》窄螢幕安全區對齊與單手多指防護（`src/games/orbit-merge/index.js`）**：
   - 將 `viewW < 500` 直屏 `topPad` 由固定 `78px` 升級為 `116px`，使 `360×640` 螢幕上落球線（`DROP_Y`）完整落在右側 `#stageQuickControls` 靜音／護眼膠囊（`y ≤ 162px`）下方，徹底消除貼右牆拖曳落球時的誤觸重疊。

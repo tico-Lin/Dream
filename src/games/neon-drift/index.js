@@ -435,7 +435,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   function onPointerDown(e) {
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
-    if (engine.finished || engine.paused || performance.now() < resumeGuardUntilMs) return;
+    if (engine.finished || engine.paused || pointerDown || performance.now() < resumeGuardUntilMs) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     unlockAndSyncAudio();
@@ -466,16 +466,25 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     pointerDown = false;
     activePointerId = null;
     if (!swipeTriggered && !engine.finished && !engine.paused) {
-      const relX = e.clientX - canvasRect.left;
-      engine.moveLane(relX < canvasRect.width * 0.5 ? -1 : 1);
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      // Ignore vertical thumb drags >= SWIPE_THRESHOLD and zero-width rects so they never misfire as lane taps
+      if (Math.abs(dy) < SWIPE_THRESHOLD && Math.abs(dx) < SWIPE_THRESHOLD && canvasRect && canvasRect.width > 0) {
+        const relX = e.clientX - canvasRect.left;
+        engine.moveLane(relX < canvasRect.width * 0.5 ? -1 : 1);
+      }
     }
   }
 
   function onPointerCancel(e) {
-    if (!pointerDown || e.pointerId !== activePointerId) return;
+    if (!pointerDown || (e && e.pointerId !== activePointerId)) return;
     pointerDown = false;
     activePointerId = null;
     swipeTriggered = false;
+  }
+
+  function onWindowBlur() {
+    onPointerCancel(null);
   }
 
   function onKeyDown(e) {
@@ -505,9 +514,11 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   }
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  canvas.addEventListener("lostpointercapture", onPointerCancel);
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown);
 
   backBtn.addEventListener("click", (e) => {
@@ -817,9 +828,11 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     window.removeEventListener("resize", resize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("lostpointercapture", onPointerCancel);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("keydown", onKeyDown);
     container.innerHTML = "";
   };
