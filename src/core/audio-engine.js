@@ -2,7 +2,9 @@
  * Dream 2.0 — Pre-Baked Multi-Track Procedural Synth & Drum Engine
  * Zero external audio files. Synthesizes punchy TR-808 kick, layered snare/clap,
  * metallic hi-hats, warm synth bass, chord stabs, FM lead voices, and celebratory
- * new-best fanfares directly into Web Audio buffers + DynamicsCompressor master bus.
+ * new-best fanfares directly into Web Audio buffers + DynamicsCompressor master bus,
+ * with eye/ear-care low-pass warmth, iOS interrupted recovery, zero-click ramps,
+ * high-register FM softening, and zero-GC polyphony voice management.
  */
 
 export function midiToFreq(midi) {
@@ -12,21 +14,63 @@ export function midiToFreq(midi) {
 const PENTATONIC_OFFSETS = [0, 2, 4, 7, 9, 12, 14, 16];
 const FANFARE_ARP = [60, 64, 67, 71, 74];
 const FANFARE_CHORD = [60, 64, 67, 71];
+const MAX_ACTIVE_VOICES = 28;
+const COMFORT_FILTER_HZ = 4200;
+const VIVID_FILTER_HZ = 20000;
+
+function isWakeableState(state) {
+  return state === "suspended" || state === "interrupted";
+}
 
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
+    this.comfortFilter = null;
     this.compressor = null;
     this.muted = false;
     this.comfortMode = false;
     this.buffers = null;
     this._lastFanfareCtxTime = -Infinity;
     this._fanfareCooldownSec = 0.6;
+    this._voiceEnds = new Float64Array(MAX_ACTIVE_VOICES);
   }
 
   _targetMasterGain() {
     return this.comfortMode ? 0.66 : 0.85;
+  }
+
+  _targetFilterFreq() {
+    return this.comfortMode ? COMFORT_FILTER_HZ : VIVID_FILTER_HZ;
+  }
+
+  _acquireVoice(now, endTime) {
+    const ends = this._voiceEnds;
+    for (let i = 0; i < ends.length; i++) {
+      const end = ends[i];
+      if (end <= now || end - now > 10) {
+        ends[i] = endTime;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _bindDisconnect(triggerNode, nodes) {
+    if (!triggerNode) return;
+    triggerNode.onended = () => {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n && typeof n.disconnect === "function") {
+          try {
+            n.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        }
+      }
+      triggerNode.onended = null;
+    };
   }
 
   unlock() {
@@ -46,13 +90,24 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this._targetMasterGain();
 
-      this.compressor.connect(this.masterGain);
+      if (typeof this.ctx.createBiquadFilter === "function") {
+        this.comfortFilter = this.ctx.createBiquadFilter();
+        this.comfortFilter.type = "lowpass";
+        this.comfortFilter.Q.value = 0.7;
+        this.comfortFilter.frequency.value = this._targetFilterFreq();
+        this.compressor.connect(this.comfortFilter);
+        this.comfortFilter.connect(this.masterGain);
+      } else {
+        this.compressor.connect(this.masterGain);
+      }
+
       this.masterGain.connect(this.ctx.destination);
       this.buffers = this._bakeDrumBuffers(this.ctx);
     }
 
-    if (this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+    if (isWakeableState(this.ctx.state)) {
+      if (this.muted) this._hardZeroMasterGain();
+      Promise.resolve(this.ctx.resume()).catch(() => {});
     }
     return true;
   }
@@ -81,7 +136,7 @@ export class AudioEngine {
   }
 
   resume() {
-    if (!this.ctx || this.ctx.state !== "suspended") return false;
+    if (!this.ctx || !isWakeableState(this.ctx.state)) return false;
     if (this.muted) {
       this._hardZeroMasterGain();
     }
@@ -107,6 +162,13 @@ export class AudioEngine {
     this.comfortMode = Boolean(enabled);
     if (this.masterGain && this.ctx && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this._targetMasterGain(), this.ctx.currentTime, 0.02);
+    }
+    if (this.comfortFilter && this.ctx && this.comfortFilter.frequency) {
+      if (typeof this.comfortFilter.frequency.setTargetAtTime === "function") {
+        this.comfortFilter.frequency.setTargetAtTime(this._targetFilterFreq(), this.ctx.currentTime, 0.025);
+      } else {
+        this.comfortFilter.frequency.value = this._targetFilterFreq();
+      }
     }
   }
 
@@ -177,14 +239,26 @@ export class AudioEngine {
   }
 
   _playBuffer(buf, time, gain = 0.7) {
-    if (!this.ctx || !buf || this.muted || typeof time !== "number" || !Number.isFinite(time)) return false;
+    if (
+      !this.ctx ||
+      this.ctx.state === "closed" ||
+      !buf ||
+      this.muted ||
+      typeof time !== "number" ||
+      !Number.isFinite(time)
+    ) {
+      return false;
+    }
     const t = this._safeTime(time);
+    const dur = Number.isFinite(buf.duration) && buf.duration > 0 ? buf.duration : 0.36;
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur)) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gain, t);
     src.connect(g);
     g.connect(this.compressor);
+    this._bindDisconnect(src, [src, g]);
     src.start(t);
     return true;
   }
@@ -204,6 +278,7 @@ export class AudioEngine {
   playBass(time, midi, dur = 0.22, gain = 0.34) {
     if (
       !this.ctx ||
+      this.ctx.state === "closed" ||
       this.muted ||
       typeof time !== "number" ||
       !Number.isFinite(time) ||
@@ -217,6 +292,7 @@ export class AudioEngine {
       return false;
     }
     const t = this._safeTime(time);
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.05)) return false;
     const freq = midiToFreq(midi);
     const osc = this.ctx.createOscillator();
     osc.type = "sawtooth";
@@ -241,6 +317,7 @@ export class AudioEngine {
     sub.connect(filter);
     filter.connect(g);
     g.connect(this.compressor);
+    this._bindDisconnect(osc, [osc, sub, filter, g]);
 
     osc.start(t);
     sub.start(t);
@@ -252,6 +329,7 @@ export class AudioEngine {
   playChord(time, midis, dur = 0.45, gain = 0.16) {
     if (
       !this.ctx ||
+      this.ctx.state === "closed" ||
       this.muted ||
       typeof time !== "number" ||
       !Number.isFinite(time) ||
@@ -263,6 +341,7 @@ export class AudioEngine {
       return false;
     }
     const t = this._safeTime(time);
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.04)) return false;
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.setValueAtTime(2200, t);
@@ -277,6 +356,8 @@ export class AudioEngine {
     filter.connect(g);
     g.connect(this.compressor);
 
+    const nodes = [filter, g];
+    let lastOsc = null;
     let scheduled = 0;
     for (let i = 0; i < midis.length; i++) {
       const m = midis[i];
@@ -288,7 +369,12 @@ export class AudioEngine {
       osc.connect(filter);
       osc.start(t);
       osc.stop(t + dur + 0.04);
+      nodes.push(osc);
+      lastOsc = osc;
       scheduled += 1;
+    }
+    if (lastOsc) {
+      this._bindDisconnect(lastOsc, nodes);
     }
     return scheduled > 0;
   }
@@ -296,6 +382,7 @@ export class AudioEngine {
   playLead(time, midi, dur = 0.18, gain = 0.2) {
     if (
       !this.ctx ||
+      this.ctx.state === "closed" ||
       this.muted ||
       typeof time !== "number" ||
       !Number.isFinite(time) ||
@@ -309,17 +396,19 @@ export class AudioEngine {
       return false;
     }
     const t = this._safeTime(time);
+    if (!this._acquireVoice(this.ctx.currentTime, t + dur + 0.06)) return false;
     const freq = midiToFreq(midi);
     const osc = this.ctx.createOscillator();
     osc.type = "triangle";
     osc.frequency.setValueAtTime(freq, t);
 
-    // Subtle FM harmonic shimmer
+    // Subtle FM harmonic shimmer (tamed above 900 Hz to avoid 4-6 kHz ear fatigue)
     const mod = this.ctx.createOscillator();
     mod.type = "sine";
     mod.frequency.setValueAtTime(freq * 2, t);
     const modGain = this.ctx.createGain();
-    const modDepth = this.comfortMode ? freq * 0.22 : freq * 0.45;
+    const hiTame = freq > 900 ? Math.max(0.25, 900 / freq) : 1;
+    const modDepth = (this.comfortMode ? freq * 0.22 : freq * 0.45) * hiTame;
     modGain.gain.setValueAtTime(modDepth, t);
     modGain.gain.exponentialRampToValueAtTime(1, t + dur * 0.7);
     mod.connect(modGain);
@@ -332,6 +421,7 @@ export class AudioEngine {
 
     osc.connect(g);
     g.connect(this.compressor);
+    this._bindDisconnect(osc, [osc, mod, modGain, g]);
 
     osc.start(t);
     mod.start(t);
@@ -341,7 +431,7 @@ export class AudioEngine {
   }
 
   playNewBestFanfare() {
-    if (!this.ctx || this.muted) return false;
+    if (!this.ctx || this.ctx.state === "closed" || this.muted) return false;
     const now = this.ctx.currentTime;
     const elapsed = now - this._lastFanfareCtxTime;
     if (elapsed >= 0 && elapsed < this._fanfareCooldownSec) return false;
@@ -357,19 +447,22 @@ export class AudioEngine {
   }
 
   playHitFeedback(grade, combo = 0, rootMidi = 60) {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.ctx.state === "closed" || this.muted) return;
     const now = this.ctx.currentTime;
     if (grade === "MISS") {
+      if (!this._acquireVoice(now, now + 0.14)) return;
       const osc = this.ctx.createOscillator();
       osc.type = "triangle";
       osc.frequency.setValueAtTime(140, now);
       osc.frequency.exponentialRampToValueAtTime(82, now + 0.11);
       const g = this.ctx.createGain();
       const missGain = this.comfortMode ? 0.1 : 0.16;
-      g.gain.setValueAtTime(missGain, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(missGain, now + 0.004);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       osc.connect(g);
       g.connect(this.compressor);
+      this._bindDisconnect(osc, [osc, g]);
       osc.start(now);
       osc.stop(now + 0.14);
       return;
@@ -382,18 +475,21 @@ export class AudioEngine {
   }
 
   playUiClick(pitch = 680) {
-    if (!this.ctx || this.muted || !Number.isFinite(pitch) || pitch <= 0) return;
+    if (!this.ctx || this.ctx.state === "closed" || this.muted || !Number.isFinite(pitch) || pitch <= 0) return;
     const now = this.ctx.currentTime;
+    if (!this._acquireVoice(now, now + 0.075)) return;
     const osc = this.ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.setValueAtTime(pitch, now);
     osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, now + 0.055);
     const g = this.ctx.createGain();
     const clickGain = this.comfortMode ? 0.08 : 0.12;
-    g.gain.setValueAtTime(clickGain, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(clickGain, now + 0.004);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(g);
     g.connect(this.compressor);
+    this._bindDisconnect(osc, [osc, g]);
     osc.start(now);
     osc.stop(now + 0.075);
   }

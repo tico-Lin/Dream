@@ -260,12 +260,12 @@ function toggleMute() {
 
 function toggleComfort() {
   audio.unlock();
-  audio.playUiClick(620);
   appState.settings = updateSettings({
     comfortMode: !appState.settings.comfortMode,
     comfortInitialized: true,
   });
   syncSettingsUI();
+  audio.playUiClick(620);
 }
 
 function closeSaveModal() {

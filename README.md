@@ -26,6 +26,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.21.0 (Core AudioEngine All-Ages Polish: Ear-Care Low-Pass, iOS Interrupted Recovery, Zero-Click Ramps & Polyphony Guard)
+- **iOS Safari / WKWebView `interrupted` 音訊死鎖修復（`src/core/audio-engine.js`）**：`unlock()` 與 `resume()` 同步識別 `"suspended"` 與 `"interrupted"` 狀態並在靜音下先執行零爆音硬歸零，徹底解決行動端來電、藍牙耳機切換或切回前景後靜音卡死與《節拍重擊》時鐘停擺問題。
+- **護眼同步升級為「護眼＋護耳」溫暖低通濾波（`src/core/audio-engine.js` / `src/hub/app.js`）**：於壓縮器與主增益之間串入常駐低通濾波器（一般模式 `20000 Hz`、護眼模式平滑收斂至 `4200 Hz`），一併柔化全館 6 款卡帶的軍鼓與鈸高頻毛邊；並修正 `toggleComfort()` 呼叫順序，開啟護眼當下的點擊回饋音即刻套用柔和音色。
+- **零起音爆音（DC Click）消除與高音區 FM 刺耳抑振（`src/core/audio-engine.js`）**：為 `playHitFeedback("MISS")` 與 `playUiClick()` 補上 `4ms` 起音斜坡消除耳機切換喀哒聲；`playLead()` 對 `> 900 Hz` 高頻（如《星軌彈射》／《星際合成彈珠》連擊高音）自動衰減 FM 調變深度，消除 4–6 kHz 刺耳金屬聽感且零額外 DSP 節點。
+- **零 GC 28 聲部併發上限與節點自動斷線回收（`src/core/audio-engine.js`）**：預配置 `Float64Array(28)` 追蹤活躍發聲時槽並於 `onended` 自動 `disconnect()` 臨時節點，防止密集 16 分音符與多球連鎖在低階行動裝置破音或殘留音訊節點。
+- **自動化驗證擴充（120 → 124 項）**：新增 Tests 121–124 驗證 `interrupted` 喚醒、護耳低通濾波與 `toggleComfort()` 順序、零爆音 4ms 斜坡與高音區 FM 衰減、28 聲部上限回收與 `onended` 斷線清理，以及 `v2.21.0` 版本同步。
+
 ### v2.20.0 (6/6 Cartridge Comfort Ring, Dialog A11y & Metadata Parity Closeout)
 - **全館 6/6 卡帶護眼震波環全面對齊（`beat-drop` / `echo-pulse` / `neon-drift`）**：補齊剩餘三款卡帶共 7 處 `feel.spawnRing(..., comfort)` 護眼傳參（`beat-drop` 3 處、`echo-pulse` 2 處、`neon-drift` 2 處），開啟 `comfortMode` 時全館所有擴散光環皆自動柔化線寬。
 - **全館 6/6 卡帶對話框無障礙與鍵盤焦點封口（`beat-drop` / `echo-pulse` / `neon-drift`）**：為剩餘三款卡帶遮罩補齊 `role="dialog"` 與 `aria-modal="true"`；補上 `neon-drift` 暫停（`#ndResumeBtn`）與三款卡帶結算按鈕（`#bdPlayAgain`、`#epPlayAgain`、`#ndPlayAgain`）自動聚焦（`{ preventScroll: true }`），並修復 `beat-drop` 鍵盤切換曲目重繪後焦點掉回 `body` 的斷裂問題。

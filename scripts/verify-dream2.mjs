@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.20.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.21.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.20.0");
-  assert.ok(sw.includes("dream-arcade-v2.20.0"));
+  assert.equal(pkg.version, "2.21.0");
+  assert.ok(sw.includes("dream-arcade-v2.21.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2592,7 +2592,7 @@ test("103. AudioEngine softens MISS/UI click in comfortMode, guards invalid pitc
       return {
         gain: {
           setValueAtTime(v) { lastGainStart = v; },
-          linearRampToValueAtTime() {},
+          linearRampToValueAtTime(v) { lastGainStart = v; },
           exponentialRampToValueAtTime() {},
         },
         connect() {},
@@ -2895,14 +2895,188 @@ test("119. Static audit: all 6 cartridges pass saved/result metadata to onScoreS
   }
 });
 
-// 120. v2.20.0 release version alignment
-test("120. v2.20.0 version sync across package.json, sw.js, and README.md", () => {
+// 120. v2.20.0 README changelog preservation
+test("120. README preserves v2.20.0 changelog entry", () => {
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.20.0"));
+});
+
+// 121. v2.21.0 AudioEngine iOS interrupted recovery & comfort low-pass filter
+test("121. AudioEngine wakes from iOS interrupted state and smoothly shifts comfort low-pass filter", () => {
+  const eng = new AudioEngine();
+  let resumedCount = 0;
+  let lastFilterHz = 20000;
+  let lastGainTarget = 0.85;
+  let hardZeroed = false;
+  eng.ctx = {
+    currentTime: 3.0,
+    state: "interrupted",
+    resume() {
+      resumedCount += 1;
+      this.state = "running";
+      return Promise.resolve();
+    },
+  };
+  eng.masterGain = {
+    gain: {
+      value: 0.85,
+      cancelScheduledValues() {},
+      setValueAtTime(v) {
+        this.value = v;
+        if (v === 0) hardZeroed = true;
+      },
+      setTargetAtTime(v) {
+        lastGainTarget = v;
+        this.value = v;
+      },
+    },
+  };
+  eng.comfortFilter = {
+    frequency: {
+      value: 20000,
+      setTargetAtTime(v) {
+        lastFilterHz = v;
+        this.value = v;
+      },
+    },
+  };
+
+  // Muted resume from iOS "interrupted" must wake clock and hard-zero gain
+  eng.muted = true;
+  assert.equal(eng.resume(), true, "resume() must wake iOS interrupted AudioContext");
+  assert.equal(resumedCount, 1);
+  assert.equal(hardZeroed, true, "muted resume from interrupted must hard-zero masterGain");
+
+  // Comfort mode shifts low-pass filter to 4200 Hz and restores 20000 Hz when off
+  eng.muted = false;
+  eng.setComfortMode(true);
+  assert.equal(lastFilterHz, 4200, "comfortMode must lower master low-pass filter to 4200 Hz");
+  assert.ok(Math.abs(lastGainTarget - 0.66) < 1e-6);
+  eng.setComfortMode(false);
+  assert.equal(lastFilterHz, 20000, "vivid mode must restore master low-pass filter to 20000 Hz");
+
+  // Hub toggleComfort() must updateSettings + syncSettingsUI before playUiClick
+  const appSrc = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  const fnMatch = appSrc.match(/function toggleComfort\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, "toggleComfort() must exist in src/hub/app.js");
+  assert.ok(
+    fnMatch[0].indexOf("syncSettingsUI()") < fnMatch[0].indexOf("playUiClick("),
+    "toggleComfort() must sync comfortMode before playing click audio"
+  );
+});
+
+// 122. v2.21.0 AudioEngine zero-click attack ramps & high-register FM softening
+test("122. AudioEngine uses 4ms zero-click attack ramps on MISS/UI click and tames high-register FM depth", () => {
+  const eng = new AudioEngine();
+  const gainStarts = [];
+  const gainRamps = [];
+  const mockCtx = {
+    currentTime: 2.0,
+    state: "running",
+    createOscillator() {
+      return {
+        type: "sine",
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        disconnect() {},
+        start() {},
+        stop() {},
+      };
+    },
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime(v) { gainStarts.push(v); },
+          linearRampToValueAtTime(v) { gainRamps.push(v); },
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+        disconnect() {},
+      };
+    },
+  };
+  eng.ctx = mockCtx;
+  eng.compressor = {};
+
+  eng.playUiClick(680);
+  assert.equal(gainStarts[0], 0.001, "playUiClick must start at 0.001 for click-free attack");
+  assert.equal(gainRamps[0], 0.12, "playUiClick vivid ramp peak should be 0.12");
+
+  gainStarts.length = 0;
+  gainRamps.length = 0;
+  eng.playHitFeedback("MISS");
+  assert.equal(gainStarts[0], 0.001, "MISS feedback must start at 0.001 for click-free attack");
+  assert.equal(gainRamps[0], 0.16, "MISS vivid ramp peak should be 0.16");
+
+  // High-register MIDI 96 (~2093 Hz) FM depth must be strictly lower than raw freq * 0.45
+  gainStarts.length = 0;
+  const hiFreq = midiToFreq(96);
+  assert.equal(eng.playLead(2.0, 96, 0.15, 0.2), true);
+  const expectedTamed = hiFreq * 0.45 * Math.max(0.25, 900 / hiFreq);
+  assert.ok(
+    gainStarts.some((v) => Math.abs(v - expectedTamed) < 1e-6),
+    "MIDI 96 FM modDepth must be tamed by 900/freq factor"
+  );
+  assert.ok(expectedTamed < hiFreq * 0.25, "High-register FM depth should be strongly attenuated");
+});
+
+// 123. v2.21.0 AudioEngine 28-voice polyphony cap, slot reclamation & onended node disconnect
+test("123. AudioEngine enforces 28-voice polyphony cap, reclaims expired slots, and disconnects onended", () => {
+  const eng = new AudioEngine();
+  let disconnects = 0;
+  const createdOscs = [];
+  const mockCtx = {
+    currentTime: 1.0,
+    state: "running",
+    createOscillator() {
+      const node = {
+        type: "sine",
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        disconnect() { disconnects += 1; },
+        start() {},
+        stop() {},
+        onended: null,
+      };
+      createdOscs.push(node);
+      return node;
+    },
+    createGain() {
+      return {
+        gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        disconnect() { disconnects += 1; },
+      };
+    },
+  };
+  eng.ctx = mockCtx;
+  eng.compressor = {};
+
+  // Fill all 28 voice slots at t=1.0
+  let accepted = 0;
+  for (let i = 0; i < 32; i++) {
+    if (eng.playLead(1.0, 60 + (i % 12), 0.2, 0.15)) accepted += 1;
+  }
+  assert.equal(accepted, 28, "Polyphony cap must allow 28 concurrent voices and drop overflow");
+
+  // Trigger onended on first primary oscillator -> disconnects osc, mod, modGain, g (4 nodes)
+  assert.equal(typeof createdOscs[0].onended, "function", "Primary oscillator must bind onended cleanup");
+  createdOscs[0].onended();
+  assert.equal(disconnects, 4, "onended must disconnect all 4 nodes of playLead voice");
+
+  // Advance clock past voice end (1.0 + 0.2 + 0.06 = 1.26) -> slots reclaim automatically
+  mockCtx.currentTime = 1.5;
+  assert.equal(eng.playLead(1.5, 72, 0.15, 0.15), true, "Expired voice slots must reclaim automatically");
+});
+
+// 124. v2.21.0 release version alignment
+test("124. v2.21.0 version sync across package.json, sw.js, and README.md", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.20.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.20.0";'));
-  assert.ok(readme.includes("### v2.20.0"));
+  assert.equal(pkg.version, "2.21.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.21.0";'));
+  assert.ok(readme.includes("### v2.21.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
