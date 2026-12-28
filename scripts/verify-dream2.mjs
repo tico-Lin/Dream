@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.14.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.15.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
  * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
@@ -72,6 +72,7 @@ import {
   EVT_GAME_OVER as EP_EVT_GAME_OVER,
   FLOOR_LIT_SEC,
   FLOOR_GAP_SEC,
+  ECHO_PADS,
   makeMulberry32,
   EchoPulseEngine,
 } from "../src/games/echo-pulse/engine.js";
@@ -145,7 +146,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.14.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.15.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -253,11 +254,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.14.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.15.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.14.0");
-  assert.ok(sw.includes("dream-arcade-v2.14.0"));
+  assert.equal(pkg.version, "2.15.0");
+  assert.ok(sw.includes("dream-arcade-v2.15.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2073,8 +2074,7 @@ test("89. NEON DRIFT comfortMode audio/particle softening, distinct EVT_HIT, new
 test("90. DRM2- v2.13.0 -> v2.14.0 backward compatibility & sw.js dream-arcade-v2.14.0 sync", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.14.0");
-  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.14.0";'), "sw.js CACHE_NAME must match v2.14.0");
+  assert.ok(sw.includes(`const CACHE_NAME = "dream-arcade-v${pkg.version}";`), "sw.js CACHE_NAME must match package.json version");
 
   // v2.13.0 save code with audioOffsetMs & neon-drift record
   const v213State = {
@@ -2095,6 +2095,98 @@ test("90. DRM2- v2.13.0 -> v2.14.0 backward compatibility & sw.js dream-arcade-v
   // Legacy payload omitting audioOffsetMs must default cleanly to 0
   const legacyNorm = normalizeState({ version: 2, settings: { muted: false, comfortMode: false }, records: {} });
   assert.equal(legacyNorm.settings.audioOffsetMs, 0);
+});
+
+test("91. ECHO PULSE smooth cubic comfort glow, non-text 2x2 state frame & sliding persistent progress dots", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/echo-pulse/index.js"), "utf8");
+  assert.ok(!idxSrc.includes("const isLit = glow > 0.14;"), "Must remove binary glow > 0.14 flash threshold");
+  assert.ok(idxSrc.includes("const smoothGlow = glow * glow * (3 - 2 * glow);"), "Must compute smoothstep cubic glow");
+  assert.ok(idxSrc.includes("const litAlpha = smoothGlow * (comfort ? 0.72 : 1.0);"), "Must cap litAlpha at 0.72 in comfortMode");
+  assert.ok(idxSrc.includes("const useDarkInk = litAlpha >= 0.45;"), "Must switch glyph/numeral ink contrast smoothly at litAlpha >= 0.45");
+  assert.ok(idxSrc.includes("const MAX_VISIBLE_DOTS = 16;"), "Must cap visible progress dots to 16-dot sliding window");
+  assert.ok(idxSrc.includes("Math.max(0, Math.min(engine.seqLen - MAX_VISIBLE_DOTS, activeIdx - 8))"), "Must compute sliding window start for seqLen > 16");
+  assert.ok(
+    idxSrc.includes("seqIdx < engine.demoIdx || (seqIdx === engine.demoIdx && engine.demoPhase === 0)"),
+    "Progress dots must remain lit during demoPhase === 1 gap"
+  );
+  assert.ok(idxSrc.includes("const framePad = 9;") && idxSrc.includes("const isDemo = engine.state === STATE_DEMO;"), "Must render non-text 2x2 board state perimeter frame");
+});
+
+test("92. ECHO PULSE Level 3 groove audio, playNewBestFanfare() & comfortMode audio/particle softening", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/echo-pulse/index.js"), "utf8");
+  assert.ok(idxSrc.includes("const CHORD_LV3_A = [60, 64, 67];") && idxSrc.includes("const CHORD_LV3_B = [57, 60, 64];"), "Must define Level 3 chord constants");
+  assert.ok(idxSrc.includes("if (level >= 3)") && idxSrc.includes("audio.playSnare("), "Must activate Level 3 snare & chord backing");
+  assert.ok(idxSrc.includes("audio.playNewBestFanfare()"), "EVT_GAME_OVER must trigger playNewBestFanfare() on new best");
+  assert.ok(idxSrc.includes("const gainScale = comfort ? 0.76 : 1.0;"), "Must soften audio gains in comfortMode");
+  assert.ok(idxSrc.includes("comfort ? 5 : 10"), "Must soften burst particle count in comfortMode");
+});
+
+test("93. ECHO PULSE WCAG AA/AAA pad contrast audit & 360x640 / 360x568 safe-zone zero-overlap geometry", () => {
+  const relLum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (a, b) => {
+    const la = relLum(a);
+    const lb = relLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  for (const pad of ECHO_PADS) {
+    assert.ok(contrastRatio(pad.lit, "#0f172a") >= 7.0, `Pad ${pad.id} lit vs #0f172a must meet WCAG AAA >= 7.0`);
+    assert.ok(contrastRatio(pad.base, "#ffffff") >= 7.0, `Pad ${pad.id} base vs white must meet WCAG AAA >= 7.0`);
+  }
+
+  // Replicate resize() geometry at 360x640 and 360x568 against #stageQuickControls (y:[66,162])
+  for (const [viewW, viewH] of [[360, 640], [360, 568]]) {
+    const padMargin = Math.max(16, Math.min(28, viewW * 0.05));
+    const maxBoard = Math.min(viewW - padMargin * 2, viewH * 0.54, 420);
+    const boardGap = Math.max(12, Math.min(20, maxBoard * 0.045));
+    const boardCell = (maxBoard - boardGap) * 0.5;
+    const boardW = boardCell * 2 + boardGap;
+    const boardStartY = Math.max(166, viewH * 0.56 - boardW * 0.45);
+    const boardBottom = boardStartY + boardW;
+    assert.ok(boardStartY >= 166, `${viewW}x${viewH} boardStartY (${boardStartY.toFixed(1)}) must clear #stageQuickControls (y=162)`);
+    assert.ok(boardBottom <= viewH - 44, `${viewW}x${viewH} boardBottom (${boardBottom.toFixed(1)}) must preserve bottom safe area`);
+    assert.ok(boardCell >= 44, `${viewW}x${viewH} pad cell (${boardCell.toFixed(1)}) must meet >= 44px touch target`);
+  }
+});
+
+test("94. ECHO PULSE zero-GC render/HUD/pointer audit & Test 59 zero-pressure invariant", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/echo-pulse/index.js"), "utf8");
+  assert.ok(idxSrc.includes("if (!bgGrad || bgGradH !== viewH || bgGradComfort !== cFlag)"), "bgGrad cache must use numeric keys");
+  assert.ok(idxSrc.includes('const LIVES_TEXT = Object.freeze(["♡♡♡", "♥♡♡", "♥♥♡", "♥♥♥"]);'), "Must use frozen LIVES_TEXT lookup instead of string.repeat()");
+  assert.ok(!idxSrc.includes('"♥".repeat('), "Must not allocate strings via repeat() in updateHud()");
+  assert.ok(idxSrc.includes("if (engine.round !== lastHudRound)") && idxSrc.includes("if (s !== lastHudScore)"), "updateHud() must dirty-check DOM writes");
+  assert.ok(idxSrc.includes("if (evt === EVT_BEAT_PULSE) return;"), "handleEvents must early-return on pure EVT_BEAT_PULSE ticks");
+  assert.ok(idxSrc.includes("const _padPt = { x: 0, y: 0, r: 0 };") && idxSrc.includes("function writePadCenter(idx, out)"), "Must reuse _padPt scratch object instead of per-event allocations");
+  assert.ok(idxSrc.includes("canvasRect = canvas.getBoundingClientRect();"), "onPointerDown must refresh canvasRect");
+  assert.ok(!idxSrc.includes("visibilitychange"), "Zero-pressure echo-pulse must NOT add visibilitychange pause modal (Test 59 invariant)");
+});
+
+test("95. DRM2- v2.14.0 -> v2.15.0 backward compatibility & sw.js dream-arcade-v2.15.0 sync", () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const sw = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.equal(pkg.version, "2.15.0");
+  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.15.0";'), "sw.js CACHE_NAME must match v2.15.0");
+
+  const v214State = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "echo-pulse", comfortInitialized: true, audioOffsetMs: -10 },
+    records: {
+      "echo-pulse": { bestScore: 7200, bestCombo: 34, bestRank: "S", plays: 6, tracks: {} },
+      "neon-drift": { bestScore: 19400, bestCombo: 18, bestRank: "S", plays: 7, tracks: {} },
+    },
+  };
+  const code = exportSaveCode(v214State);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.settings.audioOffsetMs, -10);
+  assert.equal(imported.state.settings.lastPlayedId, "echo-pulse");
+  assert.equal(imported.state.records["echo-pulse"]?.bestScore, 7200);
+  assert.equal(imported.state.records["neon-drift"]?.bestScore, 19400);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

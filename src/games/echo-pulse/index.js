@@ -2,7 +2,8 @@
  * Dream 2.0 — ECHO PULSE Cartridge (All-Ages Musical Memory Matrix)
  * Zero external dependencies, 2x2 giant thumb-friendly pads,
  * quadruple-coded (color + geometric glyph + numeral + pentatonic pitch),
- * dynamic groove backing via AudioEngine, 3-heart forgiveness, and clean teardown.
+ * smooth continuous glow with true comfortMode softening, non-text state frame,
+ * 3-stage dynamic groove backing + new-best fanfare, zero-GC rendering, and clean teardown.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -27,6 +28,12 @@ import {
 } from "./engine.js";
 
 const BASS_LINE = [48, 48, 53, 53, 55, 55, 52, 52]; // C3 - F3 - G3 - E3
+const CHORD_LV3_A = [60, 64, 67]; // Cmaj
+const CHORD_LV3_B = [57, 60, 64]; // Am
+const CHORD_CLEAR = [60, 64, 67, 71]; // Cmaj7
+const CHORD_OVER = [60, 64, 67];
+const LIVES_TEXT = Object.freeze(["♡♡♡", "♥♡♡", "♥♥♡", "♥♥♥"]);
+const MAX_VISIBLE_DOTS = 16;
 
 export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -70,12 +77,23 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   let destroyed = false;
   let resultShown = false;
 
+  // HUD dirty-check cache (eliminates redundant DOM writes & string allocs)
+  let lastHudScore = -1;
+  let lastHudRound = -1;
+  let lastHudLives = -1;
+
   // Cached layout (updated only on resize)
   let viewW = 360;
   let viewH = 640;
   let dpr = 1;
   let canvasRect = { left: 0, top: 0, width: 360, height: 640 };
   const padRects = new Float32Array(PAD_COUNT * 4); // [x, y, w, h] * 4
+  let boardX = 20;
+  let boardY = 180;
+  let boardSize = 320;
+
+  // Reusable zero-GC scratch center point
+  const _padPt = { x: 0, y: 0, r: 0 };
 
   // Floating feedback
   let floatText = "";
@@ -91,14 +109,18 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     canvas.height = Math.floor(viewH * dpr);
     canvasRect = canvas.getBoundingClientRect();
 
-    // Giant 2x2 pad grid in comfortable portrait thumb zone
+    // Giant 2x2 pad grid in comfortable portrait thumb zone (clears #stageQuickControls y<=162)
     const padMargin = Math.max(18, Math.min(viewW, viewH) * 0.06);
     const gap = Math.max(12, Math.min(viewW, viewH) * 0.036);
-    const maxBoard = Math.min(viewW - padMargin * 2, viewH * 0.56, 420);
+    const maxBoard = Math.min(viewW - padMargin * 2, viewH * 0.54, 420);
     const cell = Math.max(64, (maxBoard - gap) * 0.5);
     const boardW = cell * 2 + gap;
     const startX = (viewW - boardW) * 0.5;
-    const startY = Math.max(148, viewH * 0.56 - boardW * 0.45);
+    const startY = Math.max(166, viewH * 0.56 - boardW * 0.45);
+
+    boardX = startX;
+    boardY = startY;
+    boardSize = boardW;
 
     for (let i = 0; i < PAD_COUNT; i++) {
       const col = i & 1;
@@ -112,9 +134,20 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   }
 
   function updateHud() {
-    scoreEl.textContent = Math.floor(engine.score).toLocaleString();
-    roundEl.textContent = `第 ${engine.round} 輪`;
-    livesEl.textContent = "♥".repeat(engine.lives) + "♡".repeat(MAX_LIVES - engine.lives);
+    const s = Math.floor(engine.score);
+    if (s !== lastHudScore) {
+      lastHudScore = s;
+      scoreEl.textContent = s.toLocaleString();
+    }
+    if (engine.round !== lastHudRound) {
+      lastHudRound = engine.round;
+      roundEl.textContent = `第 ${engine.round} 輪`;
+    }
+    const lv = Math.max(0, Math.min(MAX_LIVES, engine.lives));
+    if (lv !== lastHudLives) {
+      lastHudLives = lv;
+      livesEl.textContent = LIVES_TEXT[lv];
+    }
   }
 
   function startNewRun() {
@@ -124,6 +157,9 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     resultShown = false;
     floatTimer = 0;
     overlay.classList.add("hidden");
+    lastHudScore = -1;
+    lastHudRound = -1;
+    lastHudLives = -1;
     updateHud();
   }
 
@@ -161,18 +197,18 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     });
   }
 
-  function padCenter(idx) {
+  function writePadCenter(idx, out) {
     const o = idx * 4;
-    return {
-      x: padRects[o] + padRects[o + 2] * 0.5,
-      y: padRects[o + 1] + padRects[o + 3] * 0.5,
-      r: padRects[o + 2] * 0.42,
-    };
+    out.x = padRects[o] + padRects[o + 2] * 0.5;
+    out.y = padRects[o + 1] + padRects[o + 3] * 0.5;
+    out.r = padRects[o + 2] * 0.42;
+    return out;
   }
 
   function handleEvents(evt) {
     if (!evt) return;
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const gainScale = comfort ? 0.76 : 1.0;
     const now = audio.currentTime;
 
     if (evt & EVT_BEAT_PULSE) {
@@ -180,22 +216,29 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       if (audio.ctx && level >= 1) {
         const s = engine.beatStep;
         if ((s & 3) === 0) {
-          audio.playKick(now, 0.28);
+          audio.playKick(now, 0.28 * gainScale);
           feel.triggerBassPump(0.22, comfort);
         }
-        if ((s & 1) === 1) audio.playHat(now, false, 0.09);
+        if ((s & 1) === 1) audio.playHat(now, false, 0.09 * gainScale);
         if (level >= 2 && (s & 1) === 0) {
-          audio.playBass(now, BASS_LINE[(s >> 1) & 7], 0.18, 0.14);
+          audio.playBass(now, BASS_LINE[(s >> 1) & 7], 0.18, 0.14 * gainScale);
+        }
+        if (level >= 3) {
+          if (s === 4 || s === 12) audio.playSnare(now, 0.18 * gainScale);
+          if (s === 0) audio.playChord(now, CHORD_LV3_A, 0.36, 0.08 * gainScale);
+          else if (s === 8) audio.playChord(now, CHORD_LV3_B, 0.36, 0.08 * gainScale);
         }
       }
+      // Pure beat pulse never mutates HUD values
+      if (evt === EVT_BEAT_PULSE) return;
     }
 
     if (evt & EVT_DEMO_PAD) {
       const idx = engine.lastPad;
       if (idx >= 0) {
         const pad = ECHO_PADS[idx];
-        const c = padCenter(idx);
-        if (audio.ctx) audio.playLead(now, pad.midi, 0.24, 0.24);
+        const c = writePadCenter(idx, _padPt);
+        if (audio.ctx) audio.playLead(now, pad.midi, 0.24, 0.24 * gainScale);
         feel.spawnRing(c.x, c.y, c.r * 0.6, c.r * 1.35, pad.lit, 0.34, 3);
       }
     }
@@ -204,16 +247,16 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       const idx = engine.lastPad;
       if (idx >= 0) {
         const pad = ECHO_PADS[idx];
-        const c = padCenter(idx);
-        if (audio.ctx) audio.playLead(now, pad.midi, 0.22, 0.26);
-        feel.spawnBurst(c.x, c.y, 10, pad.lit, 65, 210, 4);
+        const c = writePadCenter(idx, _padPt);
+        if (audio.ctx) audio.playLead(now, pad.midi, 0.22, 0.26 * gainScale);
+        feel.spawnBurst(c.x, c.y, comfort ? 5 : 10, pad.lit, 65, 210, 4);
         feel.spawnRing(c.x, c.y, c.r * 0.5, c.r * 1.45, pad.lit, 0.32, 3.5);
         feel.vibrate(10, comfort);
       }
     }
 
     if (evt & EVT_ROUND_CLEAR) {
-      if (audio.ctx) audio.playChord(now, [60, 64, 67, 71], 0.45, 0.2);
+      if (audio.ctx) audio.playChord(now, CHORD_CLEAR, 0.45, 0.2 * gainScale);
       floatText = `第 ${engine.round} 輪完成！`;
       floatColor = "#4ade80";
       floatTimer = 0.85;
@@ -234,6 +277,13 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       resultShown = true;
       const summary = engine.getSummary();
       const saved = recordGameResult("echo-pulse", summary);
+      if (audio.ctx) {
+        if (saved.isNewBest) {
+          audio.playNewBestFanfare();
+        } else {
+          audio.playChord(now, CHORD_OVER, 0.45, 0.16 * gainScale);
+        }
+      }
       if (onScoreSaved) onScoreSaved();
       showResults(summary, saved.isNewBest);
     }
@@ -261,6 +311,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     audio.unlock();
+    canvasRect = canvas.getBoundingClientRect();
     const idx = hitTestPad(e.clientX, e.clientY);
     if (idx >= 0) {
       handleEvents(engine.pressTile(idx));
@@ -301,9 +352,9 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     startNewRun();
   });
 
-  function drawGlyph(shape, cx, cy, r, isLit) {
+  function drawGlyph(shape, cx, cy, r, useDarkInk) {
     ctx.save();
-    ctx.strokeStyle = isLit ? "#0f172a" : "rgba(255, 255, 255, 0.8)";
+    ctx.strokeStyle = useDarkInk ? "#0f172a" : "rgba(255, 255, 255, 0.85)";
     ctx.lineWidth = Math.max(3, r * 0.14);
     ctx.lineJoin = "round";
     ctx.beginPath();
@@ -330,18 +381,20 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   }
 
   let bgGrad = null;
-  let bgGradKey = "";
+  let bgGradH = 0;
+  let bgGradComfort = -1;
 
   function render() {
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const cFlag = comfort ? 1 : 0;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
-    if (!bgGrad || bgGradKey !== nextBgKey) {
+    if (!bgGrad || bgGradH !== viewH || bgGradComfort !== cFlag) {
       bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
       bgGrad.addColorStop(0, comfort ? "#111622" : "#0b1020");
       bgGrad.addColorStop(1, comfort ? "#182030" : "#12152a");
-      bgGradKey = nextBgKey;
+      bgGradH = viewH;
+      bgGradComfort = cFlag;
     }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
@@ -350,7 +403,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     ctx.translate(feel.shakeX, feel.shakeY);
 
     // Status banner above 2x2 grid (100% readable even when muted)
-    const statusY = Math.max(106, padRects[1] - 46);
+    const statusY = Math.max(106, boardY - 46);
     ctx.textAlign = "center";
     ctx.font = "700 16px system-ui, sans-serif";
     if (engine.state === STATE_DEMO) {
@@ -367,17 +420,23 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       ctx.fillText("差一點！重新示範本輪…", viewW * 0.5, statusY);
     }
 
-    // Sequence progress dots (visual rhythm clarity for mute/deaf/senior players)
-    const dotCount = Math.min(16, engine.seqLen);
+    // Sequence progress dots with 16-dot sliding window & persistent demo progress during gaps
+    const dotCount = Math.min(MAX_VISIBLE_DOTS, engine.seqLen);
+    const activeIdx = engine.state === STATE_INPUT ? engine.inputIdx : engine.demoIdx;
+    const winStart =
+      engine.seqLen > MAX_VISIBLE_DOTS
+        ? Math.max(0, Math.min(engine.seqLen - MAX_VISIBLE_DOTS, activeIdx - 8))
+        : 0;
     const dotGap = 12;
     const dotStartX = viewW * 0.5 - ((dotCount - 1) * dotGap) * 0.5;
     const dotY = statusY + 20;
     for (let d = 0; d < dotCount; d++) {
+      const seqIdx = winStart + d;
       const done =
         engine.state === STATE_INPUT
-          ? d < engine.inputIdx
+          ? seqIdx < engine.inputIdx
           : engine.state === STATE_DEMO
-            ? d <= engine.demoIdx && engine.demoPhase === 0
+            ? seqIdx < engine.demoIdx || (seqIdx === engine.demoIdx && engine.demoPhase === 0)
             : engine.state === STATE_ROUND_CLEAR;
       ctx.fillStyle = done ? "#38bdf8" : "rgba(148, 163, 184, 0.28)";
       ctx.beginPath();
@@ -385,7 +444,35 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       ctx.fill();
     }
 
-    // 2x2 quadruple-coded pads
+    // Non-text 2x2 board state perimeter frame (1-second visual cue: WATCH vs YOUR TURN)
+    ctx.save();
+    const framePad = 9;
+    ctx.beginPath();
+    ctx.roundRect(
+      boardX - framePad,
+      boardY - framePad,
+      boardSize + framePad * 2,
+      boardSize + framePad * 2,
+      24
+    );
+    if (engine.state === STATE_INPUT) {
+      ctx.strokeStyle = comfort ? "rgba(56, 189, 248, 0.55)" : "rgba(56, 189, 248, 0.85)";
+      ctx.lineWidth = comfort ? 2.5 : 3;
+    } else if (engine.state === STATE_ROUND_CLEAR) {
+      ctx.strokeStyle = comfort ? "rgba(74, 222, 128, 0.55)" : "rgba(74, 222, 128, 0.85)";
+      ctx.lineWidth = 3;
+    } else if (engine.state === STATE_MISTAKE) {
+      ctx.strokeStyle = comfort ? "rgba(251, 191, 36, 0.55)" : "rgba(251, 191, 36, 0.85)";
+      ctx.lineWidth = 3;
+    } else {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 2;
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // 2x2 quadruple-coded pads with smooth continuous glow (zero binary flash)
+    const isDemo = engine.state === STATE_DEMO;
     for (let i = 0; i < PAD_COUNT; i++) {
       const pad = ECHO_PADS[i];
       const o = i * 4;
@@ -395,7 +482,9 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       const h = padRects[o + 3];
       const glow = engine.tileGlow[i];
       const sc = engine.tileScale[i];
-      const isLit = glow > 0.14;
+      const smoothGlow = glow * glow * (3 - 2 * glow);
+      const litAlpha = smoothGlow * (comfort ? 0.72 : 1.0);
+      const useDarkInk = litAlpha >= 0.45;
       const isHinted = engine.state === STATE_MISTAKE && engine.expectedPad === i;
 
       const cx = x + w * 0.5;
@@ -404,21 +493,37 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       const dh = h * sc;
       const rx = cx - dw * 0.5;
       const ry = cy - dh * 0.5;
+      const cornerR = Math.min(dw, dh) * 0.18;
 
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(rx, ry, dw, dh, Math.min(dw, dh) * 0.18);
-      ctx.fillStyle = isLit ? pad.lit : pad.base;
+      ctx.roundRect(rx, ry, dw, dh, cornerR);
+      ctx.fillStyle = pad.base;
       ctx.fill();
 
-      ctx.lineWidth = isLit || isHinted ? 4 : 2;
+      if (litAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = litAlpha;
+        ctx.fillStyle = pad.lit;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.lineWidth = litAlpha > 0.15 || isHinted ? 4 : 2;
       ctx.strokeStyle = isHinted ? "#ffffff" : pad.rim;
-      ctx.stroke();
+      if (isDemo && litAlpha <= 0.05 && !isHinted) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.stroke();
+      }
 
-      // Distinct geometric symbol + corner numeral
-      drawGlyph(pad.shape, cx, cy, Math.min(dw, dh) * 0.36, isLit);
+      // Distinct geometric symbol + corner numeral (WCAG AA/AAA contrast in both base & lit states)
+      drawGlyph(pad.shape, cx, cy, Math.min(dw, dh) * 0.36, useDarkInk);
 
-      ctx.fillStyle = isLit ? "rgba(15, 23, 42, 0.85)" : "rgba(255, 255, 255, 0.65)";
+      ctx.fillStyle = useDarkInk ? "#0f172a" : "rgba(255, 255, 255, 0.78)";
       ctx.font = "800 14px system-ui, sans-serif";
       ctx.textAlign = "left";
       ctx.fillText(pad.label, rx + 12, ry + 22);
@@ -434,7 +539,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       ctx.fillStyle = floatColor;
       ctx.font = "800 18px system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(floatText, viewW * 0.5, padRects[1] + padRects[3] * 2 + 44);
+      ctx.fillText(floatText, viewW * 0.5, boardY + boardSize + 36);
       ctx.restore();
     }
 
@@ -447,7 +552,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     lastFrameMs = nowMs;
 
     if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - dt);
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
     const evt = engine.step(dt, comfort);
     handleEvents(evt);
     feel.step(dt, comfort);
