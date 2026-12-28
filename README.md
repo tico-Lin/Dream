@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.26.0
+- **《星際合成彈珠》窄螢幕安全區對齊與單手多指防護（`src/games/orbit-merge/index.js`）**：
+  - 將 `viewW < 500` 直屏 `topPad` 由固定 `78px` 升級為 `116px`，使 `360×640` 螢幕上落球線（`DROP_Y`）完整落在右側 `#stageQuickControls` 靜音／護眼膠囊（`y ≤ 162px`）下方，徹底消除貼右牆拖曳落球時的誤觸重疊。
+  - 補齊多指 `pointerdown` 防搶奪守衛（`if (engine.gameOver || isDragging) return`），避免握持手機時掌緣或第二指誤觸覆蓋 `activePointerId` 導致落點瞬移或提前放球；同步加入 `window blur` 失焦拖曳釋放（並於 `destroy()` 清理）與零寬高 `canvasRect` / `scale` 防護。
+- **自動化驗證升級至 137 套（`scripts/verify-dream2.mjs`）**：新增 Tests 136–137 行為級無頭事件派發測試（實測 `orbit-merge` 多指防搶奪、`lostpointercapture`、`window blur`、右鍵忽略、`destroy()` 清理與 `360×640` `DROP_Y > 162px` 零重疊幾何證明），並同步升級 Service Worker 快取至 `dream-arcade-v2.26.0`。
+
 ### v2.25.0
 - **音訊關鍵聲部優先搶佔與和弦防洩漏（`src/core/audio-engine.js`）**：於 `_acquireVoice(now, endTime, critical)` 加入零 GC 關鍵音效優先權，當 28 聲部滿載時 `playNewBestFanfare()` 與 `playUiClick()` 會自動搶佔最早結束的時槽而不被靜默吃音；`playChord()` 改為先驗證合法 MIDI 音高再申請聲部，杜絕無效參數佔用時槽（全館 6/6 卡帶零改動同步受惠）。
 - **跨裝置 `DRM2-` 存檔碼防毀損歸零保護（`src/core/storage.js`）**：`importSaveCode()` 新增 `records` 與 `settings` 純物件結構檢核（拒絕缺失、`null`、字串或陣列），徹底阻斷殘缺 `DRM2-` 載荷在覆蓋匯入時靜默清空本機最高紀錄或於合併模式誤報成功，同時 100% 向下相容既有合法存檔碼。

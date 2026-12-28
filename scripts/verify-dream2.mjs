@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.25.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.26.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.25.0");
-  assert.ok(sw.includes("dream-arcade-v2.25.0"));
+  assert.equal(pkg.version, "2.26.0");
+  assert.ok(sw.includes("dream-arcade-v2.26.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -3326,9 +3326,192 @@ test("135. DRM2- importSaveCode rejects missing/corrupted records or settings in
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.25.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.25.0";'));
   assert.ok(readme.includes("### v2.25.0"));
+});
+
+// 136. v2.26.0 Behavioral headless multi-touch, lostpointercapture & blur guard on orbit-merge
+await (async () => {
+  const name = "136. orbit-merge blocks multi-touch hijack, ignores right-click & releases on lostpointercapture/blur";
+  try {
+    const { mountOrbitMerge } = await import("../src/games/orbit-merge/index.js");
+
+    function createMockEnv(viewW = 360, viewH = 640) {
+      const winListeners = new Map();
+      const docListeners = new Map();
+      const canvasListeners = new Map();
+      const capturedIds = [];
+
+      const makeEl = (tag) => {
+        const listeners = tag === "canvas" ? canvasListeners : new Map();
+        const classes = new Set();
+        const attrs = new Map();
+        const el = {
+          tagName: tag.toUpperCase(),
+          innerHTML: "",
+          textContent: "",
+          className: "",
+          dataset: {},
+          style: {},
+          width: viewW,
+          height: viewH,
+          classList: {
+            add: (...c) => c.forEach((x) => classes.add(x)),
+            remove: (...c) => c.forEach((x) => classes.delete(x)),
+            toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+            contains: (c) => classes.has(c),
+          },
+          setAttribute: (k, v) => attrs.set(k, String(v)),
+          getAttribute: (k) => attrs.get(k) ?? null,
+          addEventListener: (t, fn) => listeners.set(t, fn),
+          removeEventListener: (t, fn) => { if (listeners.get(t) === fn) listeners.delete(t); },
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: viewW, height: viewH }),
+          setPointerCapture: (id) => { capturedIds.push(id); },
+          focus: () => {},
+          blur: () => {},
+          closest: () => null,
+          appendChild: (c) => c,
+          querySelector: (sel) => {
+            if (sel === "canvas") return canvasEl;
+            if (!elementsById.has(sel)) elementsById.set(sel, makeEl("button"));
+            return elementsById.get(sel);
+          },
+          getContext: () => ({
+            save() {}, restore() {}, scale() {}, translate() {}, rotate() {},
+            clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {},
+            moveTo() {}, lineTo() {}, arc() {}, roundRect() {}, fill() {}, stroke() {},
+            fillText() {}, setLineDash() {}, createLinearGradient: () => ({ addColorStop() {} }),
+            createRadialGradient: () => ({ addColorStop() {} }),
+          }),
+        };
+        return el;
+      };
+
+      const elementsById = new Map();
+      const canvasEl = makeEl("canvas");
+      const container = makeEl("div");
+      container.querySelector = (sel) => {
+        if (sel === "canvas") return canvasEl;
+        if (!elementsById.has(sel)) elementsById.set(sel, makeEl("button"));
+        return elementsById.get(sel);
+      };
+
+      const prevWin = globalThis.window;
+      const prevDoc = globalThis.document;
+      const prevRaf = globalThis.requestAnimationFrame;
+      const prevCaf = globalThis.cancelAnimationFrame;
+
+      globalThis.window = {
+        innerWidth: viewW,
+        innerHeight: viewH,
+        devicePixelRatio: 1,
+        addEventListener: (t, fn) => winListeners.set(t, fn),
+        removeEventListener: (t, fn) => { if (winListeners.get(t) === fn) winListeners.delete(t); },
+      };
+      globalThis.document = {
+        hidden: false,
+        createElement: (tag) => (tag === "canvas" ? canvasEl : makeEl(tag)),
+        addEventListener: (t, fn) => docListeners.set(t, fn),
+        removeEventListener: (t, fn) => { if (docListeners.get(t) === fn) docListeners.delete(t); },
+      };
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.cancelAnimationFrame = () => {};
+
+      const mockAudio = {
+        ctx: null, currentTime: 0, muted: false,
+        unlock() {}, setComfortMode() {}, playUiClick() {},
+        playKick() {}, playSnare() {}, playHat() {}, playBass() {},
+        playLead() {}, playChord() {}, playNewBestFanfare() {},
+      };
+
+      return {
+        container, canvasEl, winListeners, canvasListeners, capturedIds, mockAudio,
+        restore() {
+          globalThis.window = prevWin;
+          globalThis.document = prevDoc;
+          globalThis.requestAnimationFrame = prevRaf;
+          globalThis.cancelAnimationFrame = prevCaf;
+        },
+      };
+    }
+
+    for (const [label, mountFn] of [["orbit-merge", mountOrbitMerge]]) {
+      const env = createMockEnv(360, 640);
+      try {
+        const destroy = mountFn(env.container, {
+          audio: env.mockAudio,
+          getSettings: () => ({ comfortMode: false, muted: false }),
+          onExit() {},
+          onScoreSaved() {},
+        });
+
+        assert.ok(env.canvasListeners.has("pointerdown"), `${label} must bind pointerdown`);
+        assert.ok(env.canvasListeners.has("lostpointercapture"), `${label} must bind lostpointercapture`);
+        assert.ok(env.winListeners.has("blur"), `${label} must bind window blur`);
+
+        const pDown = env.canvasListeners.get("pointerdown");
+        const pLost = env.canvasListeners.get("lostpointercapture");
+        const pMove = env.winListeners.get("pointermove");
+        const pUp = env.winListeners.get("pointerup");
+        const onBlur = env.winListeners.get("blur");
+
+        // Right-click mouse must be ignored (no capture)
+        pDown({ pointerId: 99, pointerType: "mouse", button: 2, clientX: 180, clientY: 300, cancelable: true, preventDefault() {} });
+        assert.equal(env.capturedIds.length, 0, `${label} must ignore non-primary mouse button`);
+
+        // Primary touch acquires capture; second touch must NOT hijack capture
+        pDown({ pointerId: 1, pointerType: "touch", button: 0, clientX: 180, clientY: 300, cancelable: true, preventDefault() {} });
+        assert.deepEqual(env.capturedIds, [1], `${label} must capture primary pointerId 1`);
+        pDown({ pointerId: 2, pointerType: "touch", button: 0, clientX: 40, clientY: 300, cancelable: true, preventDefault() {} });
+        assert.deepEqual(env.capturedIds, [1], `${label} must ignore second finger while primary drag is active`);
+
+        // Second finger move/up must not interfere; lostpointercapture clears primary drag cleanly
+        pMove({ pointerId: 2, clientX: 300, clientY: 300, cancelable: true, preventDefault() {} });
+        pUp({ pointerId: 2, clientX: 300, clientY: 300 });
+        pLost({ pointerId: 1 });
+        // After lostpointercapture, a fresh touch pointerId 3 must be accepted cleanly
+        pDown({ pointerId: 3, pointerType: "touch", button: 0, clientX: 180, clientY: 300, cancelable: true, preventDefault() {} });
+        assert.deepEqual(env.capturedIds, [1, 3], `${label} must accept new pointer after lostpointercapture`);
+
+        // Window blur must clear active drag so subsequent pointerId 4 is accepted
+        onBlur();
+        pDown({ pointerId: 4, pointerType: "touch", button: 0, clientX: 180, clientY: 300, cancelable: true, preventDefault() {} });
+        assert.deepEqual(env.capturedIds, [1, 3, 4], `${label} must accept new pointer after window blur`);
+
+        destroy();
+        assert.ok(!env.canvasListeners.has("lostpointercapture"), `${label} destroy() must remove lostpointercapture`);
+        assert.ok(!env.winListeners.has("blur"), `${label} destroy() must remove window blur`);
+      } finally {
+        env.restore();
+      }
+    }
+    passed++;
+  } catch (err) {
+    console.error(`FAIL: ${name}`);
+    throw err;
+  }
+})();
+
+// 137. v2.26.0 orbit-merge narrow-viewport DROP_Y safe-zone clearance vs #stageQuickControls & release sync
+test("137. orbit-merge 360x640 DROP_Y clears #stageQuickControls (y<=162) & v2.26.0 release files align", () => {
+  const omSrc = readFileSync(resolve(root, "src/games/orbit-merge/index.js"), "utf8");
+  assert.ok(omSrc.includes("const topPad = viewW < 500 ? 116 : 78;"), "orbit-merge must use narrow-viewport topPad = 116");
+
+  const viewW = 360, viewH = 640, topPad = 116, botPad = 34;
+  const availH = Math.max(300, viewH - topPad - botPad);
+  const availW = Math.max(240, viewW - 24);
+  const scale = Math.min(availW / 400, availH / 600);
+  const offsetY = topPad + (availH - 600 * scale) * 0.5;
+  const dropScreenY = offsetY + 64 * scale;
+  const stripBottom = offsetY + (600 + 24) * scale;
+  assert.ok(dropScreenY > 162, `orbit-merge DROP_Y screen Y (${dropScreenY.toFixed(1)}) must clear #stageQuickControls bottom (162)`);
+  assert.ok(stripBottom <= viewH, `orbit-merge evolution strip bottom (${stripBottom.toFixed(1)}) must stay inside 640px`);
+
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.equal(pkg.version, "2.26.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.26.0";'));
+  assert.ok(readme.includes("### v2.26.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

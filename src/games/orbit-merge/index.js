@@ -103,8 +103,8 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     canvas.width = Math.floor(viewW * dpr);
     canvas.height = Math.floor(viewH * dpr);
 
-    // Reserve clean top safe area for HUD + bottom room for 1->10 evolution strip
-    const topPad = 78;
+    // Clear #stageQuickControls (y: 66..162, right edge) on narrow viewports + bottom room for 1->10 strip
+    const topPad = viewW < 500 ? 116 : 78;
     const botPad = 34;
     const availH = Math.max(300, viewH - topPad - botPad);
     const availW = Math.max(240, viewW - 24);
@@ -115,7 +115,9 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   }
 
   function clientToWorldX(clientX) {
-    return (clientX - canvasRect.left - offsetX) / scale;
+    const left = canvasRect && canvasRect.width > 0 ? canvasRect.left : 0;
+    const safeScale = scale > 0 ? scale : 1;
+    return (clientX - left - offsetX) / safeScale;
   }
 
   function startNewRun() {
@@ -163,7 +165,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
 
   function onPointerDown(e) {
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
-    if (engine.gameOver) return;
+    if (engine.gameOver || isDragging) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     audio.unlock();
@@ -196,6 +198,10 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     activePointerId = null;
   }
 
+  function onWindowBlur() {
+    onPointerCancel(null);
+  }
+
   function onKeyDown(e) {
     if (engine.gameOver || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
@@ -220,6 +226,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown);
 
   backBtn.addEventListener("click", (e) => {
@@ -591,6 +598,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("keydown", onKeyDown);
     container.innerHTML = "";
   };
