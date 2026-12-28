@@ -26,6 +26,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.17.0 — 旗艦手感與全齡無障礙底座精煉：120Hz 幀率無關震波、零 GC 光暈、單曲破紀錄慶祝音與彈窗無障礙封口
+- **共用打擊底座 `FeelKit` 跨刷新率一致化與零 GC 渲染（`src/core/feel-kit.js`）**：修正 `spawnRing()`／`step()` 衝擊波半徑公式（改為純時間歸一化緩出 `startR + (maxR - startR) * eased`），根治 120Hz 手機與高刷螢幕震波擴張過快 2 倍的體感差異；`step()` 與 `spawnBurst()` 補齊 `NaN`／`Infinity`／非正數防呆；`render()` 粒子層改為惰性 `save()/restore()`（空池零狀態切換）；`spawnBurst()` 新增向下相容護眼參數（`comfortMode` 下粒子自動減半）。
+- **共用音訊引擎護眼柔化與邊界防護（`src/core/audio-engine.js`）**：`playHitFeedback("MISS")`（`0.16 → 0.10`）與 `playUiClick()`（`0.12 → 0.08`）同步納入 `comfortMode` 柔化，並於 `playUiClick()` 加入非有限／非正頻率早退防呆。
+- **旗艦《節拍重擊 / BEAT DROP》單曲破紀錄慶祝音、零 GC 渲染與 A11y 加固（`src/games/beat-drop/index.js`）**：修正玩家刷新單曲紀錄（`isTrackBest`）卻未超越全卡帶最高分時靜音無慶祝音的漏接缺陷（搭配 v2.16.0 600ms 去重不重疊）；以快取 `auraGrad`＋雙層長條音符全面消除 `drawScene()` 每幀 `createRadialGradient`／`createLinearGradient` 配置；移除未接線的死碼 `triggerHitStop` 並傳入 `comfort` 縮放爆發粒子；補齊曲目按鈕 `type="button"`、`aria-pressed`、`44px` 觸控高度與暫停自動聚焦 `#bdResumeBtn`。
+- **大廳玩家視角徽章與全齡無障礙封口（`src/games/registry.js`、`styles/hub.css`、`src/hub/app.js`）**：將內部開發術語徽章改為直覺 4 字玩法亮點（《節拍重擊》`單鍵節奏`、《星軌彈射》`折射連彈`、《星塔疊韻》`一鍵疊塔`）；`.modal-card` 補上 `max-height: calc(100dvh - 32px)` 與 `overflow-y: auto` 防止 360×640 或鍵盤彈起時裁切按鈕；開啟存檔彈窗時對背景 `#hubView` 設定 `aria-hidden`＋`inert` 並在關閉時還原；`body.comfort` 手動切換同步停用卡片／按鈕過渡動畫。
+- **無頭自動化驗證擴充至 107/107 套件（`scripts/verify-dream2.mjs`）**：新增 Tests 101–107（120Hz vs 60Hz 震波一致與極端 `dt`/空池驗證、`FeelKit.vibrate()` 護眼阻斷與容錯、`AudioEngine` 護眼柔化與頻率防呆、`beat-drop` 單曲破紀錄慶祝音／零 GC 渲染／A11y 稽核、大廳徽章／彈窗 `inert` 與捲動／手動護眼動畫稽核、以及 `sw.js PRECACHE_ASSETS` 雙向零遺漏檢查），並同步 `sw.js` 快取至 `dream-arcade-v2.17.0`。
+
 ### v2.16.0 — 共用底座無損升級：跨裝置 `DRM2-` 智慧合併、破紀錄慶祝音去重、護眼 FM 柔化與桌機修飾鍵防護
 - **跨裝置 `DRM2-` 無損「智慧合併」（`src/core/storage.js`、`index.html`、`src/hub/app.js`、`styles/hub.css`）**：新增純函式 `mergeStates(localState, incomingState)` 與 `importSaveCode(code, { merge: true })`／`mergeSaveCode(code)`，雙向聯集 6 款卡帶與各曲目最高分、最高連擊、最高準度與最高評級，場次採 `Math.max` 確保冪等不虛增，同時保留本機護眼／靜音／音訊偏移設定並過濾 `__proto__` 等惡意鍵名；預設 `importSaveCode(code)` 維持既有覆蓋語意不破壞向下相容。大廳存檔彈窗極簡提供「智慧合併（推薦）」與「完全覆蓋」雙鈕（44px 觸控熱區，同步封閉 `MODAL_FOCUS_ORDER` 鍵盤焦點循環）。
 - **根治雙重破紀錄慶祝音重疊與護眼 FM 音訊柔化（`src/core/audio-engine.js`）**：於 `AudioEngine.playNewBestFanfare()` 加入零 GC `600ms`（AudioContext 時間軸）去重保護，徹底消除大廳 `onScoreSaved` 與卡帶端雙重觸發 Cmaj9 慶祝音導致的重疊爆音，6 款卡帶零改動同步受益；護眼模式（`comfortMode`）下同步柔化 FM 主旋律調變深度（`0.45 → 0.22`）與慶祝音增益（琶音 `0.16 → 0.11`、和弦 `0.14 → 0.095`），維持主增益 `0.66` 柔順不刺耳。

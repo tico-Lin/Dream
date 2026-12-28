@@ -66,6 +66,11 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let bgGrad = null;
   let bgGradComfort = null;
   let bgGradH = 0;
+  let auraGrad = null;
+  let auraGradTrackId = null;
+  let auraGradComfort = null;
+  let auraGradW = 0;
+  let auraGradH = 0;
 
   const scoreEl = hud.querySelector("#bdScore");
   const stemEls = Array.from(hud.querySelectorAll("#bdStems span"));
@@ -99,7 +104,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       const stars = "★".repeat(filledStars) + "☆".repeat(3 - filledStars);
       const badge = rec ? `最佳 ${rec.bestScore.toLocaleString()} · ${rec.bestRank}` : `${t.bpm} BPM`;
       return `
-        <button class="bd-track-card ${active}" data-ui-control="1" data-track="${t.id}" style="--track-accent:${t.accent}">
+        <button class="bd-track-card ${active}" type="button" aria-pressed="${t.id === selectedTrackId ? "true" : "false"}" data-ui-control="1" data-track="${t.id}" style="--track-accent:${t.accent}">
           <div class="bd-track-top">
             <span class="bd-track-title">${t.title}</span>
             <span class="bd-track-stars">${stars}</span>
@@ -116,7 +121,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         <h2 class="bd-title">節拍重擊</h2>
         <p class="bd-subtitle">光球落進底部光環時點擊螢幕或按空白鍵，長條音符按住不放。</p>
         <div class="bd-track-list">${trackCards}</div>
-        <button class="primary-cta" data-ui-control="1" id="bdStartBtn">開始打拍子</button>
+        <button class="primary-cta" type="button" data-ui-control="1" id="bdStartBtn">開始打拍子</button>
       </div>
     `;
 
@@ -153,8 +158,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           <div><span>MISS</span><strong>${summary.counts.MISS}</strong></div>
         </div>
         <div class="bd-actions">
-          <button class="primary-cta" data-ui-control="1" id="bdPlayAgain">再來一局</button>
-          <button class="secondary-cta" data-ui-control="1" id="bdChangeTrack">換首歌</button>
+          <button class="primary-cta" type="button" data-ui-control="1" id="bdPlayAgain">再來一局</button>
+          <button class="secondary-cta" type="button" data-ui-control="1" id="bdChangeTrack">換首歌</button>
         </div>
       </div>
     `;
@@ -203,6 +208,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       audio.playUiClick(520);
       onExit();
     });
+    if (resumeBtn && typeof resumeBtn.focus === "function") resumeBtn.focus();
   }
 
   function setPaused(nextPaused) {
@@ -337,8 +343,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       audio.playHitFeedback(res.grade, res.combo, engine.track.rootMidi);
       feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4, comfort);
       feel.addShake(res.grade === "PERFECT" ? 0.36 : 0.18, comfort);
-      feel.triggerHitStop(res.grade === "PERFECT" ? 0.022 : 0, comfort);
-      feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5);
+      feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5, comfort);
       feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5);
       feel.vibrate(res.grade === "PERFECT" ? 14 : 8, comfort);
       hitFlash = comfort ? 0.45 : 1.0;
@@ -359,7 +364,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const res = engine.release(t);
     if (res.released && res.cleared) {
       audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
-      feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5);
+      feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
       feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
       feel.addShake(0.32, comfort);
       updateHud();
@@ -408,13 +413,28 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = bgGrad;
     ctx.fillRect(-20, -20, width + 40, height + 40);
 
-    const auraR = Math.max(width, height) * (0.45 + feel.bassPump * 0.14);
-    const aura = ctx.createRadialGradient(hit.x, hit.y, 12, hit.x, hit.y, auraR);
-    aura.addColorStop(0, hexAlpha(track.accent, comfort ? 0.1 : 0.18 + feel.bassPump * 0.12));
-    aura.addColorStop(0.55, hexAlpha(track.secondary, comfort ? 0.04 : 0.08));
-    aura.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = aura;
+    if (
+      !auraGrad ||
+      auraGradTrackId !== track.id ||
+      auraGradComfort !== comfort ||
+      auraGradW !== width ||
+      auraGradH !== height
+    ) {
+      const baseAuraR = Math.max(width, height) * 0.55;
+      auraGrad = ctx.createRadialGradient(hit.x, hit.y, 12, hit.x, hit.y, baseAuraR);
+      auraGrad.addColorStop(0, hexAlpha(track.accent, comfort ? 0.14 : 0.28));
+      auraGrad.addColorStop(0.55, hexAlpha(track.secondary, comfort ? 0.05 : 0.1));
+      auraGrad.addColorStop(1, "rgba(0,0,0,0)");
+      auraGradTrackId = track.id;
+      auraGradComfort = comfort;
+      auraGradW = width;
+      auraGradH = height;
+    }
+    ctx.save();
+    ctx.globalAlpha = comfort ? 0.72 + feel.bassPump * 0.18 : 0.68 + feel.bassPump * 0.32;
+    ctx.fillStyle = auraGrad;
     ctx.fillRect(0, 0, width, height);
+    ctx.restore();
 
     // 2. Central luminous runway
     const laneW = Math.min(180, width * 0.42);
@@ -496,12 +516,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           const ribbonW = noteR * 1.1;
           const topY = Math.min(yHead, yTail);
           const botY = Math.max(yHead, yTail);
-          const grad = ctx.createLinearGradient(0, topY, 0, botY);
-          grad.addColorStop(0, hexAlpha(track.secondary, 0.92));
-          grad.addColorStop(1, hexAlpha(track.accent, 0.92));
-          ctx.fillStyle = grad;
+          const ribbonH = Math.max(12, botY - topY);
+          ctx.fillStyle = track.accent;
           ctx.beginPath();
-          ctx.roundRect(hit.x - ribbonW * 0.5, topY, ribbonW, Math.max(12, botY - topY), ribbonW * 0.5);
+          ctx.roundRect(hit.x - ribbonW * 0.5, topY, ribbonW, ribbonH, ribbonW * 0.5);
+          ctx.fill();
+          ctx.fillStyle = track.secondary;
+          ctx.beginPath();
+          ctx.roundRect(hit.x - ribbonW * 0.28, topY + 2, ribbonW * 0.56, Math.max(8, ribbonH - 4), ribbonW * 0.28);
           ctx.fill();
 
           // Tail cap
@@ -599,19 +621,23 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           feel.addShake(0.25, comfort);
           updateHud();
         } else if (ev.type === "hold-tick") {
-          feel.spawnBurst(hit.x, hit.y, 4, engine.track.secondary, 60, 180, 3.5);
+          feel.spawnBurst(hit.x, hit.y, 4, engine.track.secondary, 60, 180, 3.5, comfort);
           updateHud();
         } else if (ev.type === "hold-clear") {
           audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
-          feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5);
+          feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
           feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5);
           updateHud();
         } else if (ev.type === "finish") {
           state = "results";
           const summary = engine.getSummary();
           const saved = recordGameResult("beat-drop", summary);
+          const isBest = Boolean(saved.isTrackBest || saved.isNewBest);
+          if (isBest) {
+            audio.playNewBestFanfare();
+          }
           if (onScoreSaved) onScoreSaved();
-          renderResultsOverlay(summary, saved.isTrackBest || saved.isNewBest);
+          renderResultsOverlay(summary, isBest);
         }
       }
     }
@@ -650,6 +676,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("keydown", onPauseKeyDown);
     bgGrad = null;
+    auraGrad = null;
     input.destroy();
     container.innerHTML = "";
   };

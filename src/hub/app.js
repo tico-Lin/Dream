@@ -268,6 +268,8 @@ function toggleComfort() {
 function closeSaveModal() {
   if (modalBackdrop.classList.contains("hidden")) return;
   modalBackdrop.classList.add("hidden");
+  hubView.removeAttribute("aria-hidden");
+  hubView.inert = false;
   saveCodeBtn.focus();
 }
 
@@ -299,6 +301,8 @@ saveCodeBtn.addEventListener("click", () => {
   importCodeInput.value = "";
   modalStatus.textContent = "";
   modalBackdrop.classList.remove("hidden");
+  hubView.setAttribute("aria-hidden", "true");
+  hubView.inert = true;
   copyCodeBtn.focus();
 });
 

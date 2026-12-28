@@ -14,7 +14,7 @@ export const GAME_REGISTRY = [
     secondary: "#7b61ff",
     icon: "♪",
     status: "playable",
-    badge: "主打新作",
+    badge: "單鍵節奏",
     load: async () => {
       const mod = await import("./beat-drop/index.js");
       return mod.mountBeatDrop;
@@ -78,7 +78,7 @@ export const GAME_REGISTRY = [
     secondary: "#f59e0b",
     icon: "✦",
     status: "playable",
-    badge: "第五象限",
+    badge: "折射連彈",
     load: async () => {
       const mod = await import("./star-ricochet/index.js");
       return mod.mountStarRicochet;
@@ -94,7 +94,7 @@ export const GAME_REGISTRY = [
     secondary: "#38bdf8",
     icon: "▤",
     status: "playable",
-    badge: "第六象限",
+    badge: "一鍵疊塔",
     load: async () => {
       const mod = await import("./sky-stack/index.js");
       return mod.mountSkyStack;

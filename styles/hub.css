@@ -473,6 +473,7 @@ input:focus-visible {
 
 .bd-track-card {
   width: 100%;
+  min-height: 44px;
   text-align: left;
   padding: 10px 14px;
   border-radius: 14px;
@@ -645,6 +646,9 @@ input:focus-visible {
 .modal-card {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 22px;
   border-radius: 22px;
   background: #131728;
@@ -696,6 +700,12 @@ input:focus-visible {
   font-size: 12px;
   color: var(--accent);
   margin-bottom: 12px;
+}
+
+body.comfort .cart-card,
+body.comfort .pill-btn,
+body.comfort .bd-track-card {
+  transition: none;
 }
 
 body.comfort .cart-card.playable:hover,

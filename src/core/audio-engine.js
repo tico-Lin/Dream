@@ -365,7 +365,8 @@ export class AudioEngine {
       osc.frequency.setValueAtTime(140, now);
       osc.frequency.exponentialRampToValueAtTime(82, now + 0.11);
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.16, now);
+      const missGain = this.comfortMode ? 0.1 : 0.16;
+      g.gain.setValueAtTime(missGain, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       osc.connect(g);
       g.connect(this.compressor);
@@ -381,14 +382,15 @@ export class AudioEngine {
   }
 
   playUiClick(pitch = 680) {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.muted || !Number.isFinite(pitch) || pitch <= 0) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.setValueAtTime(pitch, now);
     osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, now + 0.055);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.12, now);
+    const clickGain = this.comfortMode ? 0.08 : 0.12;
+    g.gain.setValueAtTime(clickGain, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(g);
     g.connect(this.compressor);

@@ -1,7 +1,7 @@
 /**
  * Dream 2.0 — Arcade Feel Kit (Zero-GC Game Feel Toolbox)
  * Provides hit-stop, damped screen shake, spring pulses, pooled particles,
- * expanding shockwave rings, and safe mobile haptics.
+ * frame-rate-independent expanding shockwave rings, and safe mobile haptics.
  */
 
 export class FeelKit {
@@ -37,6 +37,7 @@ export class FeelKit {
         active: false,
         x: 0,
         y: 0,
+        startR: 20,
         r: 20,
         maxR: 120,
         life: 0,
@@ -61,21 +62,24 @@ export class FeelKit {
   }
 
   addShake(amount, comfortMode = false) {
+    if (!Number.isFinite(amount)) return;
     const mult = comfortMode ? 0.18 : 1.0;
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + amount * mult);
+    this.shakeTrauma = Math.min(1, Math.max(0, this.shakeTrauma + amount * mult));
   }
 
   triggerHitStop(sec, comfortMode = false) {
-    if (comfortMode) return;
+    if (comfortMode || !Number.isFinite(sec) || sec <= 0) return;
     this.hitStopSec = Math.max(this.hitStopSec, Math.min(0.055, sec));
   }
 
   triggerBassPump(amount = 0.7, comfortMode = false) {
+    if (!Number.isFinite(amount)) return;
     const mult = comfortMode ? 0.3 : 1.0;
     this.bassPump = Math.min(1, Math.max(this.bassPump, amount * mult));
   }
 
   kickRingSpring(impulse = 4.2, comfortMode = false) {
+    if (!Number.isFinite(impulse)) return;
     const mult = comfortMode ? 0.35 : 1.0;
     this.ringVel += impulse * mult;
   }
@@ -87,13 +91,16 @@ export class FeelKit {
     this.ringVel *= 0.35;
   }
 
-  spawnBurst(x, y, count, color, speedMin = 90, speedMax = 320, size = 4) {
+  spawnBurst(x, y, count, color, speedMin = 90, speedMax = 320, size = 4, comfortMode = false) {
+    if (!Number.isFinite(count) || count <= 0) return;
     const pool = this.particles;
     const len = pool.length;
-    for (let n = 0; n < count; n++) {
+    if (len === 0) return;
+    const actualCount = comfortMode ? Math.max(1, Math.ceil(count * 0.5)) : Math.floor(count);
+    for (let n = 0; n < actualCount; n++) {
       const p = pool[this._pCursor];
       this._pCursor = (this._pCursor + 1) % len;
-      const angle = (Math.PI * 2 * n) / count + (Math.random() - 0.5) * 0.45;
+      const angle = (Math.PI * 2 * n) / actualCount + (Math.random() - 0.5) * 0.45;
       const speed = speedMin + Math.random() * (speedMax - speedMin);
       p.active = true;
       p.x = x;
@@ -114,6 +121,7 @@ export class FeelKit {
     r.active = true;
     r.x = x;
     r.y = y;
+    r.startR = startR;
     r.r = startR;
     r.maxR = maxR;
     r.life = maxLife;
@@ -134,7 +142,7 @@ export class FeelKit {
   }
 
   step(dt, comfortMode = false) {
-    const clamped = Math.min(0.05, Math.max(0, dt));
+    const clamped = Number.isFinite(dt) ? Math.min(0.05, Math.max(0, dt)) : 0;
 
     if (comfortMode) {
       this.hitStopSec = 0;
@@ -180,7 +188,7 @@ export class FeelKit {
       p.y += p.vy * clamped;
     }
 
-    // Shockwave rings
+    // Shockwave rings (pure time-normalized ease-out, 100% frame-rate independent)
     const rings = this.rings;
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
@@ -192,12 +200,12 @@ export class FeelKit {
       }
       const t = 1 - r.life / r.maxLife;
       const eased = 1 - (1 - t) * (1 - t);
-      r.r = r.r + (r.maxR - r.r) * Math.min(1, eased * 0.25 + clamped * 9);
+      r.r = r.startR + (r.maxR - r.startR) * eased;
     }
   }
 
   render(ctx) {
-    // Shockwave rings (single batched state save/restore)
+    // Shockwave rings (lazy batched state save/restore)
     const rings = this.rings;
     let ringSaved = false;
     for (let i = 0; i < rings.length; i++) {
@@ -217,13 +225,17 @@ export class FeelKit {
     }
     if (ringSaved) ctx.restore();
 
-    // Particles with fillStyle deduplication
+    // Particles with lazy save/restore and fillStyle deduplication
     const pool = this.particles;
     let lastColor = "";
-    ctx.save();
+    let partSaved = false;
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (!p.active) continue;
+      if (!partSaved) {
+        ctx.save();
+        partSaved = true;
+      }
       const alpha = Math.max(0, p.life / p.maxLife);
       if (p.color !== lastColor) {
         ctx.fillStyle = p.color;
@@ -233,6 +245,6 @@ export class FeelKit {
       const s = p.size * (0.4 + 0.6 * alpha);
       ctx.fillRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
     }
-    ctx.restore();
+    if (partSaved) ctx.restore();
   }
 }
