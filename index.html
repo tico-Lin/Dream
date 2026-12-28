@@ -64,14 +64,17 @@
     <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
       <div class="modal-card">
         <h3 id="saveModalTitle">跨裝置進度存檔碼</h3>
-        <p>免註冊帳號，複製下方存檔碼貼到手機或電腦，即可無縫轉移最高分與設定。</p>
+        <p>免註冊帳號，複製下方存檔碼貼到手機或電腦，即可智慧合併或轉移最高分與設定。</p>
         <div class="code-row">
           <input id="exportCodeInput" class="code-input" readonly aria-label="匯出存檔碼" />
           <button id="copyCodeBtn" class="pill-btn" type="button">複製</button>
         </div>
         <div class="code-row">
           <input id="importCodeInput" class="code-input" placeholder="貼上 DRM2-... 存檔碼" aria-label="匯入存檔碼" />
-          <button id="applyCodeBtn" class="pill-btn" type="button">匯入</button>
+        </div>
+        <div class="code-row modal-import-actions">
+          <button id="mergeCodeBtn" class="pill-btn modal-btn-primary" type="button">智慧合併（推薦）</button>
+          <button id="applyCodeBtn" class="pill-btn" type="button">完全覆蓋</button>
         </div>
         <div id="modalStatus" class="modal-status" role="status" aria-live="polite"></div>
         <button id="closeModalBtn" class="secondary-cta" type="button">關閉</button>

@@ -53,6 +53,7 @@ export class InputRouter {
     };
 
     this._handleKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (!this.keys.has(e.code)) return;
       if (e.repeat) {
         e.preventDefault();

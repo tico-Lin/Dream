@@ -224,7 +224,73 @@ export function exportSaveCode(stateOverride = null) {
   return SAVE_PREFIX + toBase64Url(JSON.stringify(state));
 }
 
-export function importSaveCode(code) {
+function pickHigherRank(a, b) {
+  const ra = sanitizeRank(a);
+  const rb = sanitizeRank(b);
+  return (RANK_ORDER[rb] || 0) > (RANK_ORDER[ra] || 0) ? rb : ra;
+}
+
+export function mergeStates(localState, incomingState) {
+  const local = normalizeState(localState);
+  const incoming = normalizeState(incomingState);
+  const merged = cloneDefault();
+
+  // Preserve current device's ergonomics/audio settings; only fill lastPlayedId if absent locally.
+  merged.settings = {
+    ...local.settings,
+    lastPlayedId: local.settings.lastPlayedId || incoming.settings.lastPlayedId,
+  };
+
+  const gameIds = new Set([
+    ...Object.keys(local.records),
+    ...Object.keys(incoming.records),
+  ]);
+
+  for (const gameId of gameIds) {
+    const a = local.records[gameId];
+    const b = incoming.records[gameId];
+    if (!a && b) {
+      merged.records[gameId] = structuredCloneSafe(b);
+      continue;
+    }
+    if (a && !b) {
+      merged.records[gameId] = structuredCloneSafe(a);
+      continue;
+    }
+    const mergedTracks = {};
+    const trackIds = new Set([
+      ...Object.keys(a.tracks || {}),
+      ...Object.keys(b.tracks || {}),
+    ]);
+    for (const tid of trackIds) {
+      const ta = a.tracks && a.tracks[tid];
+      const tb = b.tracks && b.tracks[tid];
+      if (!ta && tb) {
+        mergedTracks[tid] = { ...tb };
+      } else if (ta && !tb) {
+        mergedTracks[tid] = { ...ta };
+      } else if (ta && tb) {
+        mergedTracks[tid] = {
+          bestScore: Math.max(ta.bestScore, tb.bestScore),
+          bestCombo: Math.max(ta.bestCombo, tb.bestCombo),
+          bestAccuracy: Math.max(ta.bestAccuracy, tb.bestAccuracy),
+          bestRank: pickHigherRank(ta.bestRank, tb.bestRank),
+        };
+      }
+    }
+    merged.records[gameId] = {
+      bestScore: Math.max(a.bestScore, b.bestScore),
+      bestCombo: Math.max(a.bestCombo, b.bestCombo),
+      bestRank: pickHigherRank(a.bestRank, b.bestRank),
+      plays: Math.max(a.plays, b.plays),
+      tracks: mergedTracks,
+    };
+  }
+
+  return normalizeState(merged);
+}
+
+export function importSaveCode(code, { merge = false } = {}) {
   if (typeof code !== "string") return { ok: false, error: "存檔碼格式不正確" };
   const trimmed = code.trim();
   if (trimmed.length > MAX_SAVE_CODE_LEN) {
@@ -239,11 +305,16 @@ export function importSaveCode(code) {
     if (!parsed || parsed.version !== 2) {
       return { ok: false, error: "存檔版本不相容" };
     }
-    const saved = saveState(parsed);
-    return { ok: true, state: saved };
+    const nextState = merge ? mergeStates(loadState(), parsed) : parsed;
+    const saved = saveState(nextState);
+    return { ok: true, state: saved, merged: Boolean(merge) };
   } catch {
     return { ok: false, error: "存檔碼毀損或無法解析" };
   }
+}
+
+export function mergeSaveCode(code) {
+  return importSaveCode(code, { merge: true });
 }
 
 function structuredCloneSafe(obj) {

@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.16.0 — 共用底座無損升級：跨裝置 `DRM2-` 智慧合併、破紀錄慶祝音去重、護眼 FM 柔化與桌機修飾鍵防護
+- **跨裝置 `DRM2-` 無損「智慧合併」（`src/core/storage.js`、`index.html`、`src/hub/app.js`、`styles/hub.css`）**：新增純函式 `mergeStates(localState, incomingState)` 與 `importSaveCode(code, { merge: true })`／`mergeSaveCode(code)`，雙向聯集 6 款卡帶與各曲目最高分、最高連擊、最高準度與最高評級，場次採 `Math.max` 確保冪等不虛增，同時保留本機護眼／靜音／音訊偏移設定並過濾 `__proto__` 等惡意鍵名；預設 `importSaveCode(code)` 維持既有覆蓋語意不破壞向下相容。大廳存檔彈窗極簡提供「智慧合併（推薦）」與「完全覆蓋」雙鈕（44px 觸控熱區，同步封閉 `MODAL_FOCUS_ORDER` 鍵盤焦點循環）。
+- **根治雙重破紀錄慶祝音重疊與護眼 FM 音訊柔化（`src/core/audio-engine.js`）**：於 `AudioEngine.playNewBestFanfare()` 加入零 GC `600ms`（AudioContext 時間軸）去重保護，徹底消除大廳 `onScoreSaved` 與卡帶端雙重觸發 Cmaj9 慶祝音導致的重疊爆音，6 款卡帶零改動同步受益；護眼模式（`comfortMode`）下同步柔化 FM 主旋律調變深度（`0.45 → 0.22`）與慶祝音增益（琶音 `0.16 → 0.11`、和弦 `0.14 → 0.095`），維持主增益 `0.66` 柔順不刺耳。
+- **桌機系統快捷鍵修飾鍵防護（`src/core/input-router.js`）**：於 `_handleKeyDown` 入口過濾 `Cmd / Ctrl / Alt` 修飾鍵組合，防止桌機操作 `Cmd+Enter`、`Ctrl+D` 或 `Alt` 快捷鍵時被遊戲攔截或誤擊拍點，同時守住 6 款卡帶對稱大廳、頂部 4 鈕精簡與 `#stageQuickControls` 2 鈕上限。
+- **無頭自動化驗證達成 100/100 里程碑（`scripts/verify-dream2.mjs`）**：新增 Tests 96–100（慶祝音 600ms 去重與護眼 FM／增益柔化、雙向無損智慧合併與冪等性、惡意鍵名與舊版缺欄位邊界消毒、`InputRouter` 修飾鍵隔離、大廳彈窗焦點陷阱與按鈕上限稽核），並同步 `sw.js` 快取至 `dream-arcade-v2.16.0`。
+
 ### v2.15.0 — 《光音記憶陣》連續緩動發光、無字狀態外框、Level 3 音訊疊軌與 6 卡帶全面旗艦收官
 - **《光音記憶陣 / ECHO PULSE》無字狀態外框與連續柔光（`src/games/echo-pulse/index.js`）**：以 2×2 棋盤外框狀態光環 1 秒區隔「觀看示範（低調灰框＋暗化待機邊）」與「輪到點擊（高對比青藍框）」；全面移除 `glow > 0.14` 二元硬閃，改用三次緩動曲線連續疊光（`comfortMode` 峰值封頂 `0.72`），讓護眼模式真正零頻閃；修正示範間隔期（`demoPhase === 1`）進度點熄滅缺陷並為超過 16 拍的高輪數加入 16 點滑動視窗。
 - **補齊 Level 3 滿階律動、破紀錄慶祝音與護眼音訊柔化**：正式接通第 9 輪起（`getGrooveLevel() === 3`）的柔和軍鼓＋`Cmaj / Am` 鋪底和弦疊軌，讓高輪數從記憶測驗昇華為即時合奏；結算破紀錄接通 `audio.playNewBestFanfare()`（未破紀錄則播溫和收尾和弦）；`comfortMode` 同步柔化音訊增益（`0.76×`）與粒子數（減半）。

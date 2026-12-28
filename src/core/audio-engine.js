@@ -21,6 +21,8 @@ export class AudioEngine {
     this.muted = false;
     this.comfortMode = false;
     this.buffers = null;
+    this._lastFanfareCtxTime = -Infinity;
+    this._fanfareCooldownSec = 0.6;
   }
 
   _targetMasterGain() {
@@ -317,7 +319,8 @@ export class AudioEngine {
     mod.type = "sine";
     mod.frequency.setValueAtTime(freq * 2, t);
     const modGain = this.ctx.createGain();
-    modGain.gain.setValueAtTime(freq * 0.45, t);
+    const modDepth = this.comfortMode ? freq * 0.22 : freq * 0.45;
+    modGain.gain.setValueAtTime(modDepth, t);
     modGain.gain.exponentialRampToValueAtTime(1, t + dur * 0.7);
     mod.connect(modGain);
     modGain.connect(osc.frequency);
@@ -339,11 +342,17 @@ export class AudioEngine {
 
   playNewBestFanfare() {
     if (!this.ctx || this.muted) return false;
-    const base = this.ctx.currentTime + 0.02;
+    const now = this.ctx.currentTime;
+    const elapsed = now - this._lastFanfareCtxTime;
+    if (elapsed >= 0 && elapsed < this._fanfareCooldownSec) return false;
+    this._lastFanfareCtxTime = now;
+    const base = now + 0.02;
+    const arpGain = this.comfortMode ? 0.11 : 0.16;
+    const chordGain = this.comfortMode ? 0.095 : 0.14;
     for (let i = 0; i < FANFARE_ARP.length; i++) {
-      this.playLead(base + i * 0.065, FANFARE_ARP[i], 0.26, 0.16);
+      this.playLead(base + i * 0.065, FANFARE_ARP[i], 0.26, arpGain);
     }
-    this.playChord(base + 0.24, FANFARE_CHORD, 0.58, 0.14);
+    this.playChord(base + 0.24, FANFARE_CHORD, 0.58, chordGain);
     return true;
   }
 

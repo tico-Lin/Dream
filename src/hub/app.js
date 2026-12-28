@@ -38,6 +38,7 @@ const modalBackdrop = document.getElementById("modalBackdrop");
 const exportCodeInput = document.getElementById("exportCodeInput");
 const importCodeInput = document.getElementById("importCodeInput");
 const copyCodeBtn = document.getElementById("copyCodeBtn");
+const mergeCodeBtn = document.getElementById("mergeCodeBtn");
 const applyCodeBtn = document.getElementById("applyCodeBtn");
 const closeModalBtn = document.getElementById("closeModalBtn");
 const modalStatus = document.getElementById("modalStatus");
@@ -307,7 +308,7 @@ modalBackdrop.addEventListener("click", (e) => {
   if (e.target === modalBackdrop) closeSaveModal();
 });
 
-const MODAL_FOCUS_ORDER = [exportCodeInput, copyCodeBtn, importCodeInput, applyCodeBtn, closeModalBtn];
+const MODAL_FOCUS_ORDER = [exportCodeInput, copyCodeBtn, importCodeInput, mergeCodeBtn, applyCodeBtn, closeModalBtn];
 
 window.addEventListener("keydown", (e) => {
   if (modalBackdrop.classList.contains("hidden")) return;
@@ -354,18 +355,26 @@ copyCodeBtn.addEventListener("click", async () => {
   }
 });
 
-applyCodeBtn.addEventListener("click", () => {
-  const res = importSaveCode(importCodeInput.value);
+function handleImportCode(merge) {
+  const res = importSaveCode(importCodeInput.value, { merge });
   if (res.ok) {
     appState = res.state;
     syncSettingsUI();
     renderHub();
     exportCodeInput.value = exportSaveCode();
-    modalStatus.textContent = "進度已成功匯入！";
+    modalStatus.textContent = merge
+      ? "已智慧合併兩台裝置的最高紀錄！"
+      : "進度已完全覆蓋匯入！";
   } else {
     modalStatus.textContent = res.error || "匯入失敗";
   }
-});
+}
+
+if (mergeCodeBtn) {
+  mergeCodeBtn.addEventListener("click", () => handleImportCode(true));
+}
+
+applyCodeBtn.addEventListener("click", () => handleImportCode(false));
 
 // Register PWA Service Worker when running top-level over http(s)
 if (

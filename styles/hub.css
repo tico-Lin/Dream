@@ -681,6 +681,16 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.modal-import-actions .pill-btn {
+  flex: 1;
+  min-height: 44px;
+}
+
+.modal-btn-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .modal-status {
   min-height: 18px;
   font-size: 12px;

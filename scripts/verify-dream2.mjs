@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.15.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.16.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
  * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
@@ -16,6 +16,8 @@ import {
   recordGameResult,
   exportSaveCode,
   importSaveCode,
+  mergeStates,
+  mergeSaveCode,
   updateSettings,
   loadState,
   normalizeState,
@@ -146,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.15.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.16.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -254,11 +256,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.15.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.15.0");
-  assert.ok(sw.includes("dream-arcade-v2.15.0"));
+  assert.equal(pkg.version, "2.16.0");
+  assert.ok(sw.includes("dream-arcade-v2.16.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2169,8 +2171,8 @@ test("94. ECHO PULSE zero-GC render/HUD/pointer audit & Test 59 zero-pressure in
 test("95. DRM2- v2.14.0 -> v2.15.0 backward compatibility & sw.js dream-arcade-v2.15.0 sync", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.15.0");
-  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.15.0";'), "sw.js CACHE_NAME must match v2.15.0");
+  assert.ok(/^2\.(1[5-9]|[2-9]\d)\.\d+$/.test(pkg.version), "package.json version must be >= 2.15.0");
+  assert.ok(/const CACHE_NAME = "dream-arcade-v2\.(1[5-9]|[2-9]\d)\.\d+";/.test(sw), "sw.js CACHE_NAME must be >= v2.15.0");
 
   const v214State = {
     version: 2,
@@ -2187,6 +2189,298 @@ test("95. DRM2- v2.14.0 -> v2.15.0 backward compatibility & sw.js dream-arcade-v
   assert.equal(imported.state.settings.lastPlayedId, "echo-pulse");
   assert.equal(imported.state.records["echo-pulse"]?.bestScore, 7200);
   assert.equal(imported.state.records["neon-drift"]?.bestScore, 19400);
+});
+
+// 96. v2.16.0 AudioEngine playNewBestFanfare 600ms zero-GC dedup & comfortMode FM/gain softening
+test("96. AudioEngine deduplicates rapid playNewBestFanfare calls (600ms) and softens FM/fanfare in comfortMode", () => {
+  const audio = new AudioEngine();
+  let oscCount = 0;
+  const gainValues = [];
+  const makeParam = (track = false) => ({
+    value: 0,
+    setValueAtTime(v) {
+      if (track) gainValues.push(v);
+    },
+    linearRampToValueAtTime(v) {
+      if (track) gainValues.push(v);
+    },
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  });
+  const mockCtx = {
+    currentTime: 10.0,
+    state: "running",
+    destination: {},
+    createOscillator() {
+      oscCount += 1;
+      return {
+        type: "sine",
+        frequency: makeParam(false),
+        detune: makeParam(false),
+        connect() {},
+        start() {},
+        stop() {},
+      };
+    },
+    createGain() {
+      return {
+        gain: makeParam(true),
+        connect() {},
+      };
+    },
+    createBiquadFilter() {
+      return {
+        type: "lowpass",
+        frequency: makeParam(false),
+        Q: makeParam(false),
+        connect() {},
+      };
+    },
+  };
+  audio.ctx = mockCtx;
+  audio.compressor = {};
+  audio.masterGain = { gain: makeParam(false) };
+
+  // First fanfare fires normally
+  assert.equal(audio.playNewBestFanfare(), true);
+  const firstOscCount = oscCount;
+  assert.ok(firstOscCount >= 10, `expected >=10 oscillators for Cmaj9 fanfare, got ${firstOscCount}`);
+  assert.ok(gainValues.includes(0.16), "vivid mode fanfare arp gain should be 0.16");
+  assert.ok(gainValues.some((v) => Math.abs(v - 0.14 / Math.sqrt(4)) < 1e-6), "vivid mode fanfare chord RMS gain should be 0.14/sqrt(4)");
+
+  // Immediate duplicate call (e.g. hub onScoreSaved + cartridge) within 600ms is deduplicated
+  mockCtx.currentTime = 10.05;
+  assert.equal(audio.playNewBestFanfare(), false);
+  assert.equal(oscCount, firstOscCount, "deduped fanfare must not allocate oscillators");
+
+  // After 600ms cooldown in comfortMode, fanfare fires with softened gains & gentler FM depth
+  audio.setComfortMode(true);
+  assert.equal(audio._targetMasterGain(), 0.66);
+  gainValues.length = 0;
+  mockCtx.currentTime = 10.65;
+  assert.equal(audio.playNewBestFanfare(), true);
+  assert.ok(oscCount > firstOscCount, "fanfare should fire again after 600ms cooldown");
+  assert.ok(gainValues.includes(0.11), "comfort mode fanfare arp gain should be 0.11");
+  assert.ok(gainValues.some((v) => Math.abs(v - 0.095 / Math.sqrt(4)) < 1e-6), "comfort mode fanfare chord RMS gain should be 0.095/sqrt(4)");
+  assert.ok(!gainValues.includes(0.16), "comfort mode must not use vivid 0.16 arp gain");
+
+  // Verify FM modulation depth softening in playLead (freq * 0.22 vs 0.45)
+  const leadFreq = midiToFreq(69); // 440 Hz
+  gainValues.length = 0;
+  audio.setComfortMode(false);
+  assert.equal(audio.playLead(12.0, 69, 0.2, 0.2), true);
+  assert.ok(
+    gainValues.some((v) => Math.abs(v - leadFreq * 0.45) < 1e-6),
+    "vivid mode FM modDepth should equal freq * 0.45"
+  );
+
+  gainValues.length = 0;
+  audio.setComfortMode(true);
+  assert.equal(audio.playLead(12.5, 69, 0.2, 0.2), true);
+  assert.ok(
+    gainValues.some((v) => Math.abs(v - leadFreq * 0.22) < 1e-6),
+    "comfort mode FM modDepth should soften to freq * 0.22"
+  );
+});
+
+// 97. v2.16.0 Lossless DRM2- Smart-Merge (bidirectional union, idempotency, overwrite preservation)
+test("97. mergeStates & mergeSaveCode preserve bidirectional bests across all 6 cartridges without breaking default overwrite", () => {
+  const desktopState = {
+    version: 2,
+    settings: {
+      muted: true,
+      comfortMode: true,
+      comfortInitialized: true,
+      audioOffsetMs: 35,
+      lastPlayedId: "beat-drop",
+    },
+    records: {
+      "beat-drop": {
+        bestScore: 52000,
+        bestCombo: 96,
+        bestRank: "S",
+        plays: 8,
+        tracks: {
+          "neon-pulse": { bestScore: 52000, bestCombo: 96, bestAccuracy: 98, bestRank: "S" },
+          "sunday-breeze": { bestScore: 21000, bestCombo: 40, bestAccuracy: 91, bestRank: "A" },
+        },
+      },
+      "neon-drift": { bestScore: 18500, bestCombo: 15, bestRank: "A", plays: 6, tracks: {} },
+      "sky-stack": { bestScore: 4200, bestCombo: 9, bestRank: "S", plays: 4, tracks: {} },
+    },
+  };
+  const mobileState = {
+    version: 2,
+    settings: {
+      muted: false,
+      comfortMode: false,
+      comfortInitialized: true,
+      audioOffsetMs: -20,
+      lastPlayedId: "orbit-merge",
+    },
+    records: {
+      "beat-drop": {
+        bestScore: 41000,
+        bestCombo: 112,
+        bestRank: "A",
+        plays: 5,
+        tracks: {
+          "neon-pulse": { bestScore: 41000, bestCombo: 112, bestAccuracy: 95, bestRank: "A" },
+          "hyper-nova": { bestScore: 64000, bestCombo: 120, bestAccuracy: 97, bestRank: "S" },
+        },
+      },
+      "orbit-merge": { bestScore: 9800, bestCombo: 7, bestRank: "S", plays: 11, tracks: {} },
+      "echo-pulse": { bestScore: 7600, bestCombo: 14, bestRank: "S", plays: 3, tracks: {} },
+      "star-ricochet": { bestScore: 12400, bestCombo: 22, bestRank: "A", plays: 5, tracks: {} },
+    },
+  };
+
+  // Load desktop state locally, then smart-merge mobile save code
+  const desktopCode = exportSaveCode(desktopState);
+  const mobileCode = exportSaveCode(mobileState);
+  assert.equal(importSaveCode(desktopCode).ok, true);
+
+  const mergedRes = mergeSaveCode(mobileCode);
+  assert.equal(mergedRes.ok, true);
+  assert.equal(mergedRes.merged, true);
+  const m = mergedRes.state;
+
+  // Local device ergonomics/settings preserved
+  assert.equal(m.settings.muted, true);
+  assert.equal(m.settings.comfortMode, true);
+  assert.equal(m.settings.audioOffsetMs, 35);
+  assert.equal(m.settings.lastPlayedId, "beat-drop");
+
+  // All 6 cartridges present with max metrics
+  assert.equal(m.records["beat-drop"].bestScore, 52000);
+  assert.equal(m.records["beat-drop"].bestCombo, 112);
+  assert.equal(m.records["beat-drop"].bestRank, "S");
+  assert.equal(m.records["beat-drop"].plays, 8);
+  assert.equal(m.records["beat-drop"].tracks["neon-pulse"].bestScore, 52000);
+  assert.equal(m.records["beat-drop"].tracks["neon-pulse"].bestCombo, 112);
+  assert.equal(m.records["beat-drop"].tracks["sunday-breeze"].bestScore, 21000);
+  assert.equal(m.records["beat-drop"].tracks["hyper-nova"].bestScore, 64000);
+  assert.equal(m.records["orbit-merge"].bestScore, 9800);
+  assert.equal(m.records["neon-drift"].bestScore, 18500);
+  assert.equal(m.records["echo-pulse"].bestScore, 7600);
+  assert.equal(m.records["star-ricochet"].bestScore, 12400);
+  assert.equal(m.records["sky-stack"].bestScore, 4200);
+
+  // Idempotency: re-merging the same mobile code does not inflate plays
+  const secondMerge = mergeSaveCode(mobileCode);
+  assert.equal(secondMerge.ok, true);
+  assert.equal(secondMerge.state.records["orbit-merge"].plays, 11);
+  assert.equal(secondMerge.state.records["beat-drop"].plays, 8);
+
+  // Default importSaveCode(desktopCode) still preserves overwrite semantics
+  const overwriteRes = importSaveCode(desktopCode);
+  assert.equal(overwriteRes.ok, true);
+  assert.equal(overwriteRes.merged, false);
+  assert.equal(overwriteRes.state.records["echo-pulse"], undefined);
+  assert.equal(overwriteRes.state.records["orbit-merge"], undefined);
+});
+
+// 98. v2.16.0 mergeStates prototype pollution & malformed payload boundary sanitization
+test("98. mergeStates rejects malicious keys, NaN/negative scores, and preserves local audioOffsetMs on legacy payloads", () => {
+  const local = normalizeState({
+    version: 2,
+    settings: { muted: false, comfortMode: true, comfortInitialized: true, audioOffsetMs: 35, lastPlayedId: null },
+    records: {
+      "echo-pulse": { bestScore: 4800, bestCombo: 10, bestRank: "A", plays: 4, tracks: {} },
+    },
+  });
+  const maliciousIncoming = JSON.parse(
+    '{"version":2,"settings":{"lastPlayedId":"sky-stack"},"records":{"__proto__":{"polluted":true,"bestScore":999999},"constructor":{"bestScore":999},"echo-pulse":{"bestScore":"NaN","bestCombo":-50,"bestRank":"INVALID","plays":-9,"tracks":{"bad track!":{"bestScore":999}}},"sky-stack":{"bestScore":3100,"bestCombo":6,"bestRank":"S","plays":2}}}'
+  );
+
+  const merged = mergeStates(local, maliciousIncoming);
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged.records, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged.records, "constructor"), false);
+  assert.equal(merged.records["echo-pulse"].bestScore, 4800);
+  assert.equal(merged.records["echo-pulse"].bestCombo, 10);
+  assert.equal(merged.records["echo-pulse"].bestRank, "A");
+  assert.equal(merged.records["echo-pulse"].plays, 4);
+  assert.equal(merged.records["echo-pulse"].tracks["bad track!"], undefined);
+  assert.equal(merged.records["sky-stack"].bestScore, 3100);
+  assert.equal(merged.settings.audioOffsetMs, 35);
+  assert.equal(merged.settings.lastPlayedId, "sky-stack");
+});
+
+// 99. v2.16.0 InputRouter desktop modifier-key guard (Cmd/Ctrl/Alt) without breaking normal/UI guards
+test("99. InputRouter ignores Cmd/Ctrl/Alt modifier combos without preventDefault while keeping normal keys active", () => {
+  const winListeners = {};
+  const origWin = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      winListeners[type] = fn;
+    },
+    removeEventListener(type) {
+      delete winListeners[type];
+    },
+  };
+  try {
+    let presses = 0;
+    const target = {
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const router = new InputRouter(target, {
+      keys: new Set(["Space", "KeyD", "Enter"]),
+      onPress: () => {
+        presses += 1;
+      },
+    });
+    router.attach();
+
+    let prevented = 0;
+    const playTarget = { tagName: "CANVAS", closest: () => null };
+    winListeners.keydown({ target: playTarget, code: "KeyD", ctrlKey: true, repeat: false, preventDefault() { prevented += 1; } });
+    winListeners.keydown({ target: playTarget, code: "Enter", metaKey: true, repeat: false, preventDefault() { prevented += 1; } });
+    winListeners.keydown({ target: playTarget, code: "Space", altKey: true, repeat: false, preventDefault() { prevented += 1; } });
+    assert.equal(presses, 0, "modifier combos must not trigger game input");
+    assert.equal(prevented, 0, "modifier combos must not call preventDefault()");
+
+    // Normal keypress still works
+    winListeners.keydown({ target: playTarget, code: "Space", repeat: false, preventDefault() { prevented += 1; } });
+    assert.equal(presses, 1);
+    assert.equal(prevented, 1);
+    router.destroy();
+  } finally {
+    globalThis.window = origWin;
+  }
+});
+
+// 100. v2.16.0 Hub Save Modal Smart-Merge UI, MODAL_FOCUS_ORDER completeness, button caps & version sync
+test("100. Hub save modal includes mergeCodeBtn in MODAL_FOCUS_ORDER, preserves 4 topbar / 2 stage buttons, and aligns v2.16.0", () => {
+  const html = readFileSync(resolve("index.html"), "utf8");
+  const appSrc = readFileSync(resolve("src/hub/app.js"), "utf8");
+  const cssSrc = readFileSync(resolve("styles/hub.css"), "utf8");
+  const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8"));
+  const swSrc = readFileSync(resolve("sw.js"), "utf8");
+
+  assert.ok(html.includes('id="mergeCodeBtn"'), "index.html must include #mergeCodeBtn");
+  assert.ok(html.includes('id="applyCodeBtn"'), "index.html must keep #applyCodeBtn");
+  assert.ok(
+    appSrc.includes("const MODAL_FOCUS_ORDER = [exportCodeInput, copyCodeBtn, importCodeInput, mergeCodeBtn, applyCodeBtn, closeModalBtn];"),
+    "MODAL_FOCUS_ORDER must include mergeCodeBtn in exact tab order"
+  );
+  assert.ok(appSrc.includes("importSaveCode(importCodeInput.value, { merge })"), "app.js must route merge flag to importSaveCode");
+  assert.ok(cssSrc.includes(".modal-import-actions .pill-btn") && cssSrc.includes("min-height: 44px"), "modal action buttons must keep >= 44px touch target");
+
+  // Topbar stays capped at 4 buttons (no 5th-button narrow-screen bloat)
+  const topbarBlock = html.match(/<div class="topbar-controls">([\s\S]*?)<\/div>/)?.[1] || "";
+  const topbarBtnCount = (topbarBlock.match(/<button\b/g) || []).length;
+  assert.equal(topbarBtnCount, 4, `topbar-controls must stay capped at 4 buttons, got ${topbarBtnCount}`);
+
+  // Stage quick controls stay strictly capped at 2 buttons
+  const stageBlock = html.match(/id="stageQuickControls"[\s\S]*?>([\s\S]*?)<\/div>/)?.[1] || "";
+  const stageBtnCount = (stageBlock.match(/<button\b/g) || []).length;
+  assert.equal(stageBtnCount, 2, `stageQuickControls must stay capped at 2 buttons, got ${stageBtnCount}`);
+
+  // Version sync across package.json & sw.js
+  assert.equal(pkg.version, "2.16.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.16.0";'), "sw.js CACHE_NAME must match v2.16.0");
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
