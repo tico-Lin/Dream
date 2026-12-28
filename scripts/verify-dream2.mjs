@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.13.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.14.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
  * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
@@ -40,9 +40,14 @@ import {
   EVT_GAME_OVER,
 } from "../src/games/orbit-merge/engine.js";
 import {
+  WORLD_W as ND_WORLD_W,
+  WORLD_H as ND_WORLD_H,
+  ROAD_LEFT as ND_ROAD_LEFT,
+  ROAD_RIGHT as ND_ROAD_RIGHT,
   LANE_COUNT,
   PLAYER_Y,
   GAME_DURATION,
+  GRAZE_DECAY_SEC,
   MAX_OBS,
   MAX_MULTIPLIER,
   EVT_GRAZE,
@@ -140,7 +145,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.13.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.14.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -248,11 +253,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.13.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.14.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.13.0");
-  assert.ok(sw.includes("dream-arcade-v2.13.0"));
+  assert.equal(pkg.version, "2.14.0");
+  assert.ok(sw.includes("dream-arcade-v2.14.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1960,8 +1965,7 @@ test("84. STAR RICOCHET keyboard e.repeat guard, KeyR restart, canvasRect/HUD ca
 test("85. storage.js audioOffsetMs boundary sanitization, full 6-cartridge DRM2- roundtrip & v2.13.0 sw.js sync", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.13.0");
-  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.13.0";'), "sw.js CACHE_NAME must match v2.13.0");
+  assert.ok(sw.includes(`const CACHE_NAME = "dream-arcade-v${pkg.version}";`), "sw.js CACHE_NAME must match package.json version");
 
   assert.equal(normalizeState({ settings: { audioOffsetMs: -999 } }).settings.audioOffsetMs, -150);
   assert.equal(normalizeState({ settings: { audioOffsetMs: 999 } }).settings.audioOffsetMs, 150);
@@ -1988,6 +1992,109 @@ test("85. storage.js audioOffsetMs boundary sanitization, full 6-cartridge DRM2-
     assert.equal(imported.state.records[id]?.bestScore, full6State.records[id].bestScore);
     assert.equal(imported.state.records[id]?.bestRank, "S");
   }
+});
+
+test("86. NEON DRIFT GRAZE_DECAY_SEC export, live decay arc, zero graze hitStop, tether & 3s zero-text arrows", () => {
+  assert.equal(GRAZE_DECAY_SEC, 2.8, "GRAZE_DECAY_SEC must be exported as 2.8s");
+  const idxSrc = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
+  assert.ok(idxSrc.includes("engine.grazeTimer / GRAZE_DECAY_SEC"), "Player aura must render real-time graze decay arc");
+  assert.ok(idxSrc.includes("tetherTimer = 0.18;"), "EVT_GRAZE must trigger 0.18s electric tether");
+  assert.ok(idxSrc.includes('ctx.fillText("◀"') && idxSrc.includes('ctx.fillText("▶"'), "Opening cue must use zero-text ◀/▶ arrows");
+  assert.ok(!idxSrc.includes("滑動或點擊左右切換車道"), "Must remove verbose Chinese opening text");
+
+  // Confirm EVT_GRAZE does NOT call triggerHitStop (zero-stutter flow)
+  const grazeBlock = idxSrc.match(/if \(type === EVT_GRAZE\) \{([\s\S]*?)\n      \} else if \(type === EVT_HIT\)/);
+  assert.ok(grazeBlock, "EVT_GRAZE handler block must exist");
+  assert.ok(!grazeBlock[1].includes("triggerHitStop"), "EVT_GRAZE must not trigger hitStop");
+});
+
+test("87. NEON DRIFT KIND_LONG dual-X silhouette, #0b0f19 WCAG AA contrast (>= 4.5:1) & 360x640 safe-zone clearance", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
+  assert.ok(idxSrc.includes('const COLOR_MOTIF_DARK = "#0b0f19"'), "Must use #0b0f19 high-contrast hazard motif");
+  assert.ok(idxSrc.includes("if (kind === KIND_LONG)") && idxSrc.includes("oy - 18") && idxSrc.includes("oy + 18"), "KIND_LONG must draw dual-X silhouette");
+
+  const relLum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (a, b) => {
+    const la = relLum(a);
+    const lb = relLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  assert.ok(contrastRatio("#ff6b9d", "#0b0f19") >= 4.5, "Vivid obstacle motif must meet WCAG AA >= 4.5:1");
+  assert.ok(contrastRatio("#d95d88", "#0b0f19") >= 4.5, "Comfort obstacle motif must meet WCAG AA >= 4.5:1");
+
+  // Replicate resize() math at 360x640 and verify road clears #stageQuickControls (x:[302,346])
+  const viewW = 360;
+  const viewH = 640;
+  const topPad = 76;
+  const botPad = 18;
+  const scale = Math.min((viewW - 24) / ND_WORLD_W, (viewH - topPad - botPad) / ND_WORLD_H);
+  const offsetX = (viewW - ND_WORLD_W * scale) * 0.5;
+  const roadRightPx = offsetX + ND_ROAD_RIGHT * scale;
+  const roadLeftPx = offsetX + ND_ROAD_LEFT * scale;
+  assert.ok(roadRightPx <= 302, `360x640 road right (${roadRightPx.toFixed(2)}) overlaps #stageQuickControls (x=302)`);
+  assert.ok(roadLeftPx >= 0, `360x640 road left (${roadLeftPx.toFixed(2)}) out of bounds`);
+});
+
+test("88. NEON DRIFT zero-GC rendering audit (no setLineDash, LUTs, batched dividers, numeric bgGrad & dirty HUD)", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
+  assert.ok(!idxSrc.includes("ctx.setLineDash("), "NEON DRIFT must not allocate arrays via ctx.setLineDash per frame");
+  assert.ok(idxSrc.includes("const GRAZE_SEG_COS = new Float32Array"), "Idle aura must use precomputed Float32Array segments");
+  assert.ok(idxSrc.includes("const RAIL_STROKE_LUT = Object.freeze("), "Road rails must use frozen RAIL_STROKE_LUT");
+  assert.ok(idxSrc.includes("if (!bgGrad || bgGradH !== viewH || bgGradComfort !== cFlag)"), "bgGrad cache must use numeric keys");
+  assert.ok(idxSrc.includes("if (s !== lastHudScore)"), "syncHud() must dirty-check before DOM writes");
+
+  // Confirm lane divider loop batches into a single ctx.stroke()
+  const divBlock = idxSrc.match(/for \(let l = 1; l < LANE_COUNT; l\+\+\) \{([\s\S]*?)\n    ctx\.stroke\(\);/);
+  assert.ok(divBlock, "Lane dividers must batch into a single ctx.stroke()");
+  assert.ok(!divBlock[1].includes("ctx.stroke()"), "Lane divider loop must not call ctx.stroke() per dash");
+});
+
+test("89. NEON DRIFT comfortMode audio/particle softening, distinct EVT_HIT, new-best fanfare & pointer/pause invariants", () => {
+  const idxSrc = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
+  assert.ok(idxSrc.includes("const gainScale = comfort ? 0.78 : 1.0;"), "scheduleGroove must soften voice gain in comfortMode");
+  assert.ok(idxSrc.includes('audio.playHitFeedback("MISS")'), "EVT_HIT must play distinct MISS crunch feedback");
+  assert.ok(idxSrc.includes("audio.playNewBestFanfare()"), "EVT_FINISH must trigger playNewBestFanfare() on new best");
+  assert.ok(idxSrc.includes("canvasRect = canvas.getBoundingClientRect();"), "onPointerDown must refresh canvasRect");
+
+  const startRunBlock = idxSrc.match(/function startNewRun\(\) \{([\s\S]*?)\n  \}/);
+  assert.ok(startRunBlock, "startNewRun() must exist");
+  assert.ok(startRunBlock[1].includes("pointerDown = false;") && startRunBlock[1].includes("activePointerId = null;"), "startNewRun() must reset pointer state");
+
+  // Preserve Test 58 invariants
+  assert.ok(idxSrc.includes("visibilitychange") && idxSrc.includes("resumeGuardUntilMs = performance.now() + 180"), "NEON DRIFT must preserve visibilitychange auto-pause & 180ms resume guard");
+});
+
+test("90. DRM2- v2.13.0 -> v2.14.0 backward compatibility & sw.js dream-arcade-v2.14.0 sync", () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const sw = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.equal(pkg.version, "2.14.0");
+  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.14.0";'), "sw.js CACHE_NAME must match v2.14.0");
+
+  // v2.13.0 save code with audioOffsetMs & neon-drift record
+  const v213State = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "neon-drift", comfortInitialized: true, audioOffsetMs: 15 },
+    records: {
+      "neon-drift": { bestScore: 19400, bestCombo: 18, bestRank: "S", plays: 7, tracks: {} },
+      "star-ricochet": { bestScore: 9800, bestCombo: 40, bestRank: "S", plays: 5, tracks: {} },
+    },
+  };
+  const code = exportSaveCode(v213State);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.settings.audioOffsetMs, 15);
+  assert.equal(imported.state.settings.lastPlayedId, "neon-drift");
+  assert.equal(imported.state.records["neon-drift"]?.bestScore, 19400);
+
+  // Legacy payload omitting audioOffsetMs must default cleanly to 0
+  const legacyNorm = normalizeState({ version: 2, settings: { muted: false, comfortMode: false }, records: {} });
+  assert.equal(legacyNorm.settings.audioOffsetMs, 0);
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

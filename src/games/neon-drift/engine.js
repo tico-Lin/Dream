@@ -21,7 +21,7 @@ export const MAX_MULTIPLIER = 8;
 
 const MAX_STEP_DT = 0.05;
 const SMOOTH_TIME = 0.044;
-const GRAZE_DECAY_SEC = 2.8;
+export const GRAZE_DECAY_SEC = 2.8;
 const INVULN_SEC = 1.1;
 const SLOWDOWN_SEC = 0.85;
 

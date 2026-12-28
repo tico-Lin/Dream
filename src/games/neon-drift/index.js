@@ -1,12 +1,13 @@
 /**
  * Dream 2.0 — NEON DRIFT Cartridge (30s One-Finger Lane Dodger & Near-Miss Multiplier)
  * Zero external dependencies, thumb-safe tap/swipe + keyboard controls,
- * 136 BPM dynamic 3-stage synthwave lookahead groove, colorblind-safe triple-coding,
- * comfortMode low-glare guardrails, and isolated cartridge teardown.
+ * 136 BPM dynamic 3-stage synthwave lookahead groove, real-time graze decay arc & tether,
+ * WCAG AA colorblind-safe triple-coding, zero-GC rendering, comfortMode low-glare guardrails,
+ * and isolated cartridge teardown.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, loadState } from "../../core/storage.js";
+import { recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -16,6 +17,7 @@ import {
   LANE_W,
   PLAYER_Y,
   GAME_DURATION,
+  GRAZE_DECAY_SEC,
   MAX_OBS,
   EVT_SWITCH,
   EVT_GRAZE,
@@ -27,8 +29,10 @@ import {
 } from "./engine.js";
 
 const COLOR_PRIMARY = "#ff6b9d";
+const COLOR_PRIMARY_COMFORT = "#d95d88";
 const COLOR_ACCENT = "#5ce1e6";
 const COLOR_GOLD = "#ffd166";
+const COLOR_MOTIF_DARK = "#0b0f19"; // >= 6.82:1 vs Vivid, >= 4.81:1 vs Comfort (WCAG AA)
 
 const BPM = 136;
 const STEP_DUR = 60 / BPM / 4; // 16th note
@@ -43,6 +47,29 @@ const CHORD_TABLE = [
   [48, 51, 55],
 ];
 const LEAD_ARP = [65, 68, 72, 75, 72, 68, 70, 72];
+const CHORD_FINISH = [60, 64, 67, 72];
+
+// Precomputed zero-GC 12-segment aura ring (eliminates per-frame setLineDash array allocations)
+const GRAZE_SEG_COUNT = 12;
+const GRAZE_SEG_SPAN = (Math.PI * 2) / GRAZE_SEG_COUNT;
+const GRAZE_ARC_LEN = GRAZE_SEG_SPAN * 0.52;
+const GRAZE_RING_R = 28;
+const GRAZE_SEG_COS = new Float32Array(GRAZE_SEG_COUNT);
+const GRAZE_SEG_SIN = new Float32Array(GRAZE_SEG_COUNT);
+for (let i = 0; i < GRAZE_SEG_COUNT; i++) {
+  const a = i * GRAZE_SEG_SPAN;
+  GRAZE_SEG_COS[i] = Math.cos(a) * GRAZE_RING_R;
+  GRAZE_SEG_SIN[i] = Math.sin(a) * GRAZE_RING_R;
+}
+
+// Precomputed zero-GC guardrail stroke LUT (eliminates per-frame rgba template strings)
+const RAIL_LEVELS = 16;
+const RAIL_STROKE_LUT = Object.freeze(
+  Array.from({ length: RAIL_LEVELS + 1 }, (_, i) => {
+    const a = (0.35 + (i / RAIL_LEVELS) * 0.4).toFixed(2);
+    return `rgba(92, 225, 230, ${a})`;
+  })
+);
 
 export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -89,6 +116,11 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   let audioStarted = false;
   let resumeGuardUntilMs = 0;
 
+  // HUD dirty-check cache (eliminates 60Hz redundant DOM writes)
+  let lastHudScore = -1;
+  let lastHudTenths = -1;
+  let lastHudMult = -1;
+
   // Viewport transform cache
   let viewW = 360;
   let viewH = 640;
@@ -104,6 +136,13 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   let floatX = WORLD_W * 0.5;
   let floatY = PLAYER_Y - 52;
   let floatTimer = 0;
+
+  // Zero-GC graze tether spark state
+  let tetherTimer = 0;
+  let tetherX0 = WORLD_W * 0.5;
+  let tetherY0 = PLAYER_Y;
+  let tetherX1 = WORLD_W * 0.5;
+  let tetherY1 = PLAYER_Y;
 
   // Pointer gesture state
   let pointerDown = false;
@@ -128,6 +167,24 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = topPad + (availH - WORLD_H * scale) * 0.5;
     canvasRect = canvas.getBoundingClientRect();
+  }
+
+  function syncHud() {
+    const s = Math.floor(engine.score);
+    if (s !== lastHudScore) {
+      lastHudScore = s;
+      scoreEl.textContent = s.toLocaleString();
+    }
+    const tenths = Math.ceil(engine.timeLeft * 10);
+    if (tenths !== lastHudTenths) {
+      lastHudTenths = tenths;
+      timerEl.textContent = `${(tenths * 0.1).toFixed(1)}s`;
+    }
+    if (engine.multiplier !== lastHudMult) {
+      lastHudMult = engine.multiplier;
+      multEl.textContent = `×${engine.multiplier}`;
+      multEl.classList.toggle("on", engine.multiplier >= 2);
+    }
   }
 
   function unlockAndSyncAudio() {
@@ -179,6 +236,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
       engine.paused = true;
       pointerDown = false;
       activePointerId = null;
+      swipeTriggered = false;
       renderPauseOverlay();
     } else {
       engine.paused = false;
@@ -199,12 +257,16 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     engine.reset();
     feel.reset();
     floatTimer = 0;
+    tetherTimer = 0;
+    pointerDown = false;
+    activePointerId = null;
+    swipeTriggered = false;
     resumeGuardUntilMs = 0;
     overlay.classList.add("hidden");
-    scoreEl.textContent = "0";
-    timerEl.textContent = `${GAME_DURATION.toFixed(1)}s`;
-    multEl.textContent = "×1";
-    multEl.classList.remove("on");
+    lastHudScore = -1;
+    lastHudTenths = -1;
+    lastHudMult = -1;
+    syncHud();
     if (audio.ctx) {
       nextBeatTime = audio.currentTime + 0.04;
       stepIndex = 0;
@@ -250,7 +312,8 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     const now = audio.currentTime;
     if (nextBeatTime < now - 0.12) nextBeatTime = now + 0.03;
 
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const gainScale = comfort ? 0.78 : 1.0;
     const elapsed = engine.elapsed;
     const mult = engine.multiplier;
 
@@ -261,30 +324,30 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
       // Stage 1 (0-30s): Kick + Offbeat Hat + Driving Bass
       if ((s & 3) === 0) {
-        audio.playKick(t, 0.56);
+        audio.playKick(t, 0.56 * gainScale);
         feel.triggerBassPump(mult >= 4 ? 0.55 : 0.28, comfort);
       }
       if ((s & 3) === 2) {
-        audio.playHat(t, s === 10, 0.22);
+        audio.playHat(t, s === 10, 0.22 * gainScale);
       }
       if ((s & 1) === 0) {
         const root = BASS_ROOTS[bar];
         const midi = (s & 2) === 0 ? root : root + 12;
-        audio.playBass(t, midi, STEP_DUR * 0.9, 0.22);
+        audio.playBass(t, midi, STEP_DUR * 0.9, 0.22 * gainScale);
       }
 
       // Stage 2 (10-30s or mult >= 2): Snare + Chord Stabs
       if (elapsed >= 10 || mult >= 2) {
-        if (s === 4 || s === 12) audio.playSnare(t, 0.34);
+        if (s === 4 || s === 12) audio.playSnare(t, 0.34 * gainScale);
         if (s === 0 || s === 6 || s === 12) {
-          audio.playChord(t, CHORD_TABLE[bar], STEP_DUR * 2.1, 0.12);
+          audio.playChord(t, CHORD_TABLE[bar], STEP_DUR * 2.1, 0.12 * gainScale);
         }
       }
 
       // Stage 3 (20-30s or mult >= 4): 16th Hat + Synthwave Lead Arp
       if (elapsed >= 20 || mult >= 4) {
-        if ((s & 1) === 1) audio.playHat(t, false, 0.1);
-        audio.playLead(t, LEAD_ARP[s & 7], STEP_DUR * 0.8, 0.12);
+        if ((s & 1) === 1) audio.playHat(t, false, 0.1 * gainScale);
+        audio.playLead(t, LEAD_ARP[s & 7], STEP_DUR * 0.8, 0.12 * gainScale);
       }
 
       nextBeatTime += STEP_DUR;
@@ -293,7 +356,8 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   }
 
   function flushEngineEvents() {
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const gainScale = comfort ? 0.78 : 1.0;
     const now = audio.currentTime;
 
     for (let i = 0; i < engine.evtCount; i++) {
@@ -304,14 +368,24 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
       const midi = engine.evtMidi[i];
 
       if (type === EVT_SWITCH) {
-        audio.playUiClick(val > 0 ? 640 : 540);
+        if (audio.ctx) {
+          audio.playLead(now, val > 0 ? 79 : 74, 0.045, 0.12 * gainScale);
+        } else {
+          audio.playUiClick(val > 0 ? 640 : 540);
+        }
       } else if (type === EVT_GRAZE) {
-        if (audio.ctx) audio.playLead(now, midi, 0.14, 0.22);
+        if (audio.ctx) audio.playLead(now, midi, 0.14, 0.22 * gainScale);
         feel.spawnRing(ex, ey, 14, 54, COLOR_ACCENT, 0.28, 3.5);
-        feel.spawnBurst(ex, ey, 10, COLOR_ACCENT, 80, 240, 3.5);
+        feel.spawnBurst(ex, ey, comfort ? 5 : 10, COLOR_ACCENT, 80, 240, 3.5);
         feel.addShake(0.18, comfort);
-        feel.triggerHitStop(0.022, comfort);
         feel.vibrate(10, comfort);
+
+        // Electric graze tether connecting player ship to grazed barrier (zero GC)
+        tetherX0 = engine.playerX;
+        tetherY0 = PLAYER_Y;
+        tetherX1 = ex * 2 - engine.playerX;
+        tetherY1 = ey * 2 - PLAYER_Y;
+        tetherTimer = 0.18;
 
         floatText = `擦彈 ×${engine.multiplier} +${val}`;
         floatColor = engine.multiplier >= 4 ? COLOR_GOLD : COLOR_ACCENT;
@@ -319,8 +393,11 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
         floatY = PLAYER_Y - 46;
         floatTimer = 0.72;
       } else if (type === EVT_HIT) {
-        if (audio.ctx) audio.playKick(now, 0.82);
-        feel.spawnBurst(ex, ey, 18, COLOR_PRIMARY, 90, 290, 4.5);
+        if (audio.ctx) {
+          audio.playHitFeedback("MISS");
+          audio.playBass(now, 33, 0.16, 0.28 * gainScale);
+        }
+        feel.spawnBurst(ex, ey, comfort ? 8 : 18, COLOR_PRIMARY, 90, 290, 4.5);
         feel.spawnRing(ex, ey, 18, 72, COLOR_PRIMARY, 0.34, 4);
         feel.addShake(0.42, comfort);
         feel.triggerHitStop(0.035, comfort);
@@ -332,9 +409,15 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
         floatY = PLAYER_Y - 50;
         floatTimer = 0.85;
       } else if (type === EVT_FINISH) {
-        if (audio.ctx) audio.playChord(now, [60, 64, 67, 72], 0.65, 0.22);
         const summary = engine.getSummary();
         const saved = recordGameResult("neon-drift", summary);
+        if (audio.ctx) {
+          if (saved.isNewBest) {
+            audio.playNewBestFanfare();
+          } else {
+            audio.playChord(now, CHORD_FINISH, 0.65, 0.22 * gainScale);
+          }
+        }
         if (onScoreSaved) onScoreSaved();
         showResults(summary, saved.isNewBest);
       }
@@ -348,6 +431,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     unlockAndSyncAudio();
+    canvasRect = canvas.getBoundingClientRect();
     pointerDown = true;
     activePointerId = e.pointerId;
     startX = e.clientX;
@@ -436,7 +520,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
     ctx.save();
     // Solid barrier fill (distinct coral-pink; turns cyan-rimmed once grazed)
-    ctx.fillStyle = grazed ? "rgba(92, 225, 230, 0.28)" : comfort ? "#d95d88" : COLOR_PRIMARY;
+    ctx.fillStyle = grazed ? "rgba(92, 225, 230, 0.28)" : comfort ? COLOR_PRIMARY_COMFORT : COLOR_PRIMARY;
     ctx.beginPath();
     ctx.roundRect(x, y, ow, oh, 10);
     ctx.fill();
@@ -446,14 +530,28 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     ctx.lineWidth = kind === KIND_LONG ? 2.5 : 2;
     ctx.stroke();
 
-    // Non-color geometric hazard motif (inner chevron / X)
-    ctx.strokeStyle = grazed ? COLOR_ACCENT : "rgba(15, 23, 42, 0.55)";
-    ctx.lineWidth = 2.4;
+    // High-contrast WCAG AA non-color geometric hazard motif (dual-X for KIND_LONG, single-X for KIND_BLOCK)
+    ctx.strokeStyle = grazed ? COLOR_ACCENT : COLOR_MOTIF_DARK;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(ox - 10, oy - 8);
-    ctx.lineTo(ox + 10, oy + 8);
-    ctx.moveTo(ox + 10, oy - 8);
-    ctx.lineTo(ox - 10, oy + 8);
+    if (kind === KIND_LONG) {
+      const yTop = oy - 18;
+      const yBot = oy + 18;
+      ctx.moveTo(ox - 10, yTop - 7);
+      ctx.lineTo(ox + 10, yTop + 7);
+      ctx.moveTo(ox + 10, yTop - 7);
+      ctx.lineTo(ox - 10, yTop + 7);
+      ctx.moveTo(ox - 10, yBot - 7);
+      ctx.lineTo(ox + 10, yBot + 7);
+      ctx.moveTo(ox + 10, yBot - 7);
+      ctx.lineTo(ox - 10, yBot + 7);
+    } else {
+      ctx.moveTo(ox - 10, oy - 8);
+      ctx.lineTo(ox + 10, oy + 8);
+      ctx.moveTo(ox + 10, oy - 8);
+      ctx.lineTo(ox - 10, oy + 8);
+    }
     ctx.stroke();
     ctx.restore();
   }
@@ -470,17 +568,38 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
         : 0.42 + 0.35 * Math.sin(engine.invulnTimer * 14);
     }
 
-    // Soft outer graze aura ring (shows near-miss affinity)
-    ctx.strokeStyle =
-      engine.multiplier >= 4
-        ? "rgba(255, 209, 102, 0.45)"
-        : "rgba(92, 225, 230, 0.28)";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 28, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Zero-GC outer graze aura ring + real-time grazeTimer decay arc (when multiplier >= 2)
+    if (engine.multiplier >= 2 && engine.grazeTimer > 0) {
+      const ratio = Math.max(0, Math.min(1, engine.grazeTimer / GRAZE_DECAY_SEC));
+      const lowTime = engine.grazeTimer <= 0.8;
+      // Subtle track backing ring
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, GRAZE_RING_R, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Live decay arc from 12 o'clock clockwise (zero strobe in comfortMode)
+      ctx.strokeStyle = lowTime
+        ? (comfort ? "#f59e0b" : COLOR_PRIMARY)
+        : (engine.multiplier >= 4 ? COLOR_GOLD : COLOR_ACCENT);
+      ctx.lineWidth = lowTime && !comfort ? 3.5 : 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, GRAZE_RING_R, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * ratio);
+      ctx.stroke();
+    } else {
+      // Precomputed 12-segment dashed aura ring (zero array allocation)
+      ctx.strokeStyle = "rgba(92, 225, 230, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < GRAZE_SEG_COUNT; i++) {
+        const a0 = i * GRAZE_SEG_SPAN;
+        ctx.moveTo(GRAZE_SEG_COS[i], GRAZE_SEG_SIN[i]);
+        ctx.arc(0, 0, GRAZE_RING_R, a0, a0 + GRAZE_ARC_LEN);
+      }
+      ctx.stroke();
+    }
 
     // Thruster flame scales smoothly with multiplier
     const flameLen = 22 + engine.multiplier * 2.2 + feel.bassPump * 5;
@@ -516,18 +635,20 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   }
 
   let bgGrad = null;
-  let bgGradKey = "";
+  let bgGradH = 0;
+  let bgGradComfort = -1;
 
   function render() {
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
+    const cFlag = comfort ? 1 : 0;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
-    if (!bgGrad || bgGradKey !== nextBgKey) {
+    if (!bgGrad || bgGradH !== viewH || bgGradComfort !== cFlag) {
       bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
       bgGrad.addColorStop(0, comfort ? "#101420" : "#0b0917");
       bgGrad.addColorStop(1, comfort ? "#171d2c" : "#150e28");
-      bgGradKey = nextBgKey;
+      bgGradH = viewH;
+      bgGradComfort = cFlag;
     }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
@@ -547,9 +668,9 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     ctx.roundRect(ROAD_LEFT, 0, ROAD_RIGHT - ROAD_LEFT, WORLD_H, 16);
     ctx.fill();
 
-    // Outer neon guardrails pulsing gently with bass
-    const railAlpha = comfort ? 0.35 : 0.45 + feel.bassPump * 0.3;
-    ctx.strokeStyle = `rgba(92, 225, 230, ${railAlpha})`;
+    // Outer neon guardrails pulsing gently with bass (zero-GC LUT)
+    const railIdx = comfort ? 0 : Math.min(RAIL_LEVELS, Math.max(0, (feel.bassPump * RAIL_LEVELS) | 0));
+    ctx.strokeStyle = RAIL_STROKE_LUT[railIdx];
     ctx.lineWidth = comfort ? 2.5 : 3 + feel.bassPump * 1.4;
     ctx.beginPath();
     ctx.moveTo(ROAD_LEFT, 0);
@@ -558,19 +679,19 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     ctx.lineTo(ROAD_RIGHT, WORLD_H);
     ctx.stroke();
 
-    // Low-glare scrolling lane dividers (opacity <= 0.18)
+    // Batched low-glare scrolling lane dividers (single draw call)
     ctx.strokeStyle = comfort ? "rgba(148, 163, 184, 0.14)" : "rgba(92, 225, 230, 0.18)";
     ctx.lineWidth = 2;
     const scroll = engine.roadScroll;
+    ctx.beginPath();
     for (let l = 1; l < LANE_COUNT; l++) {
       const lx = ROAD_LEFT + l * LANE_W;
       for (let y = scroll - 64; y < WORLD_H; y += 64) {
-        ctx.beginPath();
         ctx.moveTo(lx, y);
         ctx.lineTo(lx, y + 28);
-        ctx.stroke();
       }
     }
+    ctx.stroke();
 
     // Active target lane subtle floor glow
     const activeLaneLeft = ROAD_LEFT + engine.targetLane * LANE_W;
@@ -591,20 +712,39 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
       );
     }
 
+    // Brief electric graze tether spark (zero GC)
+    if (tetherTimer > 0) {
+      const alpha = Math.min(1, tetherTimer / 0.18) * (comfort ? 0.55 : 0.9);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = engine.multiplier >= 4 ? COLOR_GOLD : COLOR_ACCENT;
+      ctx.lineWidth = comfort ? 2.5 : 3.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(tetherX0, tetherY0);
+      ctx.lineTo(tetherX1, tetherY1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Player ship
     drawPlayerShip(comfort);
 
     // FeelKit particles & shockwave rings
     feel.render(ctx);
 
-    // 3-second zero-text visual cue (fades out once player switches or after 2.6s)
+    // 3-second zero-text directional cue (flanking arrows fade out after first lane switch or 2.6s)
     if (engine.switchCount === 0 && engine.elapsed < 2.6 && !engine.finished) {
+      const fade = Math.max(0, 1 - engine.elapsed / 2.6);
+      const drift = comfort ? 0 : Math.sin(engine.elapsed * 9) * 5;
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - engine.elapsed / 2.6);
-      ctx.fillStyle = "rgba(248, 250, 252, 0.85)";
-      ctx.font = "700 14px system-ui, sans-serif";
+      ctx.globalAlpha = fade * (comfort ? 0.65 : 0.85);
+      ctx.fillStyle = COLOR_ACCENT;
+      ctx.font = "900 22px system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("← 左右輕點或滑動切線，貼身擦彈倍率翻倍 →", WORLD_W * 0.5, PLAYER_Y + 76);
+      ctx.textBaseline = "middle";
+      ctx.fillText("◀", engine.playerX - 58 - drift, PLAYER_Y);
+      ctx.fillText("▶", engine.playerX + 58 + drift, PLAYER_Y);
       ctx.restore();
     }
 
@@ -633,6 +773,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     lastFrameMs = nowMs;
 
     if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - rawDt);
+    if (tetherTimer > 0) tetherTimer = Math.max(0, tetherTimer - rawDt);
 
     // Honor FeelKit hitStop without freezing audio clock
     const simDt = feel.hitStopSec > 0 ? 0 : rawDt;
@@ -642,10 +783,9 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     flushEngineEvents();
     feel.step(rawDt, Boolean(getSettings().comfortMode));
 
-    scoreEl.textContent = Math.floor(engine.score).toLocaleString();
-    timerEl.textContent = `${engine.timeLeft.toFixed(1)}s`;
-    multEl.textContent = `×${engine.multiplier}`;
-    multEl.classList.toggle("on", engine.multiplier >= 2);
+    if (!engine.paused && !engine.finished) {
+      syncHud();
+    }
 
     render();
     rafId = requestAnimationFrame(frame);
@@ -658,6 +798,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   }
 
   resize();
+  syncHud();
   window.addEventListener("resize", resize);
   document.addEventListener("visibilitychange", onVisibilityChange);
   rafId = requestAnimationFrame(frame);
