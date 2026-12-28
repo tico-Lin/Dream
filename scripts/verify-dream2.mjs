@@ -1,12 +1,12 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.17.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.16.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
  * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync , readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { AudioEngine, midiToFreq } from "../src/core/audio-engine.js";
@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.17.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.18.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -256,11 +256,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.17.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.17.0");
-  assert.ok(sw.includes("dream-arcade-v2.17.0"));
+  assert.equal(pkg.version, "2.18.0");
+  assert.ok(sw.includes("dream-arcade-v2.18.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1497,9 +1497,12 @@ test("62. BEAT DROP SUNDAY BREEZE 92 BPM all-ages floor & zero hold-overlap inva
     assert.ok(Number.isInteger(track.stars) && track.stars >= 1 && track.stars <= 3);
 
     const chart = buildTrackChart(track);
+    assert.ok(chart.durationSec >= 25 && chart.durationSec <= 60, `${track.id} duration out of golden range`);
+    assert.ok(chart.countInBeats >= 4);
     for (let i = 0; i < chart.notes.length - 1; i++) {
       const cur = chart.notes[i];
       const nxt = chart.notes[i + 1];
+      assert.ok(nxt.timeSec > cur.timeSec, `${track.id} notes must be strictly increasing`);
       if (cur.type === "hold") {
         assert.ok(cur.endTimeSec <= nxt.timeSec - 0.1, `${track.id} hold overlaps next note`);
       }
@@ -2349,7 +2352,7 @@ test("97. mergeStates & mergeSaveCode preserve bidirectional bests across all 6 
   assert.equal(mergedRes.merged, true);
   const m = mergedRes.state;
 
-  // Local device ergonomics preserved
+  // Local device ergonomics/settings preserved
   assert.equal(m.settings.muted, true);
   assert.equal(m.settings.comfortMode, true);
   assert.equal(m.settings.audioOffsetMs, 35);
@@ -2456,7 +2459,7 @@ test("99. InputRouter ignores Cmd/Ctrl/Alt modifier combos without preventDefaul
 });
 
 // 100. v2.16.0 Hub Save Modal Smart-Merge UI, MODAL_FOCUS_ORDER completeness, button caps & version sync
-test("100. Hub save modal includes mergeCodeBtn in MODAL_FOCUS_ORDER, preserves 4 topbar / 2 stage buttons, and aligns version sync", () => {
+test("100. Hub save modal includes mergeCodeBtn in MODAL_FOCUS_ORDER, preserves 4 topbar / 2 stage buttons, and aligns v2.16.0", () => {
   const html = readFileSync(resolve("index.html"), "utf8");
   const appSrc = readFileSync(resolve("src/hub/app.js"), "utf8");
   const cssSrc = readFileSync(resolve("styles/hub.css"), "utf8");
@@ -2695,14 +2698,118 @@ test("106. Bidirectional sw.js PRECACHE_ASSETS audit covers every runtime JS mod
   }
 });
 
-// 107. v2.17.0 release version alignment
-test("107. v2.17.0 version sync across package.json, sw.js, and README.md", () => {
+// 107. v2.17.0 changelog presence check
+test("107. README preserves v2.17.0 changelog entry", () => {
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.17.0"));
+});
+
+// 108. v2.18.0 OrbitMergeEngine 60Hz vs 120Hz vs 240Hz frame-rate-independent damping
+test("108. OrbitMergeEngine air & floor damping is frame-rate independent across 60Hz, 120Hz, and 240Hz", () => {
+  const runAtHz = (hz) => {
+    const eng = new OrbitMergeEngine({ rng: () => 0.2 });
+    eng.drop(180);
+    // Give horizontal impulse to test air damping directly before wall hit
+    const idx = eng.active.findIndex((a) => a === 1);
+    assert.ok(idx >= 0, "dropped planet must be active");
+    eng.vx[idx] = 220;
+    eng.vy[idx] = 0;
+    const dt = 1 / hz;
+    const steps = Math.round(hz * 0.25); // 0.25s flight
+    for (let s = 0; s < steps; s++) {
+      eng.step(dt);
+    }
+    return { vx: eng.vx[idx], vy: eng.vy[idx], y: eng.y[idx] };
+  };
+  const r60 = runAtHz(60);
+  const r120 = runAtHz(120);
+  const r240 = runAtHz(240);
+  const diffVx120 = Math.abs(r120.vx - r60.vx) / Math.abs(r60.vx);
+  const diffVx240 = Math.abs(r240.vx - r60.vx) / Math.abs(r60.vx);
+  assert.ok(diffVx120 < 0.01, `120Hz air damping drifted by ${(diffVx120 * 100).toFixed(2)}% (expected < 1%)`);
+  assert.ok(diffVx240 < 0.01, `240Hz air damping drifted by ${(diffVx240 * 100).toFixed(2)}% (expected < 1%)`);
+});
+
+// 109. v2.18.0 FeelKit.spawnRing comfortMode lineWidth softening & invalid maxLife guard
+test("109. FeelKit.spawnRing softens lineWidth in comfortMode and ignores non-positive/NaN maxLife", () => {
+  const fk = new FeelKit();
+  fk.spawnRing(50, 50, 10, 80, "#fff", 0, 4, false);
+  fk.spawnRing(50, 50, 10, 80, "#fff", NaN, 4, false);
+  fk.spawnRing(50, 50, 10, 80, "#fff", -0.5, 4, false);
+  assert.equal(fk.rings.filter((r) => r.active).length, 0, "invalid maxLife must not activate rings");
+
+  fk.spawnRing(50, 50, 10, 80, "#00f5d4", 0.34, 4, false);
+  fk.spawnRing(60, 60, 10, 80, "#00f5d4", 0.34, 4, true);
+  assert.equal(fk.rings[0].lineWidth, 4);
+  assert.ok(fk.rings[1].lineWidth < 4 && fk.rings[1].lineWidth >= 1.5, "comfortMode must soften ring lineWidth");
+});
+
+// 110. v2.18.0 InputRouter visibilitychange release guard
+test("110. InputRouter releases active presses when document becomes hidden via visibilitychange", () => {
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const origWin = globalThis.window;
+  const origDoc = globalThis.document;
+  const origPerf = globalThis.performance;
+  let hiddenFlag = false;
+  globalThis.window = {
+    addEventListener: (t, fn) => winListeners.set(t, fn),
+    removeEventListener: (t) => winListeners.delete(t),
+  };
+  globalThis.document = {
+    get hidden() { return hiddenFlag; },
+    addEventListener: (t, fn) => docListeners.set(t, fn),
+    removeEventListener: (t) => docListeners.delete(t),
+  };
+  globalThis.performance = { now: () => 1000 };
+  const target = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  let releases = 0;
+  try {
+    const router = new InputRouter(target, {
+      onPress: () => {},
+      onRelease: () => { releases += 1; },
+    });
+    router.attach();
+    assert.ok(docListeners.has("visibilitychange"), "InputRouter must bind document visibilitychange");
+    winListeners.get("keydown")({ code: "Space", repeat: false, preventDefault: () => {} });
+    assert.equal(router.isPressed, true);
+    hiddenFlag = true;
+    docListeners.get("visibilitychange")();
+    assert.equal(router.isPressed, false, "hidden document must clear stuck key press");
+    assert.equal(releases, 1);
+    router.destroy();
+    assert.equal(docListeners.has("visibilitychange"), false, "destroy() must unbind visibilitychange");
+  } finally {
+    globalThis.window = origWin;
+    globalThis.document = origDoc;
+    globalThis.performance = origPerf;
+  }
+});
+
+// 111. v2.18.0 orbit-merge comfort bursts/rings, zero-GC hoisted setLineDash, dialog ARIA & app.js meta
+test("111. Static audit: orbit-merge comfort burst/ring, hoisted setLineDash, dialog ARIA & app.js meta support", () => {
+  const om = readFileSync(resolve(root, "src/games/orbit-merge/index.js"), "utf8");
+  const app = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.ok(om.includes('feel.spawnBurst(ex, ey, 36, "#fef08a", 120, 380, 6, comfort)'), "orbit-merge supernova must pass comfort to spawnBurst");
+  assert.ok(om.includes('feel.spawnRing(ex, ey, 30, 220, "#fef08a", 0.55, 6, comfort)'), "orbit-merge supernova must pass comfort to spawnRing");
+  assert.ok(om.includes("const DASH_DANGER = Object.freeze([8, 8]);"), "orbit-merge must hoist DASH_DANGER");
+  assert.ok(om.includes("const DASH_AIM = Object.freeze([5, 7]);"), "orbit-merge must hoist DASH_AIM");
+  assert.ok(om.includes('setAttribute("role", "dialog")'), "orbit-merge overlay must set role=dialog");
+  assert.ok(om.includes('setAttribute("aria-modal", "true")'), "orbit-merge overlay must set aria-modal=true");
+  assert.ok(app.includes("meta.isNewBest || meta.isTrackBest"), "app.js onScoreSaved must honor isNewBest/isTrackBest metadata");
+});
+
+// 112. v2.18.0 release version alignment
+test("112. v2.18.0 version sync across package.json, sw.js, and README.md", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.17.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.17.0";'));
-  assert.ok(readme.includes("### v2.17.0"));
+  assert.equal(pkg.version, "2.18.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.18.0";'));
+  assert.ok(readme.includes("### v2.18.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

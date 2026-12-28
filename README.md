@@ -26,6 +26,15 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.18.0 (120Hz Orbit-Merge Physics, Comfort Ring/Burst Unification & InputRouter Visibility Guard)
+- **《星際合成彈珠》120Hz/144Hz/240Hz 幀率無關物理修正 (`src/games/orbit-merge/engine.js`)**：將空氣阻尼（`AIR_DAMP`）與地板靜止阻尼由固定每 substep 連乘改為以 60Hz（360 substeps/s）為基準的時間指數衰減（`Math.pow(..., subDt * 360)`），徹底消除高刷螢幕變慢的「水下糖漿」手感差異。
+- **《星際合成彈珠》護眼、零 GC 與對話框無障礙升級 (`src/games/orbit-merge/index.js`)**：合成與超新星粒子（36→18）／光環全面接入 `comfort` 降噪；將每幀 `setLineDash` 陣列抽為凍結常數（`DASH_DANGER` / `DASH_AIM`）；結算覆蓋層補齊 `role="dialog" aria-modal="true"` 並自動聚焦 `#omPlayAgain`。
+- **共用核心底座硬化 (`src/core/feel-kit.js`, `src/core/input-router.js`, `src/hub/app.js`)**：
+  - `FeelKit.spawnRing()` 補齊向後相容 `comfortMode` 線寬柔化與無效 `maxLife` 防呆。
+  - `InputRouter` 補齊 `document.visibilitychange` 隱藏分頁自動釋放按鍵／觸控守衛，防止行動端切 App 殘留按壓。
+  - `app.js` `onScoreSaved(meta)` 同步支援 `isNewBest` / `isTrackBest` 元資料並維持無參數向後相容。
+- **自動化驗證擴充 (`scripts/verify-dream2.mjs`)**：新增 Tests 108–112，共 **112/112** 測試全數通過；同步更新 `sw.js` 快取至 `dream-arcade-v2.18.0`。
+
 ### v2.17.0 — 旗艦手感與全齡無障礙底座精煉：120Hz 幀率無關震波、零 GC 光暈、單曲破紀錄慶祝音與彈窗無障礙封口
 - **共用打擊底座 `FeelKit` 跨刷新率一致化與零 GC 渲染（`src/core/feel-kit.js`）**：修正 `spawnRing()`／`step()` 衝擊波半徑公式（改為純時間歸一化緩出 `startR + (maxR - startR) * eased`），根治 120Hz 手機與高刷螢幕震波擴張過快 2 倍的體感差異；`step()` 與 `spawnBurst()` 補齊 `NaN`／`Infinity`／非正數防呆；`render()` 粒子層改為惰性 `save()/restore()`（空池零狀態切換）；`spawnBurst()` 新增向下相容護眼參數（`comfortMode` 下粒子自動減半）。
 - **共用音訊引擎護眼柔化與邊界防護（`src/core/audio-engine.js`）**：`playHitFeedback("MISS")`（`0.16 → 0.10`）與 `playUiClick()`（`0.12 → 0.08`）同步納入 `comfortMode` 柔化，並於 `playUiClick()` 加入非有限／非正頻率早退防呆。

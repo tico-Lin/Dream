@@ -239,11 +239,15 @@ export class OrbitMergeEngine {
   }
 
   _integrateAndClamp(subDt) {
+    // Frame-rate-independent damping calibrated to 60Hz * 6 substeps = 360 substeps/s
+    const stepScale = subDt * 360;
+    const airDamp = Math.pow(AIR_DAMP, stepScale);
+    const floorDamp = Math.pow(0.6, stepScale);
     for (let i = 0; i < MAX_BODIES; i++) {
       if (!this.active[i]) continue;
 
-      let vx = this.vx[i] * AIR_DAMP;
-      let vy = (this.vy[i] + GRAVITY * subDt) * AIR_DAMP;
+      let vx = this.vx[i] * airDamp;
+      let vy = (this.vy[i] + GRAVITY * subDt) * airDamp;
 
       const spSq = vx * vx + vy * vy;
       if (spSq > MAX_SPEED * MAX_SPEED) {
@@ -276,8 +280,8 @@ export class OrbitMergeEngine {
         }
         vx *= 1 - MU_WALL * subDt * 10;
         if (vx * vx + vy * vy < 20) {
-          vx *= 0.6;
-          vy *= 0.6;
+          vx *= floorDamp;
+          vy *= floorDamp;
         }
       }
 

@@ -90,6 +90,12 @@ export class InputRouter {
         this.onRelease({ source: "blur", timeMs: performance.now(), activeCount: 0 });
       }
     };
+
+    this._handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        this._handleBlur();
+      }
+    };
   }
 
   get activeCount() {
@@ -109,6 +115,9 @@ export class InputRouter {
     window.addEventListener("keydown", this._handleKeyDown);
     window.addEventListener("keyup", this._handleKeyUp);
     window.addEventListener("blur", this._handleBlur);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this._handleVisibilityChange);
+    }
   }
 
   destroy() {
@@ -122,6 +131,9 @@ export class InputRouter {
     window.removeEventListener("keydown", this._handleKeyDown);
     window.removeEventListener("keyup", this._handleKeyUp);
     window.removeEventListener("blur", this._handleBlur);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this._handleVisibilityChange);
+    }
     this._activePointers.clear();
     this._activeKeys.clear();
   }

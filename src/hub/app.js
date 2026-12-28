@@ -228,11 +228,14 @@ async function launchGame(gameId) {
       activeDestroy = mountFn(stageView, {
         audio,
         getSettings: () => appState.settings,
-        onScoreSaved: () => {
+        onScoreSaved: (meta) => {
           const prevBest = appState.records[game.id]?.bestScore || 0;
           appState = loadState();
           const nextBest = appState.records[game.id]?.bestScore || 0;
-          if (nextBest > prevBest) {
+          const shouldFanfare = meta
+            ? Boolean(meta.isNewBest || meta.isTrackBest)
+            : nextBest > prevBest;
+          if (shouldFanfare) {
             audio.playNewBestFanfare();
           }
         },

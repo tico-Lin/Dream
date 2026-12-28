@@ -115,7 +115,8 @@ export class FeelKit {
     }
   }
 
-  spawnRing(x, y, startR, maxR, color, maxLife = 0.34, lineWidth = 4) {
+  spawnRing(x, y, startR, maxR, color, maxLife = 0.34, lineWidth = 4, comfortMode = false) {
+    if (!Number.isFinite(maxLife) || maxLife <= 0) return;
     const r = this.rings[this._rCursor];
     this._rCursor = (this._rCursor + 1) % this.rings.length;
     r.active = true;
@@ -127,7 +128,7 @@ export class FeelKit {
     r.life = maxLife;
     r.maxLife = maxLife;
     r.color = color;
-    r.lineWidth = lineWidth;
+    r.lineWidth = comfortMode ? Math.max(1.5, lineWidth * 0.65) : lineWidth;
   }
 
   vibrate(pattern, comfortMode = false) {

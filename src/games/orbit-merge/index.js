@@ -24,6 +24,8 @@ import {
 } from "./engine.js";
 
 const AUDIO_MIN_GAP_SEC = 0.038; // Prevent polyphony clipping during huge chains
+const DASH_DANGER = Object.freeze([8, 8]);
+const DASH_AIM = Object.freeze([5, 7]);
 const DROP_PENTATONIC_MIDI = Object.freeze([52, 54, 56, 59, 61]);
 const PLANET_FONT_BY_TIER = Object.freeze(
   PLANETS.map((p) => `800 ${Math.max(10, Math.round(p.r * 0.48))}px system-ui, sans-serif`)
@@ -52,6 +54,8 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const engine = new OrbitMergeEngine();
@@ -154,6 +158,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       audio.playUiClick(520);
       onExit();
     });
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") playAgainBtn.focus();
   }
 
   function onPointerDown(e) {
@@ -254,8 +259,8 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
           if (combo >= 3) audio.playKick(now, 0.45);
           lastAudioTime = now;
         }
-        feel.spawnBurst(ex, ey, Math.min(20, 8 + tier * 2), planet.color, 70, 240, 4.5);
-        feel.spawnRing(ex, ey, planet.r * 0.7, planet.r * 1.9, planet.color, 0.34, 4);
+        feel.spawnBurst(ex, ey, Math.min(20, 8 + tier * 2), planet.color, 70, 240, 4.5, comfort);
+        feel.spawnRing(ex, ey, planet.r * 0.7, planet.r * 1.9, planet.color, 0.34, 4, comfort);
         feel.addShake(Math.min(0.45, 0.1 + tier * 0.035), comfort);
         if (tier >= 4 || combo >= 2) feel.vibrate(10, comfort);
 
@@ -271,8 +276,8 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
           audio.playKick(now, 0.85);
           lastAudioTime = now;
         }
-        feel.spawnBurst(ex, ey, 36, "#fef08a", 120, 380, 6);
-        feel.spawnRing(ex, ey, 30, 220, "#fef08a", 0.55, 6);
+        feel.spawnBurst(ex, ey, 36, "#fef08a", 120, 380, 6, comfort);
+        feel.spawnRing(ex, ey, 30, 220, "#fef08a", 0.55, 6, comfort);
         feel.addShake(0.65, comfort);
         feel.vibrate([18, 30, 18], comfort);
         floatText = `SUPERNOVA! +${gain}`;
@@ -286,7 +291,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
         const saved = recordGameResult("orbit-merge", summary);
         bestScore = saved.record.bestScore;
         bestEl.textContent = `最佳 ${bestScore.toLocaleString()}`;
-        if (onScoreSaved) onScoreSaved();
+        if (onScoreSaved) onScoreSaved(saved);
         showGameOver(summary, saved.isNewBest);
       }
     }
@@ -436,7 +441,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     // Danger line with smooth grace-timer warning bar
     const dangerRatio = Math.min(1, engine.dangerTimer / DANGER_LIMIT_SEC);
     ctx.save();
-    ctx.setLineDash([8, 8]);
+    ctx.setLineDash(DASH_DANGER);
     ctx.strokeStyle =
       dangerRatio > 0.05
         ? `rgba(251, 113, 133, ${0.5 + dangerRatio * 0.5})`
@@ -472,7 +477,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       const landY = predictLandingY(engine.aimX, curP.r);
 
       ctx.save();
-      ctx.setLineDash([5, 7]);
+      ctx.setLineDash(DASH_AIM);
       ctx.strokeStyle = comfort ? "rgba(255, 255, 255, 0.2)" : "rgba(255, 255, 255, 0.28)";
       ctx.lineWidth = 2;
       ctx.beginPath();
