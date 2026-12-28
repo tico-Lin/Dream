@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.23.0";
+const CACHE_NAME = "dream-arcade-v2.24.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -52,11 +52,33 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+const NETWORK_FIRST_RE = /\.(?:html|js|css)$/i;
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  const isCodeOrDoc =
+    request.mode === "navigate" ||
+    url.pathname.endsWith("/") ||
+    NETWORK_FIRST_RE.test(url.pathname);
+
+  if (isCodeOrDoc) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === "basic") {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(request).then((cached) => {

@@ -26,6 +26,11 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.24.0
+- **PWA 版本一致性升級（Network-First 防混版）**：將 `sw.js` 對同源 HTML 導覽與 `.js`／`.css` 模組的快取策略升級為 Network-First（離線或網路失敗時才自動退回本機快取），靜態圖示與清單維持 Stale-While-Revalidate，根除發版後首次開啟殘留舊版或動態 `import()` 新舊混版白屏風險（全館 6 款卡帶與大廳同步受惠，零卡帶改動）。
+- **大廳啟動競態修復與經典封存館無障礙移焦**：`src/hub/app.js` 的 `launchGame()` 統一在入口遞增 `launchSeq`，防止非同步載入卡帶時切換經典封存館遭到後到回呼覆蓋；開啟經典封存館後自動將鍵盤焦點移入 `#legacyBackBtn`。
+- **維護與自動化驗證同步**：`package.json` 升版至 `2.24.0`、`sw.js` 快取升至 `dream-arcade-v2.24.0`，`scripts/verify-dream2.mjs` 擴充至 **133/133** 測試套件全數通過。
+
 ### v2.23.0 (Auto-Edge Comfort Damping, Legacy-Stage Isolation Hygiene & Orbit-Merge Capture/Rect Guard)
 - **全館 6/6 卡帶中途切換護眼即時平滑衰減（`src/core/feel-kit.js`）**：於 `FeelKit.step(dt, comfortMode)` 內建 `_prevComfort` 邊緣偵測，當玩家在遊玩中途點擊護眼按鈕（`false -> true`）時自動觸發 `dampenForComfort()`，立即將進行中的 `bassPump`、`ringVel`、`shakeTrauma` 與 `hitStopSec` 平滑收斂，無需在各卡帶重複樣板碼即全館生效。
 - **修正經典封存館返回大廳 `legacy-stage` 樣式殘留（`src/hub/app.js`）**：`returnToHub()` 與 `launchGame()` 改為明確重置 `stageView.className`（`"stage-view hidden"` / `"stage-view"`），杜絕瀏覽完封存館後 `legacy-stage` class 永久殘留至後續卡帶舞台，嚴守卡帶進出無痕隔離。

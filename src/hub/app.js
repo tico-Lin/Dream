@@ -189,6 +189,7 @@ function returnToHub() {
 async function launchGame(gameId) {
   const game = getCartridgeById(gameId);
   if (!game || game.status === "coming-soon") return;
+  const mySeq = ++launchSeq;
   lastLaunchedGameId = game.id;
 
   audio.unlock();
@@ -217,6 +218,9 @@ async function launchGame(gameId) {
       audio.playUiClick(520);
       returnToHub();
     });
+    if (typeof back.focus === "function") {
+      try { back.focus({ preventScroll: true }); } catch { back.focus(); }
+    }
     activeDestroy = () => {
       stageView.innerHTML = "";
     };
@@ -224,7 +228,6 @@ async function launchGame(gameId) {
   }
 
   if (typeof game.load === "function") {
-    const mySeq = ++launchSeq;
     try {
       const mountFn = await game.load();
       if (mySeq !== launchSeq) return;

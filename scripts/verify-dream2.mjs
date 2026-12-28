@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.23.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.24.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.23.0");
-  assert.ok(sw.includes("dream-arcade-v2.23.0"));
+  assert.equal(pkg.version, "2.24.0");
+  assert.ok(sw.includes("dream-arcade-v2.24.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -3214,12 +3214,35 @@ test("131. orbit-merge handles lostpointercapture + canvasRect refresh and v2.23
   const omDown = omSrc.match(/function onPointerDown\(e\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(omDown && omDown[0].includes("canvasRect = canvas.getBoundingClientRect();"), "orbit-merge onPointerDown must refresh canvasRect");
 
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.23.0"));
+});
+
+// 132. v2.24.0 sw.js uses Network-First for HTML/JS/CSS/navigation to prevent mixed-version ESM crashes
+test("132. sw.js serves navigate/HTML/JS/CSS Network-First with offline cache fallback", () => {
+  const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.ok(swSrc.includes('request.mode === "navigate"'), "sw.js must detect navigation requests");
+  assert.ok(/NETWORK_FIRST_RE/.test(swSrc) && /html\|js\|css/.test(swSrc), "sw.js must match HTML/JS/CSS for Network-First");
+  assert.ok(/if \(isCodeOrDoc\)[\s\S]{0,420}fetch\(request\)[\s\S]{0,320}\.catch\(\(\) => caches\.match\(request\)\)/.test(swSrc),
+    "sw.js must fetch from network first and fall back to caches.match(request) when offline");
+});
+
+// 133. v2.24.0 Hub launchGame() increments launchSeq before legacy branch, focuses #legacyBackBtn & release sync
+test("133. Hub launchGame() guards legacy/playable race via unified launchSeq, focuses #legacyBackBtn & v2.24.0 aligns", () => {
+  const appSrc = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  const beforeLegacy = appSrc.match(/async function launchGame\(gameId\)\s*\{[\s\S]*?if \(game\.status === "legacy"/);
+  assert.ok(beforeLegacy && beforeLegacy[0].includes("const mySeq = ++launchSeq;"),
+    "launchGame() must increment launchSeq before branching into legacy or playable");
+  const legacyBlock = appSrc.match(/if \(game\.status === "legacy"[\s\S]*?return;/);
+  assert.ok(legacyBlock && legacyBlock[0].includes("back.focus("),
+    "Legacy stage launch must move keyboard focus to #legacyBackBtn");
+
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.23.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.23.0";'));
-  assert.ok(readme.includes("### v2.23.0"));
+  assert.equal(pkg.version, "2.24.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.24.0";'));
+  assert.ok(readme.includes("### v2.24.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
