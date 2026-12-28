@@ -13,6 +13,7 @@ export class FeelKit {
     this.bassPump = 0;
     this.ringScale = 1;
     this.ringVel = 0;
+    this._prevComfort = false;
 
     this.particles = new Array(maxParticles);
     for (let i = 0; i < maxParticles; i++) {
@@ -57,6 +58,7 @@ export class FeelKit {
     this.bassPump = 0;
     this.ringScale = 1;
     this.ringVel = 0;
+    this._prevComfort = false;
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
     for (let i = 0; i < this.rings.length; i++) this.rings[i].active = false;
   }
@@ -144,8 +146,13 @@ export class FeelKit {
 
   step(dt, comfortMode = false) {
     const clamped = Number.isFinite(dt) ? Math.min(0.05, Math.max(0, dt)) : 0;
+    const isComfort = Boolean(comfortMode);
+    if (isComfort && !this._prevComfort) {
+      this.dampenForComfort();
+    }
+    this._prevComfort = isComfort;
 
-    if (comfortMode) {
+    if (isComfort) {
       this.hitStopSec = 0;
       if (this.shakeTrauma > 0.18) this.shakeTrauma = 0.18;
     } else if (this.hitStopSec > 0) {

@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.23.0 (Auto-Edge Comfort Damping, Legacy-Stage Isolation Hygiene & Orbit-Merge Capture/Rect Guard)
+- **全館 6/6 卡帶中途切換護眼即時平滑衰減（`src/core/feel-kit.js`）**：於 `FeelKit.step(dt, comfortMode)` 內建 `_prevComfort` 邊緣偵測，當玩家在遊玩中途點擊護眼按鈕（`false -> true`）時自動觸發 `dampenForComfort()`，立即將進行中的 `bassPump`、`ringVel`、`shakeTrauma` 與 `hitStopSec` 平滑收斂，無需在各卡帶重複樣板碼即全館生效。
+- **修正經典封存館返回大廳 `legacy-stage` 樣式殘留（`src/hub/app.js`）**：`returnToHub()` 與 `launchGame()` 改為明確重置 `stageView.className`（`"stage-view hidden"` / `"stage-view"`），杜絕瀏覽完封存館後 `legacy-stage` class 永久殘留至後續卡帶舞台，嚴守卡帶進出無痕隔離。
+- **補齊《星際合成彈珠》指標捕獲中斷防呆與即時座標刷新（`src/games/orbit-merge/index.js`）**：補掛與卸載 `lostpointercapture`（導向 `onPointerCancel`），避免手機系統手勢或通知抽屜搶走指標捕捉導致拖曳卡死；並於 `onPointerDown` 同步刷新 `canvasRect`，消除行動端網址列伸縮後的落球橫向偏移。
+- **自動化驗證擴充（128 → 131 項）**：新增 Tests 129–131 驗證 `FeelKit.step()` 護眼切換邊緣自動衰減、`stageView` `legacy-stage` 重置、`orbit-merge` `lostpointercapture` 與 `canvasRect` 刷新，以及 `v2.23.0` 版本同步。
+
 ### v2.22.0 (Core Mobile Viewport `100dvh`, Hub Focus-Return, Pointer-Capture Guard & Strict `DRM2-` Validation)
 - **行動端動態視窗高度與安全區完整防裁切（`styles/hub.css`）**：為 `.hub-view` 與 `.stage-view, .game-stage` 補上漸進式 `100dvh` 覆寫與 `overscroll-behavior: none`，徹底消除手機瀏覽器網址列伸縮裁切與遊玩誤觸下拉重整；`.modal-card` 的 `max-height` 同步扣除 `var(--safe-top)` 與 `var(--safe-bottom)`，防止瀏海／橫屏小視窗裁切存檔視窗。
 - **修正退出遊戲回大廳鍵盤焦點抓錯按鈕（`src/hub/app.js`）**：`returnToHub()` 改為優先鎖定 `#featuredGrid [data-launch=...]`（或 `#legacyGrid`）並以 `{ preventScroll: true }` 還原焦點，避免 DOM 順序靠前的 `#quickResumeBtn` 永遠搶走焦點，讓鍵盤與無障礙使用者精準回到剛遊玩的卡帶卡片。

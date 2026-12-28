@@ -171,7 +171,7 @@ function returnToHub() {
     activeDestroy = null;
   }
   stageView.innerHTML = "";
-  stageView.classList.add("hidden");
+  stageView.className = "stage-view hidden";
   if (stageQuickControls) stageQuickControls.classList.add("hidden");
   hubView.classList.remove("hidden");
   renderHub();
@@ -200,7 +200,7 @@ async function launchGame(gameId) {
   }
 
   hubView.classList.add("hidden");
-  stageView.classList.remove("hidden");
+  stageView.className = "stage-view";
 
   if (game.status === "legacy" && game.legacyUrl) {
     if (stageQuickControls) stageQuickControls.classList.add("hidden");

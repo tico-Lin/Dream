@@ -167,6 +167,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     audio.unlock();
+    canvasRect = canvas.getBoundingClientRect();
     isDragging = true;
     activePointerId = e.pointerId;
     if (canvas.setPointerCapture) {
@@ -215,6 +216,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   }
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  canvas.addEventListener("lostpointercapture", onPointerCancel);
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
@@ -585,6 +587,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
     canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("lostpointercapture", onPointerCancel);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
