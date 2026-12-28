@@ -208,7 +208,12 @@ function toBase64Url(str) {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9\-_]+$/;
+
 function fromBase64Url(code) {
+  if (typeof code !== "string" || code.length === 0 || code.length % 4 === 1 || !BASE64URL_RE.test(code)) {
+    throw new Error("Invalid Base64URL payload");
+  }
   const padded = code.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((code.length + 3) % 4);
   if (typeof Buffer !== "undefined") {
     return Buffer.from(padded, "base64").toString("utf8");

@@ -176,8 +176,13 @@ function returnToHub() {
   hubView.classList.remove("hidden");
   renderHub();
   if (lastLaunchedGameId) {
-    const returnBtn = document.querySelector(`[data-launch="${lastLaunchedGameId}"]`);
-    if (returnBtn && typeof returnBtn.focus === "function") returnBtn.focus();
+    const returnBtn =
+      document.querySelector(`#featuredGrid [data-launch="${lastLaunchedGameId}"]`) ||
+      document.querySelector(`#legacyGrid [data-launch="${lastLaunchedGameId}"]`) ||
+      document.querySelector(`[data-launch="${lastLaunchedGameId}"]`);
+    if (returnBtn && typeof returnBtn.focus === "function") {
+      returnBtn.focus({ preventScroll: true });
+    }
   }
 }
 

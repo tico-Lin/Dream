@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.21.0";
+const CACHE_NAME = "dream-arcade-v2.22.0";
 
 const PRECACHE_ASSETS = [
   "./",

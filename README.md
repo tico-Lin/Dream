@@ -26,6 +26,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.22.0 (Core Mobile Viewport `100dvh`, Hub Focus-Return, Pointer-Capture Guard & Strict `DRM2-` Validation)
+- **行動端動態視窗高度與安全區完整防裁切（`styles/hub.css`）**：為 `.hub-view` 與 `.stage-view, .game-stage` 補上漸進式 `100dvh` 覆寫與 `overscroll-behavior: none`，徹底消除手機瀏覽器網址列伸縮裁切與遊玩誤觸下拉重整；`.modal-card` 的 `max-height` 同步扣除 `var(--safe-top)` 與 `var(--safe-bottom)`，防止瀏海／橫屏小視窗裁切存檔視窗。
+- **修正退出遊戲回大廳鍵盤焦點抓錯按鈕（`src/hub/app.js`）**：`returnToHub()` 改為優先鎖定 `#featuredGrid [data-launch=...]`（或 `#legacyGrid`）並以 `{ preventScroll: true }` 還原焦點，避免 DOM 順序靠前的 `#quickResumeBtn` 永遠搶走焦點，讓鍵盤與無障礙使用者精準回到剛遊玩的卡帶卡片。
+- **統一輸入路由補齊 `lostpointercapture` 防卡鍵保護（`src/core/input-router.js`）**：`attach()` 與 `destroy()` 補上 `lostpointercapture` 監聽與卸載，確保行動端系統手勢或通知抽屜搶走指標捕捉時立即釋放 `_activePointers`，不殘留卡死狀態。
+- **跨裝置存檔碼嚴格 Base64URL 驗證對齊（`src/core/storage.js`）**：於 `fromBase64Url()` 加入嚴格 Base64URL 字元集（`/^[A-Za-z0-9\-_]+$/`）與合法長度（`len % 4 !== 1`）檢核，消弭 Node `Buffer` 與瀏覽器 `atob()` 對非法符號、空白與 `=` padding 的行為落差，同時 100% 向下相容既有合法 `DRM2-` 存檔碼。
+- **自動化驗證擴充（124 → 128 項）**：新增 Tests 125–128 驗證 `100dvh`／安全區樣式、`returnToHub()` 焦點回傳、`InputRouter` `lostpointercapture` 釋放與 `DRM2-` 嚴格 Base64URL 邊界防禦，以及 `v2.22.0` 版本同步。
+
 ### v2.21.0 (Core AudioEngine All-Ages Polish: Ear-Care Low-Pass, iOS Interrupted Recovery, Zero-Click Ramps & Polyphony Guard)
 - **iOS Safari / WKWebView `interrupted` 音訊死鎖修復（`src/core/audio-engine.js`）**：`unlock()` 與 `resume()` 同步識別 `"suspended"` 與 `"interrupted"` 狀態並在靜音下先執行零爆音硬歸零，徹底解決行動端來電、藍牙耳機切換或切回前景後靜音卡死與《節拍重擊》時鐘停擺問題。
 - **護眼同步升級為「護眼＋護耳」溫暖低通濾波（`src/core/audio-engine.js` / `src/hub/app.js`）**：於壓縮器與主增益之間串入常駐低通濾波器（一般模式 `20000 Hz`、護眼模式平滑收斂至 `4200 Hz`），一併柔化全館 6 款卡帶的軍鼓與鈸高頻毛邊；並修正 `toggleComfort()` 呼叫順序，開啟護眼當下的點擊回饋音即刻套用柔和音色。

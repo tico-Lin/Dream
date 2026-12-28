@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.21.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.22.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.21.0");
-  assert.ok(sw.includes("dream-arcade-v2.21.0"));
+  assert.equal(pkg.version, "2.22.0");
+  assert.ok(sw.includes("dream-arcade-v2.22.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2663,7 +2663,7 @@ test("105. Static audit: player-facing registry badges, modal inert/scroll safet
   assert.ok(!regSrc.includes("第五象限") && !regSrc.includes("第六象限"), "registry badges must not expose internal quadrant jargon");
   assert.ok(regSrc.includes('badge: "單鍵節奏"') && regSrc.includes('badge: "折射連彈"') && regSrc.includes('badge: "一鍵疊塔"'));
   assert.match(cssSrc, /\.bd-track-card\s*\{[\s\S]*?min-height:\s*44px;/, ".bd-track-card must keep >= 44px touch target");
-  assert.match(cssSrc, /\.modal-card\s*\{[\s\S]*?max-height:\s*calc\(100dvh - 32px\);[\s\S]*?overflow-y:\s*auto;/, ".modal-card must scroll safely on narrow screens");
+  assert.match(cssSrc, /\.modal-card\s*\{[\s\S]*?max-height:\s*calc\(100dvh\s*-[^;]*\);[\s\S]*?overflow-y:\s*auto;/, ".modal-card must scroll safely on narrow screens");
   assert.match(cssSrc, /body\.comfort \.cart-card[\s\S]*?transition:\s*none;/, "manual body.comfort must soften UI transitions");
   assert.ok(appSrc.includes('hubView.setAttribute("aria-hidden", "true")') && appSrc.includes("hubView.inert = true;"), "opening modal must isolate background #hubView");
   assert.ok(appSrc.includes('hubView.removeAttribute("aria-hidden")') && appSrc.includes("hubView.inert = false;"), "closing modal must restore #hubView");
@@ -3069,14 +3069,111 @@ test("123. AudioEngine enforces 28-voice polyphony cap, reclaims expired slots, 
   assert.equal(eng.playLead(1.5, 72, 0.15, 0.15), true, "Expired voice slots must reclaim automatically");
 });
 
-// 124. v2.21.0 release version alignment
-test("124. v2.21.0 version sync across package.json, sw.js, and README.md", () => {
+// 124. v2.21.0 changelog preservation
+test("124. README.md preserves v2.21.0 changelog entry", () => {
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.21.0"));
+});
+
+// 125. v2.22.0 mobile dynamic viewport (100dvh), overscroll-behavior, and safe-area modal card
+test("125. styles/hub.css enforces 100dvh, overscroll-behavior: none, and safe-area modal max-height", () => {
+  const css = readFileSync(resolve(root, "styles/hub.css"), "utf8");
+  assert.match(css, /\.hub-view\s*\{[\s\S]*?min-height:\s*100dvh;/, ".hub-view must use min-height: 100dvh");
+  assert.match(css, /\.stage-view,\s*\n\.game-stage\s*\{[\s\S]*?height:\s*100dvh;/, ".stage-view/.game-stage must use height: 100dvh");
+  assert.match(css, /\.stage-view,\s*\n\.game-stage\s*\{[\s\S]*?overscroll-behavior:\s*none;/, ".stage-view/.game-stage must prevent pull-to-refresh bounce");
+  assert.match(
+    css,
+    /\.modal-card\s*\{[\s\S]*?max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--safe-top\)\s*-\s*var\(--safe-bottom\)\);/,
+    ".modal-card max-height must deduct --safe-top and --safe-bottom"
+  );
+});
+
+// 126. v2.22.0 Hub returnToHub() focus-return targets cartridge card button instead of #quickResumeBtn
+test("126. Hub returnToHub() focuses cartridge button inside #featuredGrid/#legacyGrid with preventScroll", () => {
+  const appSrc = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  const retBlock = appSrc.match(/function returnToHub\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(retBlock, "returnToHub() must exist in src/hub/app.js");
+  assert.ok(
+    retBlock[0].includes('#featuredGrid [data-launch="${lastLaunchedGameId}"]'),
+    "returnToHub must prioritize #featuredGrid cartridge button over #quickResumeBtn"
+  );
+  assert.ok(
+    retBlock[0].includes("returnBtn.focus({ preventScroll: true })"),
+    "returnToHub must restore focus with preventScroll: true"
+  );
+});
+
+// 127. v2.22.0 InputRouter handles lostpointercapture cleanly
+test("127. InputRouter releases active pointer on lostpointercapture and removes listener on destroy", () => {
+  const targetListeners = new Map();
+  const winListeners = new Map();
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = {
+    addEventListener(type, fn) { winListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (winListeners.get(type) === fn) winListeners.delete(type); },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    const targetEl = {
+      addEventListener(type, fn) { targetListeners.set(type, fn); },
+      removeEventListener(type, fn) { if (targetListeners.get(type) === fn) targetListeners.delete(type); },
+    };
+    let released = 0;
+    const router = new InputRouter(targetEl, {
+      onRelease: () => { released += 1; },
+    });
+    router.attach();
+    assert.ok(targetListeners.has("lostpointercapture"), "InputRouter must listen to lostpointercapture");
+
+    targetListeners.get("pointerdown")({
+      pointerId: 7,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 200,
+      cancelable: true,
+      preventDefault() {},
+    });
+    assert.equal(router.activeCount, 1);
+
+    targetListeners.get("lostpointercapture")({ pointerId: 7, pointerType: "touch" });
+    assert.equal(router.activeCount, 0, "lostpointercapture must clear active pointer");
+    assert.equal(released, 1, "lostpointercapture must invoke onRelease");
+
+    router.destroy();
+    assert.ok(!targetListeners.has("lostpointercapture"), "destroy() must remove lostpointercapture listener");
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
+
+// 128. v2.22.0 strict Base64URL validation in DRM2- save codes & release version sync
+test("128. DRM2- importSaveCode rejects malformed Base64URL payloads and v2.22.0 versions align", () => {
+  const valid = exportSaveCode({
+    version: 2,
+    settings: { muted: false, comfortMode: true, comfortInitialized: true, audioOffsetMs: 0, lastPlayedId: "beat-drop" },
+    records: { "beat-drop": { bestScore: 1200, bestCombo: 12, bestRank: "A", plays: 2, tracks: {} } },
+  });
+  const payload = valid.slice(5);
+  assert.equal(importSaveCode(valid).ok, true, "Valid DRM2- save code must import cleanly");
+  assert.equal(importSaveCode(`DRM2-!!!${payload}@@@`).ok, false, "Illegal symbols must be rejected");
+  assert.equal(importSaveCode(`DRM2-${payload.slice(0, 8)}   ${payload.slice(8)}`).ok, false, "Embedded spaces must be rejected");
+  assert.equal(importSaveCode(`DRM2-${payload}=`).ok, false, "Padding '=' must be rejected");
+  assert.equal(importSaveCode(`DRM2-+/${payload}`).ok, false, "Non-URL Base64 chars '+'/'/' must be rejected");
+  assert.equal(importSaveCode("DRM2-A").ok, false, "Invalid len % 4 === 1 payload must be rejected");
+  assert.equal(importSaveCode("DRM2-").ok, false, "Empty payload must be rejected");
+
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.21.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.21.0";'));
-  assert.ok(readme.includes("### v2.21.0"));
+  assert.equal(pkg.version, "2.22.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.22.0";'));
+  assert.ok(readme.includes("### v2.22.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

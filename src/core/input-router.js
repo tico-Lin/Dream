@@ -110,6 +110,7 @@ export class InputRouter {
     if (this._bound || !this.targetEl) return;
     this._bound = true;
     this.targetEl.addEventListener("pointerdown", this._handlePointerDown, { passive: false });
+    this.targetEl.addEventListener("lostpointercapture", this._handlePointerUp);
     window.addEventListener("pointerup", this._handlePointerUp);
     window.addEventListener("pointercancel", this._handlePointerUp);
     window.addEventListener("keydown", this._handleKeyDown);
@@ -125,6 +126,7 @@ export class InputRouter {
     this._bound = false;
     if (this.targetEl) {
       this.targetEl.removeEventListener("pointerdown", this._handlePointerDown);
+      this.targetEl.removeEventListener("lostpointercapture", this._handlePointerUp);
     }
     window.removeEventListener("pointerup", this._handlePointerUp);
     window.removeEventListener("pointercancel", this._handlePointerUp);
