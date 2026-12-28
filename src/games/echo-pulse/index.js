@@ -285,12 +285,14 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("keydown", onKeyDown);
 
-  backBtn.addEventListener("click", () => {
+  backBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
   });
 
-  restartBtn.addEventListener("click", () => {
+  restartBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     startNewRun();
   });
@@ -437,7 +439,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     const comfort = getSettings().comfortMode;
     const evt = engine.step(dt, comfort);
     handleEvents(evt);
-    feel.step(dt);
+    feel.step(dt, comfort);
     render();
 
     rafId = requestAnimationFrame(frame);

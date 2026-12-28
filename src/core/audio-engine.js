@@ -59,8 +59,25 @@ export class AudioEngine {
     return false;
   }
 
+  _hardZeroMasterGain() {
+    if (!this.masterGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (typeof this.masterGain.gain.cancelScheduledValues === "function") {
+      this.masterGain.gain.cancelScheduledValues(now);
+    }
+    this.masterGain.gain.setValueAtTime(0, now);
+  }
+
+  _safeTime(time) {
+    const now = this.ctx.currentTime;
+    return time >= now ? time : now;
+  }
+
   resume() {
-    if (!this.ctx || this.muted || this.ctx.state !== "suspended") return false;
+    if (!this.ctx || this.ctx.state !== "suspended") return false;
+    if (this.muted) {
+      this._hardZeroMasterGain();
+    }
     if (typeof this.ctx.resume === "function") {
       Promise.resolve(this.ctx.resume()).catch(() => {});
       return true;
@@ -71,7 +88,11 @@ export class AudioEngine {
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.015);
+      if (this.muted) {
+        this._hardZeroMasterGain();
+      } else {
+        this.masterGain.gain.setTargetAtTime(0.85, this.ctx.currentTime, 0.015);
+      }
     }
   }
 
@@ -142,14 +163,16 @@ export class AudioEngine {
   }
 
   _playBuffer(buf, time, gain = 0.7) {
-    if (!this.ctx || !buf || this.muted) return;
+    if (!this.ctx || !buf || this.muted || typeof time !== "number" || !Number.isFinite(time)) return false;
+    const t = this._safeTime(time);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gain, time);
+    g.gain.setValueAtTime(gain, t);
     src.connect(g);
     g.connect(this.compressor);
-    src.start(time);
+    src.start(t);
+    return true;
   }
 
   playKick(time, gain = 0.85) {
@@ -165,94 +188,141 @@ export class AudioEngine {
   }
 
   playBass(time, midi, dur = 0.22, gain = 0.34) {
-    if (!this.ctx || this.muted) return;
+    if (
+      !this.ctx ||
+      this.muted ||
+      typeof time !== "number" ||
+      !Number.isFinite(time) ||
+      typeof midi !== "number" ||
+      !Number.isFinite(midi) ||
+      midi < 12 ||
+      midi > 127 ||
+      !Number.isFinite(dur) ||
+      dur <= 0
+    ) {
+      return false;
+    }
+    const t = this._safeTime(time);
     const freq = midiToFreq(midi);
     const osc = this.ctx.createOscillator();
     osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.setValueAtTime(freq, t);
 
     const sub = this.ctx.createOscillator();
     sub.type = "sine";
-    sub.frequency.setValueAtTime(freq, time);
+    sub.frequency.setValueAtTime(freq, t);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
     filter.Q.value = 3.2;
-    filter.frequency.setValueAtTime(Math.min(1800, freq * 7), time);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(120, freq * 1.6), time + dur);
+    filter.frequency.setValueAtTime(Math.min(1800, freq * 7), t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, freq * 1.6), t + dur);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(gain, time + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, time + dur + 0.03);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.03);
 
     osc.connect(filter);
     sub.connect(filter);
     filter.connect(g);
     g.connect(this.compressor);
 
-    osc.start(time);
-    sub.start(time);
-    osc.stop(time + dur + 0.05);
-    sub.stop(time + dur + 0.05);
+    osc.start(t);
+    sub.start(t);
+    osc.stop(t + dur + 0.05);
+    sub.stop(t + dur + 0.05);
+    return true;
   }
 
   playChord(time, midis, dur = 0.45, gain = 0.16) {
-    if (!this.ctx || this.muted || !midis || !midis.length) return;
+    if (
+      !this.ctx ||
+      this.muted ||
+      typeof time !== "number" ||
+      !Number.isFinite(time) ||
+      !Array.isArray(midis) ||
+      !midis.length ||
+      !Number.isFinite(dur) ||
+      dur <= 0
+    ) {
+      return false;
+    }
+    const t = this._safeTime(time);
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(2200, time);
-    filter.frequency.exponentialRampToValueAtTime(650, time + dur);
+    filter.frequency.setValueAtTime(2200, t);
+    filter.frequency.exponentialRampToValueAtTime(650, t + dur);
 
     const g = this.ctx.createGain();
     const perNote = gain / Math.sqrt(midis.length);
-    g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(perNote, time + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(perNote, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
 
     filter.connect(g);
     g.connect(this.compressor);
 
+    let scheduled = 0;
     for (let i = 0; i < midis.length; i++) {
+      const m = midis[i];
+      if (typeof m !== "number" || !Number.isFinite(m) || m < 12 || m > 127) continue;
       const osc = this.ctx.createOscillator();
       osc.type = "triangle";
-      osc.frequency.setValueAtTime(midiToFreq(midis[i]), time);
-      osc.detune.setValueAtTime((i - 1) * 5, time);
+      osc.frequency.setValueAtTime(midiToFreq(m), t);
+      osc.detune.setValueAtTime((i - 1) * 5, t);
       osc.connect(filter);
-      osc.start(time);
-      osc.stop(time + dur + 0.04);
+      osc.start(t);
+      osc.stop(t + dur + 0.04);
+      scheduled += 1;
     }
+    return scheduled > 0;
   }
 
   playLead(time, midi, dur = 0.18, gain = 0.2) {
-    if (!this.ctx || this.muted) return;
+    if (
+      !this.ctx ||
+      this.muted ||
+      typeof time !== "number" ||
+      !Number.isFinite(time) ||
+      typeof midi !== "number" ||
+      !Number.isFinite(midi) ||
+      midi < 12 ||
+      midi > 127 ||
+      !Number.isFinite(dur) ||
+      dur <= 0
+    ) {
+      return false;
+    }
+    const t = this._safeTime(time);
     const freq = midiToFreq(midi);
     const osc = this.ctx.createOscillator();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.setValueAtTime(freq, t);
 
     // Subtle FM harmonic shimmer
     const mod = this.ctx.createOscillator();
     mod.type = "sine";
-    mod.frequency.setValueAtTime(freq * 2, time);
+    mod.frequency.setValueAtTime(freq * 2, t);
     const modGain = this.ctx.createGain();
-    modGain.gain.setValueAtTime(freq * 0.45, time);
-    modGain.gain.exponentialRampToValueAtTime(1, time + dur * 0.7);
+    modGain.gain.setValueAtTime(freq * 0.45, t);
+    modGain.gain.exponentialRampToValueAtTime(1, t + dur * 0.7);
     mod.connect(modGain);
     modGain.connect(osc.frequency);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, time);
-    g.gain.linearRampToValueAtTime(gain, time + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, time + dur + 0.04);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
 
     osc.connect(g);
     g.connect(this.compressor);
 
-    osc.start(time);
-    mod.start(time);
-    osc.stop(time + dur + 0.06);
-    mod.stop(time + dur + 0.06);
+    osc.start(t);
+    mod.start(t);
+    osc.stop(t + dur + 0.06);
+    mod.stop(t + dur + 0.06);
+    return true;
   }
 
   playNewBestFanfare() {

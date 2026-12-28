@@ -1,5 +1,7 @@
 /**
  * Dream 2.0 — BEAT DROP Cartridge (Flagship Single-Tap Rhythm Arcade)
+ * 3-second zero-text visual onboarding, lookahead Web Audio multi-track groove,
+ * dynamic 4-stem combo layering, and 60fps Canvas2D rendering.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -8,8 +10,8 @@ import { recordGameResult, loadState } from "../../core/storage.js";
 import { BEAT_DROP_TRACKS } from "./tracks.js";
 import { BeatDropEngine } from "./engine.js";
 
-const APPROACH_SEC = 1.45;
-const LOOKAHEAD_SEC = 0.14;
+const APPROACH_SEC = 1.45; // Note travel time from top to hit ring
+const LOOKAHEAD_SEC = 0.14; // Audio scheduler lookahead window
 
 export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -20,6 +22,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
+  // Top floating HUD inside game stage
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
@@ -37,6 +40,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   `;
   container.appendChild(hud);
 
+  // Ready / Track Select / Results Overlay
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay";
   container.appendChild(overlay);
@@ -44,7 +48,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   const feel = new FeelKit(160, 24);
   const engine = new BeatDropEngine(BEAT_DROP_TRACKS[0].id);
 
-  let state = "ready";
+  let state = "ready"; // ready | playing | results
   let selectedTrackId = BEAT_DROP_TRACKS[0].id;
   let rafId = 0;
   let lastFrameMs = 0;
@@ -178,7 +182,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   function scheduleMusic() {
     if (state !== "playing" || !audio.ctx) return;
     const track = engine.track;
-    const stepDur = engine.secPerBeat / 4;
+    const stepDur = engine.secPerBeat / 4; // 16th note
     const totalSteps = engine.totalBeats * 4;
     const now = audio.currentTime;
     const comfort = getSettings().comfortMode;
@@ -194,12 +198,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       const stem = engine.stemLevel;
 
       if (isCountIn) {
+        // Crisp 4-beat count-in kick + hi-hat so player immediately locks into the BPM
         if (stepInBar % 4 === 0) {
           audio.playKick(stepTime, 0.72);
           audio.playHat(stepTime, false, 0.35);
           feel.triggerBassPump(0.45, comfort);
         }
       } else {
+        // Tier 1 (always): Punchy Drums + Warm Chords
         if (track.kick[stepInBar]) {
           audio.playKick(stepTime, stem >= 4 ? 0.92 : 0.82);
           feel.triggerBassPump(stem >= 4 ? 0.85 : 0.55, comfort);
@@ -214,12 +220,16 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           const chord = track.chords[progBar];
           audio.playChord(stepTime, chord, stepDur * 7.5, stepInBar === 0 ? 0.16 : 0.1);
         }
+
+        // Tier 2 (combo >= 6): Driving Synth Bassline
         if (stem >= 2) {
           const bassMidi = track.bassBars[progBar][stepInBar];
           if (bassMidi > 0) {
             audio.playBass(stepTime, bassMidi, stepDur * 1.9, 0.34);
           }
         }
+
+        // Tier 3 (combo >= 16): Catchy FM Synth Lead Hook
         if (stem >= 3) {
           const leadMidi = track.leadBars[progBar][stepInBar];
           if (leadMidi > 0) {
@@ -252,7 +262,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       const color =
         res.grade === "PERFECT" ? accent : res.grade === "GREAT" ? "#ffd166" : "#a8dadc";
       audio.playHitFeedback(res.grade, res.combo, engine.track.rootMidi);
-      feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4);
+      feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4, comfort);
       feel.addShake(res.grade === "PERFECT" ? 0.36 : 0.18, comfort);
       feel.triggerHitStop(res.grade === "PERFECT" ? 0.022 : 0, comfort);
       feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5);
@@ -261,7 +271,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       hitFlash = 1.0;
       updateHud();
     } else {
-      feel.kickRingSpring(1.8);
+      // Gentle tap pulse so the screen still feels responsive even between notes
+      feel.kickRingSpring(1.8, comfort);
       hitFlash = 0.35;
     }
   }
@@ -287,12 +298,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   });
   input.attach();
 
-  backBtn.addEventListener("click", () => {
+  backBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
   });
 
-  restartBtn.addEventListener("click", () => {
+  restartBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     if (state === "playing" || state === "results") {
       startTrack(selectedTrackId);
@@ -310,6 +323,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.save();
     ctx.translate(feel.shakeX, feel.shakeY);
 
+    // 1. Deep arcade backdrop with subtle bass-pump radial aura
     const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
     bgGrad.addColorStop(0, comfort ? "#12151f" : "#0b0d17");
     bgGrad.addColorStop(1, comfort ? "#181d2b" : "#141026");
@@ -324,6 +338,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = aura;
     ctx.fillRect(0, 0, width, height);
 
+    // 2. Central luminous runway
     const laneW = Math.min(180, width * 0.42);
     ctx.fillStyle = "rgba(255,255,255,0.035)";
     ctx.fillRect(hit.x - laneW * 0.5, 0, laneW, height);
@@ -337,6 +352,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.lineTo(hit.x + laneW * 0.5, height);
     ctx.stroke();
 
+    // 3. Beat grid lines scrolling smoothly
     if (state === "playing") {
       const startBeat = Math.max(0, Math.floor((songTime - 0.2) / engine.secPerBeat));
       const endBeat = Math.ceil((songTime + APPROACH_SEC) / engine.secPerBeat);
@@ -353,6 +369,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       ctx.stroke();
     }
 
+    // 4. Target Hit Ring (thumb zone)
     const targetR = hit.radius * feel.ringScale;
     ctx.save();
     ctx.strokeStyle = hexAlpha(track.accent, 0.55 + hitFlash * 0.45);
@@ -367,6 +384,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.fill();
     ctx.restore();
 
+    // 5. 3-second zero-text count-in pulse (Bar 0)
     if (state === "playing" && songTime < engine.countInBeats * engine.secPerBeat) {
       const beatsLeft = Math.max(1, Math.ceil(engine.countInBeats - songTime / engine.secPerBeat));
       ctx.save();
@@ -381,6 +399,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       ctx.restore();
     }
 
+    // 6. Notes (Tap Orbs + Hold Ribbons)
     if (state === "playing") {
       const notes = engine.notes;
       for (let i = 0; i < notes.length; i++) {
@@ -407,12 +426,14 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           ctx.roundRect(hit.x - ribbonW * 0.5, topY, ribbonW, Math.max(12, botY - topY), ribbonW * 0.5);
           ctx.fill();
 
+          // Tail cap
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
           ctx.arc(hit.x, yTail, noteR * 0.45, 0, Math.PI * 2);
           ctx.fill();
         }
 
+        // Head orb
         ctx.fillStyle = n.type === "hold" ? track.secondary : track.accent;
         ctx.beginPath();
         ctx.arc(hit.x, yHead, noteR, 0, Math.PI * 2);
@@ -425,8 +446,10 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       }
     }
 
+    // 7. FeelKit shockwaves & particles
     feel.render(ctx);
 
+    // 8. Center Combo & Judgement feedback
     if (state === "playing") {
       if (engine.combo >= 2) {
         ctx.save();
@@ -466,6 +489,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         ctx.restore();
       }
 
+      // Top slim progress bar
       ctx.fillStyle = "rgba(255,255,255,0.1)";
       ctx.fillRect(0, 0, width, 4);
       ctx.fillStyle = track.accent;
@@ -480,15 +504,15 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 1 / 60;
     lastFrameMs = nowMs;
 
+    const comfort = Boolean(getSettings().comfortMode);
     hitFlash = Math.max(0, hitFlash - dt * 5.2);
     holdGlow = engine.activeHold ? Math.min(1, holdGlow + dt * 8) : Math.max(0, holdGlow - dt * 6);
-    feel.step(dt);
+    feel.step(dt, comfort);
 
     const songTime = getSongTimeSec();
     if (state === "playing") {
       scheduleMusic();
       const events = engine.update(songTime);
-      const comfort = getSettings().comfortMode;
       const hit = getHitPoint();
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];

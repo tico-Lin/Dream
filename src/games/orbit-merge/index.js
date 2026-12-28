@@ -197,12 +197,14 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   window.addEventListener("pointercancel", onPointerUp);
   window.addEventListener("keydown", onKeyDown);
 
-  backBtn.addEventListener("click", () => {
+  backBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
   });
 
-  restartBtn.addEventListener("click", () => {
+  restartBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     startNewRun();
   });
@@ -477,7 +479,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - dt);
     engine.step(dt);
     flushEngineEvents();
-    feel.step(dt);
+    feel.step(dt, Boolean(getSettings().comfortMode));
     render();
 
     rafId = requestAnimationFrame(frame);

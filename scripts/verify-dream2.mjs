@@ -1,8 +1,8 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.6.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.7.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE, STAR RICOCHET,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
+ * AudioEngine lifecycle/fanfare/runtime guards, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -121,7 +121,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.6.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.7.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -229,11 +229,11 @@ test("6. Cartridge registry (5 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.6.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.7.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.6.0");
-  assert.ok(sw.includes("dream-arcade-v2.6.0"));
+  assert.equal(pkg.version, "2.7.0");
+  assert.ok(sw.includes("dream-arcade-v2.7.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -959,6 +959,234 @@ test("42. DRM2- 5-cartridge save-code roundtrip including star-ricochet", () => 
   assert.equal(res.ok, true);
   assert.equal(res.state.records["star-ricochet"].bestScore, 6400);
   assert.equal(res.state.records["star-ricochet"].bestRank, "A");
+});
+
+const CARTRIDGE_IDS = [
+  "beat-drop",
+  "orbit-merge",
+  "neon-drift",
+  "echo-pulse",
+  "star-ricochet",
+];
+
+function createMockAudioEngine() {
+  const state = {
+    suspendCalls: 0,
+    resumeCalls: 0,
+    oscCalls: [],
+    bufferCalls: [],
+    masterGainValue: 0.85,
+    cancelCalls: 0,
+    setValueCalls: [],
+  };
+  const masterGainParam = {
+    value: 0.85,
+    cancelScheduledValues() {
+      state.cancelCalls += 1;
+    },
+    setValueAtTime(v, t) {
+      state.masterGainValue = v;
+      state.setValueCalls.push({ v, t });
+    },
+    setTargetAtTime(v) {
+      state.masterGainValue = v;
+    },
+  };
+  const noopParam = {
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  };
+  const ae = new AudioEngine();
+  ae.ctx = {
+    state: "running",
+    currentTime: 2.5,
+    suspend() {
+      state.suspendCalls += 1;
+      this.state = "suspended";
+      return Promise.resolve();
+    },
+    resume() {
+      state.resumeCalls += 1;
+      this.state = "running";
+      return Promise.resolve();
+    },
+    createBufferSource() {
+      const rec = { buffer: null, startTime: null };
+      state.bufferCalls.push(rec);
+      return {
+        set buffer(b) { rec.buffer = b; },
+        get buffer() { return rec.buffer; },
+        connect() {},
+        start(t) { rec.startTime = t; },
+      };
+    },
+    createOscillator() {
+      const rec = { type: "sine", freq: null, startTime: null, stopTime: null };
+      state.oscCalls.push(rec);
+      const freqParam = {
+        ...noopParam,
+        setValueAtTime(v, t) {
+          rec.freq = v;
+          if (rec.startTime == null) rec.startTime = t;
+        },
+      };
+      return {
+        type: "sine",
+        frequency: freqParam,
+        detune: noopParam,
+        connect() {},
+        start(t) { rec.startTime = t; },
+        stop(t) { rec.stopTime = t; },
+      };
+    },
+    createGain() {
+      return { gain: noopParam, connect() {} };
+    },
+    createBiquadFilter() {
+      return { type: "lowpass", Q: noopParam, frequency: noopParam, connect() {} };
+    },
+  };
+  ae.compressor = {};
+  ae.masterGain = { gain: masterGainParam };
+  ae.buffers = { kick: {}, snare: {}, ch: {}, oh: {} };
+  return { ae, state };
+}
+
+test("43. AudioEngine runtime parameter-order & invalid-schedule guard", () => {
+  const { ae, state } = createMockAudioEngine();
+
+  assert.equal(ae.playLead(84, 0, 0.14, 0.34), false);
+  assert.equal(ae.playLead(NaN, 60, 0.14, 0.34), false);
+  assert.equal(ae.playLead(2.5, 0, 0.14, 0.34), false);
+  assert.equal(ae.playBass(48, 0, 0.16, 0.24), false);
+  assert.equal(ae.playChord([60, 64, 67], 0, 0.5, 0.3), false);
+  assert.equal(ae.playChord(2.5, [], 0.5, 0.3), false);
+  assert.equal(state.oscCalls.length, 0);
+
+  assert.equal(ae.playLead(2.5, 69, 0.18, 0.2), true);
+  assert.equal(ae.playBass(2.5, 45, 0.2, 0.3), true);
+  assert.equal(ae.playChord(2.5, [60, 64, 67], 0.4, 0.16), true);
+  assert.ok(state.oscCalls.length >= 7);
+  for (const osc of state.oscCalls) {
+    assert.ok(Number.isFinite(osc.startTime) && osc.startTime >= 2.5);
+    assert.ok(Number.isFinite(osc.freq) && osc.freq >= 20 && osc.freq <= 20000);
+  }
+});
+
+test("44. Static audit: all 5 cartridges pass valid AudioEngine arg order & non-zero time", () => {
+  for (const id of CARTRIDGE_IDS) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.doesNotMatch(src, /audio\.playChord\s*\(\s*\[/, `${id}/index.js passes array as time`);
+    assert.doesNotMatch(
+      src,
+      /audio\.play(?:Lead|Bass|Chord|Kick|Snare|Hat)\s*\(\s*-?\d+(?:\.\d+)?\s*,/,
+      `${id}/index.js passes hard-coded number as time`
+    );
+    assert.doesNotMatch(
+      src,
+      /audio\.play(?:Lead|Bass|Chord)\s*\([^,]+,\s*0\s*,/,
+      `${id}/index.js passes 0 as midi/midis`
+    );
+  }
+});
+
+test("45. AudioEngine.resume() restores clock while muted with zero-pop hard-zero gain", () => {
+  const { ae, state } = createMockAudioEngine();
+
+  ae.setMuted(true);
+  assert.equal(ae.muted, true);
+  assert.equal(state.masterGainValue, 0);
+  assert.ok(state.cancelCalls >= 1);
+  assert.ok(state.setValueCalls.some((c) => c.v === 0));
+
+  assert.equal(ae.suspend(), true);
+  assert.equal(ae.ctx.state, "suspended");
+
+  const cancelsBefore = state.cancelCalls;
+  assert.equal(ae.resume(), true, "resume() MUST restore AudioContext clock even when muted");
+  assert.equal(ae.ctx.state, "running");
+  assert.equal(state.resumeCalls, 1);
+  assert.ok(state.cancelCalls > cancelsBefore, "resume() while muted must defensively hard-zero gain");
+  assert.equal(state.masterGainValue, 0);
+
+  const oscBefore = state.oscCalls.length;
+  const bufBefore = state.bufferCalls.length;
+  assert.equal(ae.playLead(ae.currentTime, 69, 0.15, 0.2), false);
+  assert.equal(ae.playChord(ae.currentTime, [60, 64, 67], 0.3, 0.2), false);
+  assert.equal(ae.playBass(ae.currentTime, 48, 0.2, 0.2), false);
+  ae.playKick(ae.currentTime, 0.8);
+  assert.equal(ae.playNewBestFanfare(), false);
+  assert.equal(state.oscCalls.length, oscBefore);
+  assert.equal(state.bufferCalls.length, bufBefore);
+});
+
+test("46. Static audit: all 5 cartridges pass comfort to feel.step & kickRingSpring", () => {
+  for (const id of CARTRIDGE_IDS) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    const stepCalls = [...src.matchAll(/feel\.step\s*\(([^\n;]+)\);/g)];
+    assert.ok(stepCalls.length >= 1, `${id}/index.js must call feel.step(dt, comfort)`);
+    for (const m of stepCalls) {
+      const args = m[1].split(",").map((s) => s.trim()).filter(Boolean);
+      assert.equal(args.length, 2, `${id}/index.js feel.step(${m[1]}) missing comfort argument`);
+      assert.match(args[1], /comfort/i);
+    }
+
+    const springCalls = [...src.matchAll(/feel\.kickRingSpring\s*\(([^\n;]+)\);/g)];
+    for (const m of springCalls) {
+      const args = m[1].split(",").map((s) => s.trim()).filter(Boolean);
+      assert.equal(args.length, 2, `${id}/index.js feel.kickRingSpring(${m[1]}) missing comfort argument`);
+      assert.match(args[1], /comfort/i);
+    }
+  }
+});
+
+test("47. Static audit: HUD buttons blur() on pointer click across all 5 cartridges & Hub", () => {
+  const hubApp = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.match(hubApp, /stageMuteBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?stageMuteBtn\.blur\(\)/);
+  assert.match(hubApp, /stageComfortBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?stageComfortBtn\.blur\(\)/);
+
+  for (const id of CARTRIDGE_IDS) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    for (const btnVar of ["backBtn", "restartBtn"]) {
+      const re = new RegExp(
+        `${btnVar}\\.addEventListener\\("click"[\\s\\S]*?e\\.detail\\s*>\\s*0[\\s\\S]*?${btnVar}\\.blur\\(\\)`
+      );
+      assert.match(src, re, `${id}/index.js ${btnVar} must blur() on pointer click`);
+    }
+  }
+});
+
+test("48. STAR RICOCHET audio clock isolation (never mixes performance.now into Web Audio time)", () => {
+  const srSrc = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(!srSrc.includes("const nowSec = audio.currentTime || performance.now()"));
+  assert.ok(srSrc.includes("const audioNow = audio.currentTime;"));
+});
+
+test("49. DRM2- full 5-cartridge roundtrip + comfort/mute state preservation", () => {
+  updateSettings({ comfortMode: true, muted: true, lastPlayedId: "beat-drop", comfortInitialized: true });
+  const fixtures = {
+    "beat-drop": { score: 29100, combo: 48, rank: "S", accuracy: 99, trackId: "neon-pulse" },
+    "orbit-merge": { score: 4100, combo: 6, rank: "S", accuracy: 86 },
+    "neon-drift": { score: 16800, combo: 14, rank: "S", accuracy: 97 },
+    "echo-pulse": { score: 5000, combo: 26, rank: "S", accuracy: 100 },
+    "star-ricochet": { score: 7800, combo: 34, rank: "S", accuracy: 92 },
+  };
+  for (const [id, payload] of Object.entries(fixtures)) {
+    recordGameResult(id, payload);
+  }
+  const code = exportSaveCode();
+  assert.ok(code.startsWith("DRM2-"));
+  const res = importSaveCode(code);
+  assert.equal(res.ok, true);
+  assert.equal(res.state.settings.comfortMode, true);
+  assert.equal(res.state.settings.muted, true);
+  for (const [id, payload] of Object.entries(fixtures)) {
+    assert.equal(res.state.records[id]?.bestScore, payload.score);
+    assert.equal(res.state.records[id]?.bestRank, payload.rank);
+  }
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

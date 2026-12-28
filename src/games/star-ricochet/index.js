@@ -35,6 +35,8 @@ import {
 } from "./engine.js";
 
 const PENTATONIC_MIDI = [72, 74, 76, 79, 81, 84, 86, 88]; // C5..E6
+const CHORD_ALL_CLEAR = [60, 64, 67, 71, 74];
+const CHORD_GAME_OVER = [48, 51, 55];
 const AUDIO_MIN_GAP_SEC = 0.042;
 
 function getBrickPalette(hp, kind, comfortMode) {
@@ -239,7 +241,9 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
 
   function handleEngineEvents() {
     const comfort = Boolean(getSettings().comfortMode);
-    const nowSec = audio.currentTime || performance.now() / 1000;
+    const throttleNow = performance.now() / 1000;
+    const audioNow = audio.currentTime;
+    const gainScale = comfort ? 0.78 : 1.0;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -248,17 +252,22 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       const val = engine.evtVal[i];
 
       if (type === EVT_BRICK_HIT) {
-        if (nowSec - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
-          lastAudioTimeSec = nowSec;
-          const midi = PENTATONIC_MIDI[val % PENTATONIC_MIDI.length];
-          audio.playLead(midi, 0, 0.08, 0.24);
+        if (audio.ctx && throttleNow - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
+          lastAudioTimeSec = throttleNow;
+          const idx = Math.min(PENTATONIC_MIDI.length - 1, Math.floor(Math.max(0, val - 1) / 2));
+          audio.playLead(audioNow, PENTATONIC_MIDI[idx], comfort ? 0.1 : 0.08, 0.2 * gainScale);
         }
         feel.spawnBurst(ex, ey, comfort ? 2 : 4, "#7dd3fc", 50, 140, 2.5);
       } else if (type === EVT_BRICK_BREAK) {
-        if (nowSec - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
-          lastAudioTimeSec = nowSec;
-          audio.playHat(0, true, 0.22);
-          audio.playLead(PENTATONIC_MIDI[(engine.bricksBroken + 3) % PENTATONIC_MIDI.length], 0, 0.12, 0.3);
+        if (audio.ctx && throttleNow - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
+          lastAudioTimeSec = throttleNow;
+          const idx = Math.min(PENTATONIC_MIDI.length - 1, (engine.bricksBroken + 2) % PENTATONIC_MIDI.length);
+          const midi = PENTATONIC_MIDI[idx];
+          audio.playHat(audioNow, false, 0.16 * gainScale);
+          audio.playLead(audioNow, midi, comfort ? 0.15 : 0.12, 0.24 * gainScale);
+          if (val === KIND_GOLD) {
+            audio.playLead(audioNow + 0.05, Math.min(96, midi + 7), 0.16, 0.2 * gainScale);
+          }
         }
         const color = val === KIND_GOLD ? "#fde047" : "#38bdf8";
         feel.spawnBurst(ex, ey, comfort ? 5 : 11, color, 80, 240, 3.6);
@@ -266,19 +275,24 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         feel.addShake(val === KIND_GOLD ? 0.32 : 0.16, comfort);
         feel.vibrate(10, comfort);
       } else if (type === EVT_PLUS_BALL) {
-        audio.playLead(84, 0, 0.14, 0.34);
+        if (audio.ctx) audio.playLead(audioNow, 84, 0.14, 0.26 * gainScale);
         feel.spawnRing(ex, ey, 6, 38, "#34d399", 0.3, 3);
         feel.spawnBurst(ex, ey, comfort ? 4 : 8, "#34d399", 60, 180, 3);
       } else if (type === EVT_ALL_CLEAR) {
-        audio.playChord([60, 64, 67, 71, 74], 0, 0.55, 0.34);
+        if (audio.ctx) {
+          audio.playLead(audioNow, 72, 0.16, 0.2 * gainScale);
+          audio.playLead(audioNow + 0.06, 76, 0.18, 0.22 * gainScale);
+          audio.playLead(audioNow + 0.12, 79, 0.22, 0.24 * gainScale);
+          audio.playChord(audioNow + 0.16, CHORD_ALL_CLEAR, 0.55, 0.24 * gainScale);
+        }
         feel.spawnRing(ex, ey, 16, 170, "#ffd166", 0.45, 4);
         feel.addShake(0.35, comfort);
         bannerText = `ALL CLEAR! +${val}`;
         bannerTimer = 1.6;
       } else if (type === EVT_WAVE_CLEAR) {
-        audio.playBass(48 + ((val % 4) * 2), 0, 0.16, 0.24);
+        if (audio.ctx) audio.playBass(audioNow, 48 + ((val % 4) * 2), 0.16, 0.22 * gainScale);
       } else if (type === EVT_GAME_OVER) {
-        audio.playChord([48, 51, 55], 0, 0.5, 0.3);
+        if (audio.ctx) audio.playChord(audioNow, CHORD_GAME_OVER, 0.5, 0.24 * gainScale);
         showGameOverOverlay();
       }
     }
@@ -490,7 +504,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     isDragging = false;
     activePointerId = -1;
     if (!aimCancelled && engine.state === STATE_AIM) {
-      audio.playKick(0, 0.35);
+      if (audio.ctx) audio.playKick(audio.currentTime, 0.35);
       engine.launch();
     }
     aimCancelled = false;
@@ -513,7 +527,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       } else if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowUp") {
         e.preventDefault();
         audio.unlock();
-        audio.playKick(0, 0.35);
+        if (audio.ctx) audio.playKick(audio.currentTime, 0.35);
         engine.launch();
       }
     } else if (engine.state === STATE_SHOOTING) {

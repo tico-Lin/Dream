@@ -25,6 +25,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.7.0 — 搶修跨卡帶 P0 音訊排程、真・靜音切頁零爆音復歸與全館護眼焦點對齊
+- **修復《星軌彈射 / STAR RICOCHET》P0 音訊參數錯位**：全面修正 `playLead`／`playBass`／`playChord`／`playHat`／`playKick` 誤將 MIDI 或陣列傳入 `time` 參數的實戰靜音缺陷，嚴格隔離節流計時（`performance.now()`）與 Web Audio 排程時鐘（`audio.currentTime`），並升級單調遞升五聲音階連彈、金磚雙閃泛音與 All-Clear 琶音和弦（護眼模式下自動柔化高頻音量）。
+- **根治 `AudioEngine.resume()` 靜音切頁死鎖與切回殘音爆音**：移除 `AudioEngine.resume()` 對 `this.muted` 的阻擋，確保《節拍重擊 / BEAT DROP》靜音切分頁返回時 `AudioContext` 時鐘必定恢復；並在 `setMuted(true)` 與靜音 `resume()` 前以 `cancelScheduledValues`＋`setValueAtTime(0)` 硬歸零主音量，同時於 `playLead`/`playBass`/`playChord` 加入嚴格數值與 MIDI 合法範圍防護。
+- **全館 5 款卡帶護眼止震與鍵盤焦點對齊**：補齊《節拍重擊》、《星際合成彈珠》、《極速霓虹衝刺》、《光音記憶陣》的 `feel.step(dt, comfort)` 與 `kickRingSpring(..., comfort)` 傳參，並統一 5 款卡帶 HUD 返回／重來按鈕的指標點擊 `blur()` 防空白鍵誤觸。
+- **無頭驗證擴充至 49/49 套件**：新增執行期 `AudioEngine` 參數防呆、靜音切頁零爆音行為測試、全館 5 卡帶音訊簽名／護眼傳參／按鈕 `blur()` 靜態稽核與五卡帶 `DRM2-` 狀態往返驗證，並同步 `sw.js` 預快取至 `dream-arcade-v2.7.0`。
+
 ### v2.6.0 — 上架第五象限全齡卡帶《星軌彈射 / STAR RICOCHET》
 - 推出第五款完全正交的獨立卡帶 **《星軌彈射 / STAR RICOCHET》**（`src/games/star-ricochet/engine.js`、`index.js`），補齊「瞄準彈射・清屏爆發」象限，零時間壓力且 3 秒無字上手。
 - 採用手機單手最直覺的「正向指向瞄準＋1 段牆面折射虛線預覽」，拉回發射線下方自動取消防誤射；桌機完整支援鍵盤 `←`/`→` 調角、`Space`/`Enter` 發射與 `↓` 一鍵收球。

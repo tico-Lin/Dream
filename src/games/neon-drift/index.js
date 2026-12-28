@@ -342,12 +342,14 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   window.addEventListener("pointercancel", onPointerUp);
   window.addEventListener("keydown", onKeyDown);
 
-  backBtn.addEventListener("click", () => {
+  backBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
   });
 
-  restartBtn.addEventListener("click", () => {
+  restartBtn.addEventListener("click", (e) => {
+    if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     startNewRun();
   });
@@ -555,7 +557,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
     scheduleGroove();
     flushEngineEvents();
-    feel.step(rawDt);
+    feel.step(rawDt, Boolean(getSettings().comfortMode));
 
     scoreEl.textContent = Math.floor(engine.score).toLocaleString();
     timerEl.textContent = `${engine.timeLeft.toFixed(1)}s`;
