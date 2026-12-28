@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.18.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.19.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.18.0");
-  assert.ok(sw.includes("dream-arcade-v2.18.0"));
+  assert.equal(pkg.version, "2.19.0");
+  assert.ok(sw.includes("dream-arcade-v2.19.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -2802,14 +2802,59 @@ test("111. Static audit: orbit-merge comfort burst/ring, hoisted setLineDash, di
   assert.ok(app.includes("meta.isNewBest || meta.isTrackBest"), "app.js onScoreSaved must honor isNewBest/isTrackBest metadata");
 });
 
-// 112. v2.18.0 release version alignment
-test("112. v2.18.0 version sync across package.json, sw.js, and README.md", () => {
+// 112. v2.18.0 README changelog preservation
+test("112. README preserves v2.18.0 changelog entry", () => {
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.18.0"));
+});
+
+// 113. v2.19.0 sky-stack & star-ricochet new-best audio clash fix & onScoreSaved(result)
+test("113. Static audit: sky-stack & star-ricochet guard CHORD_GAME_OVER with !isNewBest & pass result to onScoreSaved", () => {
+  for (const rel of ["src/games/sky-stack/index.js", "src/games/star-ricochet/index.js"]) {
+    const src = readFileSync(resolve(root, rel), "utf8");
+    assert.ok(src.includes("if (!isNewBest && audio.ctx)"), `${rel} must guard CHORD_GAME_OVER with !isNewBest`);
+    assert.ok(src.includes("onScoreSaved(result);"), `${rel} must pass result metadata to onScoreSaved`);
+    assert.ok(!src.includes("onScoreSaved();"), `${rel} must not call onScoreSaved without result`);
+  }
+});
+
+// 114. v2.19.0 sky-stack & star-ricochet comfortMode spawnRing & frozen setLineDash constants
+test("114. Static audit: sky-stack & star-ricochet pass comfort to spawnRing & hoist frozen setLineDash arrays", () => {
+  const ss = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  const sr = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(ss.includes("const DASH_GUIDE = Object.freeze([4, 6]);"), "sky-stack must hoist DASH_GUIDE");
+  assert.ok(!ss.includes("setLineDash([4, 6])"), "sky-stack must not allocate setLineDash literal per frame");
+  assert.ok(sr.includes("const DASH_DANGER = Object.freeze([6, 6]);"), "star-ricochet must freeze DASH_DANGER");
+  assert.ok(sr.includes("const DASH_AIM = Object.freeze([7, 7]);"), "star-ricochet must freeze DASH_AIM");
+  for (const [name, src] of [["sky-stack", ss], ["star-ricochet", sr]]) {
+    const calls = src.match(/feel\.spawnRing\([^;]+\)/g) || [];
+    assert.ok(calls.length >= 2, `${name} should have spawnRing calls`);
+    for (const c of calls) {
+      assert.ok(/,\s*comfort\)$/.test(c), `${name} spawnRing call missing comfort arg: ${c}`);
+    }
+  }
+});
+
+// 115. v2.19.0 sky-stack & star-ricochet dialog ARIA & focus management
+test("115. Static audit: sky-stack & star-ricochet set dialog ARIA & focus primary CTA buttons", () => {
+  const ss = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  const sr = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  for (const [name, src] of [["sky-stack", ss], ["star-ricochet", sr]]) {
+    assert.ok(src.includes('setAttribute("role", "dialog")'), `${name} overlay must set role=dialog`);
+    assert.ok(src.includes('setAttribute("aria-modal", "true")'), `${name} overlay must set aria-modal=true`);
+    assert.ok(src.includes("playAgainBtn.focus({ preventScroll: true })"), `${name} must focus playAgainBtn on game over`);
+  }
+  assert.ok(ss.includes("resumeBtn.focus({ preventScroll: true })"), "sky-stack must focus resumeBtn on pause");
+});
+
+// 116. v2.19.0 release version alignment
+test("116. v2.19.0 version sync across package.json, sw.js, and README.md", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.18.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.18.0";'));
-  assert.ok(readme.includes("### v2.18.0"));
+  assert.equal(pkg.version, "2.19.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.19.0";'));
+  assert.ok(readme.includes("### v2.19.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

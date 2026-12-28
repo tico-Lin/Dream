@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.19.0 (Sky-Stack & Star-Ricochet New-Best Audio Clash Fix, Comfort Rings & Dialog A11y)
+- **修復破紀錄結算大小調音效撞車（`sky-stack` / `star-ricochet`）**：先前兩款卡帶在 `EVT_GAME_OVER` 無條件播放 C 小調 `CHORD_GAME_OVER = [48, 51, 55]`，下一毫秒又於破紀錄時疊加大廳 Cmaj9 慶祝號角；現將 `CHORD_GAME_OVER` 移入 `showGameOverOverlay()` 並以 `if (!isNewBest)` 保護，同時統一傳遞 `onScoreSaved(result)` metadata，讓破紀錄只播放純淨明亮的勝利號角。
+- **護眼擴散光環與零 GC 繪製對齊（`sky-stack` / `star-ricochet`）**：補齊兩款卡帶共 5 處 `feel.spawnRing(..., comfort)` 護眼參數，讓 `comfortMode` 自動柔化光環線寬；將 `sky-stack` 每幀配置的 `setLineDash([4, 6])` 提升為模組級 `DASH_GUIDE = Object.freeze([4, 6])`，並凍結 `star-ricochet` 的 `DASH_DANGER`／`DASH_AIM`。
+- **對話框無障礙與焦點體驗（`sky-stack` / `star-ricochet`）**：為兩款卡帶結算與暫停遮罩補齊 `role="dialog"`、`aria-modal="true"`，並於開啟時自動將焦點移至主要按鈕（`#ssResumeBtn`、`#ssPlayAgainBtn`、`#srPlayAgainBtn`）。
+- **自動化驗證擴充（112 → 116 項）**：新增 Tests 113–116 驗證破紀錄音效互斥與 `onScoreSaved(result)` 傳遞、`spawnRing` 護眼參數與凍結虛線常數、`role="dialog"`／焦點管理，以及 `v2.19.0` 版本同步。
+
 ### v2.18.0 (120Hz Orbit-Merge Physics, Comfort Ring/Burst Unification & InputRouter Visibility Guard)
 - **《星際合成彈珠》120Hz/144Hz/240Hz 幀率無關物理修正 (`src/games/orbit-merge/engine.js`)**：將空氣阻尼（`AIR_DAMP`）與地板靜止阻尼由固定每 substep 連乘改為以 60Hz（360 substeps/s）為基準的時間指數衰減（`Math.pow(..., subDt * 360)`），徹底消除高刷螢幕變慢的「水下糖漿」手感差異。
 - **《星際合成彈珠》護眼、零 GC 與對話框無障礙升級 (`src/games/orbit-merge/index.js`)**：合成與超新星粒子（36→18）／光環全面接入 `comfort` 降噪；將每幀 `setLineDash` 陣列抽為凍結常數（`DASH_DANGER` / `DASH_AIM`）；結算覆蓋層補齊 `role="dialog" aria-modal="true"` 並自動聚焦 `#omPlayAgain`。

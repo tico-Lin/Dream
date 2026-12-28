@@ -41,8 +41,8 @@ const CHORD_GAME_OVER = [48, 51, 55];
 const AUDIO_HIT_GAP_SEC = 0.05;
 const AUDIO_BREAK_GAP_SEC = 0.032;
 const TRAIL_LEN = 4;
-const DASH_DANGER = [6, 6];
-const DASH_AIM = [7, 7];
+const DASH_DANGER = Object.freeze([6, 6]);
+const DASH_AIM = Object.freeze([7, 7]);
 
 // Frozen static brick palettes (zero per-frame allocations, all 10 entries >= WCAG AA 4.5:1)
 const PALETTE_VIVID = Object.freeze({
@@ -107,6 +107,8 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const engine = new StarRicochetEngine(makeMulberry32((Date.now() ^ 0x6b2f19) >>> 0));
@@ -234,13 +236,18 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     recallBtn.classList.add("hidden");
 
     const summary = engine.getSummary();
-    const { isNewBest } = recordGameResult("star-ricochet", {
+    const result = recordGameResult("star-ricochet", {
       score: summary.score,
       combo: summary.combo,
       rank: summary.rank,
       accuracy: summary.accuracy,
     });
-    if (typeof onScoreSaved === "function") onScoreSaved();
+    const { isNewBest } = result;
+    const comfort = Boolean(getSettings().comfortMode);
+    if (!isNewBest && audio.ctx) {
+      audio.playChord(audio.currentTime, CHORD_GAME_OVER, 0.5, 0.24 * (comfort ? 0.78 : 1.0));
+    }
+    if (typeof onScoreSaved === "function") onScoreSaved(result);
 
     const saved = loadState().records["star-ricochet"];
     const bestScore = saved ? saved.bestScore : summary.score;
@@ -266,6 +273,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     overlay.classList.remove("hidden");
     const playAgainBtn = overlay.querySelector("#srPlayAgainBtn");
     const exitBtn = overlay.querySelector("#srExitBtn");
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") playAgainBtn.focus({ preventScroll: true });
     playAgainBtn.addEventListener("click", (e) => {
       if (e.detail > 0) playAgainBtn.blur();
       restartGame();
@@ -312,12 +320,12 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         }
         const color = val === KIND_GOLD ? "#fde047" : "#38bdf8";
         feel.spawnBurst(ex, ey, comfort ? 5 : 11, color, 80, 240, 3.6);
-        feel.spawnRing(ex, ey, 8, 44, color, 0.28, 3);
+        feel.spawnRing(ex, ey, 8, 44, color, 0.28, 3, comfort);
         feel.addShake(val === KIND_GOLD ? 0.32 : 0.16, comfort);
         feel.vibrate(10, comfort);
       } else if (type === EVT_PLUS_BALL) {
         if (audio.ctx) audio.playLead(audioNow, 84, 0.14, 0.26 * gainScale);
-        feel.spawnRing(ex, ey, 6, 38, "#34d399", 0.3, 3);
+        feel.spawnRing(ex, ey, 6, 38, "#34d399", 0.3, 3, comfort);
         feel.spawnBurst(ex, ey, comfort ? 4 : 8, "#34d399", 60, 180, 3);
       } else if (type === EVT_ALL_CLEAR) {
         if (audio.ctx) {
@@ -326,14 +334,13 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
           audio.playLead(audioNow + 0.12, 79, 0.22, 0.24 * gainScale);
           audio.playChord(audioNow + 0.16, CHORD_ALL_CLEAR, 0.55, 0.24 * gainScale);
         }
-        feel.spawnRing(ex, ey, 16, 170, "#ffd166", 0.45, 4);
+        feel.spawnRing(ex, ey, 16, 170, "#ffd166", 0.45, 4, comfort);
         feel.addShake(0.35, comfort);
         bannerText = `ALL CLEAR! +${val}`;
         bannerTimer = 1.6;
       } else if (type === EVT_WAVE_CLEAR) {
         if (audio.ctx) audio.playBass(audioNow, 48 + ((val % 4) * 2), 0.16, 0.22 * gainScale);
       } else if (type === EVT_GAME_OVER) {
-        if (audio.ctx) audio.playChord(audioNow, CHORD_GAME_OVER, 0.5, 0.24 * gainScale);
         showGameOverOverlay();
       }
     }

@@ -28,6 +28,7 @@ const CHORD_PERFECT_3 = [60, 64, 67];
 const CHORD_EXPAND = [60, 64, 67, 71, 74];
 const CHORD_MILESTONE = [60, 64, 67, 72];
 const CHORD_GAME_OVER = [48, 51, 55];
+const DASH_GUIDE = Object.freeze([4, 6]);
 
 // 4-tier altitude sky gradients (0-9 horizon -> 10-19 twilight -> 20-29 stratosphere -> 30+ starfield)
 const SKY_TIERS_VIVID = [
@@ -98,6 +99,8 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
   const engine = new SkyStackEngine();
@@ -177,6 +180,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     const resumeBtn = overlay.querySelector("#ssResumeBtn");
     const pauseRestartBtn = overlay.querySelector("#ssPauseRestartBtn");
     const pauseExitBtn = overlay.querySelector("#ssPauseExitBtn");
+    if (resumeBtn && typeof resumeBtn.focus === "function") resumeBtn.focus({ preventScroll: true });
     resumeBtn.addEventListener("click", (e) => {
       if (e.detail > 0) resumeBtn.blur();
       setPaused(false);
@@ -229,13 +233,18 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     resultShown = true;
 
     const summary = engine.getSummary();
-    const { isNewBest } = recordGameResult("sky-stack", {
+    const result = recordGameResult("sky-stack", {
       score: summary.score,
       combo: summary.combo,
       rank: summary.rank,
       accuracy: summary.accuracy,
     });
-    if (typeof onScoreSaved === "function") onScoreSaved();
+    const { isNewBest } = result;
+    const comfort = Boolean(getSettings().comfortMode);
+    if (!isNewBest && audio.ctx) {
+      audio.playChord(audio.currentTime, CHORD_GAME_OVER, 0.5, 0.24 * (comfort ? 0.78 : 1.0));
+    }
+    if (typeof onScoreSaved === "function") onScoreSaved(result);
 
     const saved = loadState().records["sky-stack"];
     const bestScore = saved ? saved.bestScore : summary.score;
@@ -261,6 +270,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     overlay.classList.remove("hidden");
     const playAgainBtn = overlay.querySelector("#ssPlayAgainBtn");
     const exitBtn = overlay.querySelector("#ssExitBtn");
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") playAgainBtn.focus({ preventScroll: true });
     playAgainBtn.addEventListener("click", (e) => {
       if (e.detail > 0) playAgainBtn.blur();
       restartGame();
@@ -306,7 +316,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
           }
         }
         const color = type === EVT_EXPAND ? "#ffd166" : "#38bdf8";
-        feel.spawnRing(ex, ey, Math.max(12, ew * 0.22), Math.max(46, ew * 0.72), color, 0.34, 3.5);
+        feel.spawnRing(ex, ey, Math.max(12, ew * 0.22), Math.max(46, ew * 0.72), color, 0.34, 3.5, comfort);
         feel.spawnBurst(ex, ey, comfort ? 5 : 12, color, 65, 220, 3.8);
         feel.addShake(type === EVT_EXPAND ? 0.28 : 0.18, comfort);
         feel.triggerHitStop(type === EVT_EXPAND ? 0.028 : 0.018, comfort);
@@ -322,7 +332,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
         if (audio.ctx) {
           audio.playChord(audioNow + 0.05, CHORD_MILESTONE, 0.45, 0.2 * gainScale);
         }
-        feel.spawnRing(WORLD_W * 0.5, ey, 20, 118, "#ffd166", 0.44, comfort ? 2.4 : 4.0);
+        feel.spawnRing(WORLD_W * 0.5, ey, 20, 118, "#ffd166", 0.44, 4.0, comfort);
         feel.spawnBurst(WORLD_W * 0.5, ey, comfort ? 6 : 14, "#ffd166", 70, 210, 3.6);
         floatText = `★ ${engine.floors} 層！`;
         floatColor = "#ffd166";
@@ -331,9 +341,6 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
         floatTimer = 1.05;
       }
       if (type === EVT_GAME_OVER) {
-        if (audio.ctx) {
-          audio.playChord(audioNow, CHORD_GAME_OVER, 0.5, 0.24 * gainScale);
-        }
         feel.addShake(0.38, comfort);
         feel.vibrate([18, 26, 18], comfort);
         showGameOverOverlay();
@@ -466,7 +473,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
         ctx.strokeStyle = comfort ? "rgba(250,204,21,0.52)" : "rgba(254,240,138,0.88)";
         ctx.lineWidth = 2.4;
       } else {
-        ctx.setLineDash([4, 6]);
+        ctx.setLineDash(DASH_GUIDE);
         ctx.strokeStyle = comfort ? "rgba(148,163,184,0.2)" : "rgba(56,189,248,0.24)";
         ctx.lineWidth = 1.5;
       }
