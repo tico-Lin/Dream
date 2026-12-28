@@ -214,7 +214,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     const bestScore = saved ? saved.bestScore : summary.score;
 
     overlay.innerHTML = `
-      <div class="bd-card">
+      <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-badge">STAR RICOCHET</div>
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">★ 刷新個人最高紀錄！</div>' : ""}
@@ -232,8 +232,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       </div>
     `;
     overlay.classList.remove("hidden");
-    overlay.querySelector("#srPlayAgainBtn").addEventListener("click", restartGame);
-    overlay.querySelector("#srExitBtn").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#srPlayAgainBtn");
+    const exitBtn = overlay.querySelector("#srExitBtn");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
+      restartGame();
+    });
+    exitBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) exitBtn.blur();
       audio.playUiClick(520);
       onExit();
     });
@@ -299,14 +305,21 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     engine.clearEvents();
   }
 
+  let bgGrad = null;
+  let bgGradKey = "";
+
   function render() {
     const comfort = Boolean(getSettings().comfortMode);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Background
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, comfort ? "#121726" : "#0a0e1c");
-    bgGrad.addColorStop(1, comfort ? "#182032" : "#070912");
+    // Cached background gradient (zero per-frame allocation)
+    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
+    if (!bgGrad || bgGradKey !== nextBgKey) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, comfort ? "#121726" : "#0a0e1c");
+      bgGrad.addColorStop(1, comfort ? "#182032" : "#070912");
+      bgGradKey = nextBgKey;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -510,8 +523,16 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     aimCancelled = false;
   }
 
+  function onPointerCancel(e) {
+    if (!isDragging || e.pointerId !== activePointerId) return;
+    isDragging = false;
+    activePointerId = -1;
+    aimCancelled = false;
+  }
+
   // Desktop keyboard controls
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
     if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
@@ -559,7 +580,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("pointercancel", onPointerCancel);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", resize);
 
@@ -573,7 +594,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
-    window.removeEventListener("pointercancel", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
     container.innerHTML = "";

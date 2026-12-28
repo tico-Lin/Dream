@@ -231,11 +231,15 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector("#ndPlayAgain").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#ndPlayAgain");
+    const returnHubBtn = overlay.querySelector("#ndReturnHub");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
       audio.playUiClick(720);
       startNewRun();
     });
-    overlay.querySelector("#ndReturnHub").addEventListener("click", () => {
+    returnHubBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) returnHubBtn.blur();
       audio.playUiClick(520);
       onExit();
     });
@@ -375,6 +379,13 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function onPointerCancel(e) {
+    if (!pointerDown || e.pointerId !== activePointerId) return;
+    pointerDown = false;
+    activePointerId = null;
+    swipeTriggered = false;
+  }
+
   function onKeyDown(e) {
     if (engine.finished || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
@@ -404,7 +415,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("pointercancel", onPointerCancel);
   window.addEventListener("keydown", onKeyDown);
 
   backBtn.addEventListener("click", (e) => {
@@ -504,13 +515,20 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     ctx.restore();
   }
 
+  let bgGrad = null;
+  let bgGradKey = "";
+
   function render() {
     const comfort = getSettings().comfortMode;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, comfort ? "#101420" : "#0b0917");
-    bgGrad.addColorStop(1, comfort ? "#171d2c" : "#150e28");
+    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
+    if (!bgGrad || bgGradKey !== nextBgKey) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, comfort ? "#101420" : "#0b0917");
+      bgGrad.addColorStop(1, comfort ? "#171d2c" : "#150e28");
+      bgGradKey = nextBgKey;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -652,7 +670,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
-    window.removeEventListener("pointercancel", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("keydown", onKeyDown);
     container.innerHTML = "";
   };

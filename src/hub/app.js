@@ -20,6 +20,7 @@ let appState = loadState();
 let activeDestroy = null;
 let launchSeq = 0;
 let toastTimer = 0;
+let lastLaunchedGameId = null;
 
 const hubView = document.getElementById("hubView");
 const stageView = document.getElementById("stageView");
@@ -173,11 +174,16 @@ function returnToHub() {
   if (stageQuickControls) stageQuickControls.classList.add("hidden");
   hubView.classList.remove("hidden");
   renderHub();
+  if (lastLaunchedGameId) {
+    const returnBtn = document.querySelector(`[data-launch="${lastLaunchedGameId}"]`);
+    if (returnBtn && typeof returnBtn.focus === "function") returnBtn.focus();
+  }
 }
 
 async function launchGame(gameId) {
   const game = getCartridgeById(gameId);
   if (!game || game.status === "coming-soon") return;
+  lastLaunchedGameId = game.id;
 
   audio.unlock();
   audio.playUiClick(740);
@@ -292,6 +298,7 @@ saveCodeBtn.addEventListener("click", () => {
   importCodeInput.value = "";
   modalStatus.textContent = "";
   modalBackdrop.classList.remove("hidden");
+  copyCodeBtn.focus();
 });
 
 closeModalBtn.addEventListener("click", closeSaveModal);
@@ -300,10 +307,29 @@ modalBackdrop.addEventListener("click", (e) => {
   if (e.target === modalBackdrop) closeSaveModal();
 });
 
+const MODAL_FOCUS_ORDER = [exportCodeInput, copyCodeBtn, importCodeInput, applyCodeBtn, closeModalBtn];
+
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !modalBackdrop.classList.contains("hidden")) {
+  if (modalBackdrop.classList.contains("hidden")) return;
+  if (e.key === "Escape") {
     e.preventDefault();
     closeSaveModal();
+    return;
+  }
+  if (e.key === "Tab") {
+    const focusables = MODAL_FOCUS_ORDER.filter((el) => el && !el.disabled);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey) {
+      if (document.activeElement === first || !modalBackdrop.contains(document.activeElement)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !modalBackdrop.contains(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 });
 

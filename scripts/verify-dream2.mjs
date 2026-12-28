@@ -138,7 +138,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.11.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.12.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -246,11 +246,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.11.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.12.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.11.0");
-  assert.ok(sw.includes("dream-arcade-v2.11.0"));
+  assert.equal(pkg.version, "2.12.0");
+  assert.ok(sw.includes("dream-arcade-v2.12.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1725,8 +1725,7 @@ test("72. storage.js recordGameResult() boundary sanitization for NaN, negative 
 test("73. DRM2- v2.10.0 -> v2.11.0 backward compatibility & sw.js cache version sync", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.11.0");
-  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.11.0";'), "sw.js CACHE_NAME must match v2.11.0");
+  assert.ok(sw.includes(`const CACHE_NAME = "dream-arcade-v${pkg.version}";`), "sw.js CACHE_NAME must match package.json version");
 
   const v210State = {
     version: 2,
@@ -1747,6 +1746,110 @@ test("73. DRM2- v2.10.0 -> v2.11.0 backward compatibility & sw.js cache version 
   assert.equal(imported.ok, true);
   assert.equal(imported.state.records["orbit-merge"]?.bestScore, 6420);
   assert.equal(imported.state.records["beat-drop"]?.tracks["sunday-breeze"]?.bestRank, "S");
+});
+
+test("74. SKY STACK Vivid & Comfort slab palettes WCAG AA (>= 4.5:1) contrast & input anti-repeat audit", () => {
+  const src = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  const relLum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (a, b) => {
+    const la = relLum(a);
+    const lb = relLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  for (const name of ["SLAB_PALETTE_VIVID", "SLAB_PALETTE_COMFORT"]) {
+    const m = src.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+    assert.ok(m, `Missing ${name}`);
+    const pairs = [...m[1].matchAll(/fill:\s*"(#[0-9a-fA-F]{6})"[\s\S]*?text:\s*"(#[0-9a-fA-F]{6})"/g)];
+    assert.equal(pairs.length, 8, `${name} must have 8 slab color entries`);
+    for (const [, fill, text] of pairs) {
+      const ratio = contrastRatio(fill, text);
+      assert.ok(ratio >= 4.5, `${name} ${fill} vs ${text} contrast ${ratio.toFixed(2)} < 4.5`);
+    }
+  }
+  assert.ok(src.includes("if (e.repeat) return;"), "sky-stack must block keydown auto-repeat");
+});
+
+test("75. SKY STACK Snap-Zone glow, cached altitude sky gradient, milestone chord & comfortMode softening", () => {
+  const src = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  assert.ok(src.includes("PERFECT_EPS"), "sky-stack must import PERFECT_EPS for Snap-Zone glow");
+  assert.ok(src.includes("Math.abs(engine.curX - engine.topX) <= PERFECT_EPS"), "sky-stack must compute inSnapZone using PERFECT_EPS");
+  assert.ok(src.includes("SKY_TIERS_VIVID") && src.includes("SKY_TIERS_COMFORT"), "sky-stack must define vivid and comfort altitude sky tiers");
+  assert.ok(src.includes("if (!bgGrad || bgGradKey !== nextBgKey)"), "sky-stack must cache bgGrad across frames");
+  assert.ok(src.includes("CHORD_MILESTONE") && src.includes("engine.floors % 10 === 0"), "sky-stack must celebrate 10-floor milestones");
+  assert.ok(src.includes('comfort ? "rgba(250,204,21,0.08)"'), "sky-stack Snap-Zone glow must soften under comfortMode");
+});
+
+test("76. All 6 cartridges pointercancel zero-misfire isolation & cached bgGrad zero-GC audit", () => {
+  const pointerCancelGames = ["orbit-merge", "neon-drift", "star-ricochet"];
+  for (const id of pointerCancelGames) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(!src.includes('addEventListener("pointercancel", onPointerUp)'), `${id} must NOT bind pointercancel to onPointerUp`);
+    assert.ok(src.includes('addEventListener("pointercancel", onPointerCancel)'), `${id} must bind pointercancel to onPointerCancel`);
+    assert.ok(src.includes('removeEventListener("pointercancel", onPointerCancel)'), `${id} must clean up pointercancel in destroy()`);
+  }
+  for (const id of ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"]) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(!src.includes("const bgGrad = ctx.createLinearGradient"), `${id} must cache bgGrad instead of allocating per frame`);
+  }
+});
+
+test("77. All 6 cartridges Results UI data-ui-control, pointer blur() & Cmd/Ctrl+R modifier guard contract", () => {
+  const allGames = ["beat-drop", "orbit-merge", "neon-drift", "echo-pulse", "star-ricochet", "sky-stack"];
+  for (const id of allGames) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(src.includes("e.metaKey || e.ctrlKey || e.altKey"), `${id} onKeyDown must guard Cmd/Ctrl/Alt shortcuts`);
+    assert.ok(src.includes('class="bd-card bd-results" data-ui-control="1"'), `${id} Results card must carry data-ui-control="1"`);
+  }
+  const resultsBlurChecks = [
+    ["sky-stack", "playAgainBtn.blur()", "exitBtn.blur()"],
+    ["neon-drift", "playAgainBtn.blur()", "returnHubBtn.blur()"],
+    ["star-ricochet", "playAgainBtn.blur()", "exitBtn.blur()"],
+    ["echo-pulse", "playAgainBtn.blur()", "returnHubBtn.blur()"],
+    ["orbit-merge", "playAgainBtn.blur()", "returnHubBtn.blur()"],
+    ["beat-drop", "playAgainBtn.blur()", "changeTrackBtn.blur()"],
+  ];
+  for (const [id, b1, b2] of resultsBlurChecks) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(src.includes(b1) && src.includes(b2), `${id} Results buttons must blur() on pointer click`);
+  }
+});
+
+test("78. Hub save-code modal Tab focus trap & returnToHub() focus restoration audit", () => {
+  const hub = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
+  assert.ok(hub.includes("MODAL_FOCUS_ORDER"), "Hub must define modal focus trap order");
+  assert.ok(hub.includes('if (e.key === "Tab")') && hub.includes("e.shiftKey"), "Hub must trap Tab and Shift+Tab inside save modal");
+  assert.ok(hub.includes("copyCodeBtn.focus()"), "Hub must move initial focus into save modal on open");
+  assert.ok(hub.includes("lastLaunchedGameId = game.id"), "Hub must record last launched game ID");
+  assert.ok(hub.includes('document.querySelector(`[data-launch="${lastLaunchedGameId}"]`)'), "returnToHub() must restore focus to launched game card");
+});
+
+test("79. DRM2- v2.11.0 -> v2.12.0 backward compatibility & sw.js v2.12.0 cache sync", () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const sw = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.equal(pkg.version, "2.12.0");
+  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.12.0";'), "sw.js CACHE_NAME must match v2.12.0");
+
+  const v211State = {
+    version: 2,
+    settings: { muted: false, comfortMode: true, lastPlayedId: "sky-stack", comfortInitialized: true },
+    records: {
+      "sky-stack": { bestScore: 4250, bestCombo: 11, bestRank: "S", plays: 6, tracks: {} },
+      "orbit-merge": { bestScore: 8120, bestCombo: 6, bestRank: "S", plays: 9, tracks: {} },
+    },
+  };
+  const code = exportSaveCode(v211State);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.settings.lastPlayedId, "sky-stack");
+  assert.equal(imported.state.records["sky-stack"]?.bestScore, 4250);
+  assert.equal(imported.state.records["orbit-merge"]?.bestRank, "S");
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

@@ -147,11 +147,15 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector("#epPlayAgain").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#epPlayAgain");
+    const returnHubBtn = overlay.querySelector("#epReturnHub");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
       audio.playUiClick(720);
       startNewRun();
     });
-    overlay.querySelector("#epReturnHub").addEventListener("click", () => {
+    returnHubBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) returnHubBtn.blur();
       audio.playUiClick(520);
       onExit();
     });
@@ -264,7 +268,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   }
 
   function onKeyDown(e) {
-    if (engine.state === STATE_GAME_OVER) return;
+    if (engine.state === STATE_GAME_OVER || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
     if (e.repeat) return;
@@ -325,13 +329,20 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     ctx.restore();
   }
 
+  let bgGrad = null;
+  let bgGradKey = "";
+
   function render() {
     const comfort = getSettings().comfortMode;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, comfort ? "#111622" : "#0b1020");
-    bgGrad.addColorStop(1, comfort ? "#182030" : "#12152a");
+    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
+    if (!bgGrad || bgGradKey !== nextBgKey) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, comfort ? "#111622" : "#0b1020");
+      bgGrad.addColorStop(1, comfort ? "#182030" : "#12152a");
+      bgGradKey = nextBgKey;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 

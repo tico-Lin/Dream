@@ -11,6 +11,7 @@ import {
   WORLD_W,
   WORLD_H,
   BLOCK_H,
+  PERFECT_EPS,
   MAX_LAYERS,
   MAX_DEBRIS,
   STATE_PLAYING,
@@ -25,17 +26,39 @@ import {
 const PENTATONIC_MIDI = [72, 74, 76, 79, 81, 84, 86, 88];
 const CHORD_PERFECT_3 = [60, 64, 67];
 const CHORD_EXPAND = [60, 64, 67, 71, 74];
+const CHORD_MILESTONE = [60, 64, 67, 72];
 const CHORD_GAME_OVER = [48, 51, 55];
 
+// 4-tier altitude sky gradients (0-9 horizon -> 10-19 twilight -> 20-29 stratosphere -> 30+ starfield)
+const SKY_TIERS_VIVID = [
+  ["#080d1c", "#111936"],
+  ["#120d28", "#231942"],
+  ["#0c122e", "#1b2850"],
+  ["#050712", "#0f1530"],
+];
+const SKY_TIERS_COMFORT = [
+  ["#101624", "#182235"],
+  ["#161528", "#212038"],
+  ["#12192b", "#1c263e"],
+  ["#0d111d", "#151c2e"],
+];
+// Precomputed ambient star coordinates (0..1 normalized, zero per-frame allocations)
+const ALTITUDE_STARS = [
+  [0.12, 0.14, 1.5], [0.27, 0.09, 1.2], [0.43, 0.18, 1.8], [0.64, 0.11, 1.3],
+  [0.81, 0.16, 1.6], [0.91, 0.24, 1.2], [0.18, 0.31, 1.4], [0.55, 0.28, 1.2],
+  [0.74, 0.34, 1.6], [0.34, 0.42, 1.3], [0.87, 0.44, 1.5], [0.09, 0.48, 1.2],
+];
+
+// All slab fill/text pairs verified >= 4.5:1 WCAG AA contrast
 const SLAB_PALETTE_VIVID = [
   { fill: "#06b6d4", rim: "#a5f3fc", text: "#081018" },
-  { fill: "#3b82f6", rim: "#bfdbfe", text: "#f8fafc" },
-  { fill: "#8b5cf6", rim: "#ddd6fe", text: "#f8fafc" },
-  { fill: "#ec4899", rim: "#fbcfe8", text: "#f8fafc" },
+  { fill: "#1d4ed8", rim: "#bfdbfe", text: "#f8fafc" },
+  { fill: "#6d28d9", rim: "#ddd6fe", text: "#f8fafc" },
+  { fill: "#be185d", rim: "#fbcfe8", text: "#f8fafc" },
   { fill: "#f59e0b", rim: "#fef08a", text: "#090b12" },
   { fill: "#10b981", rim: "#a7f3d0", text: "#081018" },
   { fill: "#14b8a6", rim: "#99f6e4", text: "#081018" },
-  { fill: "#6366f1", rim: "#c7d2fe", text: "#f8fafc" },
+  { fill: "#4338ca", rim: "#c7d2fe", text: "#f8fafc" },
 ];
 
 const SLAB_PALETTE_COMFORT = [
@@ -104,6 +127,10 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
   let floatX = WORLD_W * 0.5;
   let floatY = 300;
   let floatTimer = 0;
+
+  // Cached altitude sky gradient (rebuilt only on resize / comfort / altitude tier change)
+  let bgGrad = null;
+  let bgGradKey = "";
 
   function resize() {
     const rect = container.getBoundingClientRect();
@@ -232,8 +259,14 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
     overlay.classList.remove("hidden");
-    overlay.querySelector("#ssPlayAgainBtn").addEventListener("click", restartGame);
-    overlay.querySelector("#ssExitBtn").addEventListener("click", () => {
+    const playAgainBtn = overlay.querySelector("#ssPlayAgainBtn");
+    const exitBtn = overlay.querySelector("#ssExitBtn");
+    playAgainBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) playAgainBtn.blur();
+      restartGame();
+    });
+    exitBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) exitBtn.blur();
       audio.playUiClick(520);
       onExit();
     });
@@ -284,7 +317,20 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
         floatX = Math.max(88, Math.min(WORLD_W - 88, ex));
         floatY = ey - 18;
         floatTimer = 0.85;
-      } else if (type === EVT_GAME_OVER) {
+      }
+      if ((type === EVT_PLACE || type === EVT_PERFECT || type === EVT_EXPAND) && engine.floors > 0 && engine.floors % 10 === 0) {
+        if (audio.ctx) {
+          audio.playChord(audioNow + 0.05, CHORD_MILESTONE, 0.45, 0.2 * gainScale);
+        }
+        feel.spawnRing(WORLD_W * 0.5, ey, 20, 118, "#ffd166", 0.44, comfort ? 2.4 : 4.0);
+        feel.spawnBurst(WORLD_W * 0.5, ey, comfort ? 6 : 14, "#ffd166", 70, 210, 3.6);
+        floatText = `★ ${engine.floors} 層！`;
+        floatColor = "#ffd166";
+        floatX = WORLD_W * 0.5;
+        floatY = ey - 22;
+        floatTimer = 1.05;
+      }
+      if (type === EVT_GAME_OVER) {
         if (audio.ctx) {
           audio.playChord(audioNow, CHORD_GAME_OVER, 0.5, 0.24 * gainScale);
         }
@@ -364,12 +410,30 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     const comfort = Boolean(getSettings().comfortMode);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Subtle sky altitude gradient
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, comfort ? "#101624" : "#080d1c");
-    bgGrad.addColorStop(1, comfort ? "#182235" : "#111936");
+    // Cached altitude sky gradient (zero per-frame gradient allocation)
+    const altitudeTier = Math.min(3, Math.floor(engine.floors / 10));
+    const nextBgKey = `${viewH}|${comfort ? 1 : 0}|${altitudeTier}`;
+    if (!bgGrad || bgGradKey !== nextBgKey) {
+      const stops = (comfort ? SKY_TIERS_COMFORT : SKY_TIERS_VIVID)[altitudeTier];
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, stops[0]);
+      bgGrad.addColorStop(1, stops[1]);
+      bgGradKey = nextBgKey;
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
+
+    // Subtle static starfield appearing from stratosphere (floor 20+) upward
+    if (altitudeTier >= 2) {
+      const starAlpha = altitudeTier >= 3 ? (comfort ? 0.24 : 0.45) : (comfort ? 0.12 : 0.24);
+      ctx.fillStyle = `rgba(226,232,240,${starAlpha})`;
+      for (let i = 0; i < ALTITUDE_STARS.length; i++) {
+        const st = ALTITUDE_STARS[i];
+        ctx.beginPath();
+        ctx.arc(st[0] * viewW, st[1] * viewH, st[2], 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     ctx.save();
     ctx.translate(offX + feel.shakeX, offY + feel.shakeY);
@@ -391,13 +455,21 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     ctx.clip();
     ctx.translate(0, engine.camY);
 
-    // Subtle vertical alignment guide rails matching current top slab edges (helps seniors/kids align accurately)
+    // Alignment guide rails + ±9px Snap-Zone glow (instant zero-text cue for kids & seniors)
     if (engine.state === STATE_PLAYING) {
       const topY = engine.getFloorWorldY(engine.floors);
+      const inSnapZone = Math.abs(engine.curX - engine.topX) <= PERFECT_EPS;
       ctx.save();
-      ctx.setLineDash([4, 6]);
-      ctx.strokeStyle = comfort ? "rgba(148,163,184,0.2)" : "rgba(56,189,248,0.24)";
-      ctx.lineWidth = 1.5;
+      if (inSnapZone) {
+        ctx.fillStyle = comfort ? "rgba(250,204,21,0.08)" : "rgba(254,240,138,0.14)";
+        ctx.fillRect(engine.topX, topY - BLOCK_H * 1.4, engine.topW, BLOCK_H * 1.4);
+        ctx.strokeStyle = comfort ? "rgba(250,204,21,0.52)" : "rgba(254,240,138,0.88)";
+        ctx.lineWidth = 2.4;
+      } else {
+        ctx.setLineDash([4, 6]);
+        ctx.strokeStyle = comfort ? "rgba(148,163,184,0.2)" : "rgba(56,189,248,0.24)";
+        ctx.lineWidth = 1.5;
+      }
       ctx.beginPath();
       ctx.moveTo(engine.topX, topY - BLOCK_H * 2.2);
       ctx.lineTo(engine.topX, topY);

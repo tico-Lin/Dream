@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.12.0 — 《星塔疊韻》±9px Snap-Zone 磁吸微光與海拔升空漸層 + 全 6 卡帶輸入防誤觸／零 GC 與大廳焦點封口
+- **《星塔疊韻 / SKY STACK》3 秒無字全感官升級**：新增 `±9px`（`PERFECT_EPS`）Snap-Zone 磁吸微光提示（方塊進入完美對齊窗時雙導軌與上緣柔光亮起，護眼模式自動降透明柔化）、零 GC 四段式海拔天空漸層（0–9 層地平線 → 10–19 層暮光 → 20–29 層平流層 → 30+ 層星際微星）、每 10 層無字五聲和弦里程碑慶祝律動（`★ 10 層！`），並將 `SLAB_PALETTE_VIVID` 全面升級至 WCAG AA 對比度（全色票 ≥ `5.77:1`，護眼色票全數 ≥ `4.52:1`）。
+- **全 6 卡帶 `pointercancel` 防誤觸、結算按鈕 `blur()` 與零 GC 漸層收斂**：為 `neon-drift` 與 `star-ricochet` 獨立拆出 `onPointerCancel`（來電／掌壓／系統手勢中斷絕不誤切線或誤射球），補齊 `star-ricochet` 結算卡片 `data-ui-control="1"`、`star-ricochet` 與 `echo-pulse` `onKeyDown` 的 `Cmd/Ctrl+R` 修飾鍵防護、4 款卡帶結算按鈕指標點擊 `blur()`，並全面快取背景漸層 `bgGrad` 消除每幀物件配置。
+- **大廳鍵盤焦點無障礙封口（`src/hub/app.js`）**：跨裝置存檔碼彈窗開啟時自動聚焦並實作 `Tab`／`Shift+Tab` 焦點循環鎖定（Focus Trap），從任一卡帶返回大廳（`returnToHub()`）時自動還原鍵盤焦點至原啟動遊戲卡片。
+- **無頭驗證擴充至 79/79 套件**：新增 `sky-stack` Vivid/Comfort 全色票 WCAG AA 對比度數學稽核、Snap-Zone 與海拔漸層快取檢核、全 6 卡帶 `pointercancel` 隔離與結算 UI／快捷鍵統一合約稽核、大廳 Modal Focus Trap 與 `returnToHub()` 焦點還原檢查，以及 `v2.11.0 → v2.12.0` 存檔碼向下相容與 `sw.js` `dream-arcade-v2.12.0` 同步驗證。
+
 ### v2.11.0 — 《星際合成彈珠》3 秒無字落點預覽與窄屏避障 + 全站護眼音量統一與無障礙加固
 - **《星際合成彈珠》3 秒零字體感與窄屏救贖**：新增零 GC 物理落點預覽陰影圓（瞄準虛線精準止於預估落點）、底部無字 `1→10` 星球進化燈條與首兩球閃爍方向箭頭（取代長段中文教學）、分階五聲音階落球音效與快取背景漸層／字型表；並將 `NEXT` 預覽框移至舞台左上角，徹底解決 `360×640` 窄屏手機被右側 `#stageQuickControls` 靜音／護眼膠囊遮擋的 P0 重疊缺陷。
 - **《星際合成彈珠》防誤觸與鍵盤焦點加固**：獨立拆出 `onPointerCancel` 清理邏輯（來電、系統手勢或掌壓取消時絕不誤放球），`onKeyDown` 補齊 `Cmd/Ctrl+R` 修飾鍵防護避免劫持瀏覽器重整，結算按鈕補上指標點擊 `blur()`。
