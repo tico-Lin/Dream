@@ -1,13 +1,15 @@
 /**
  * Dream 2.0 — BEAT DROP Headless Game Engine
+ * Pure deterministic judging, combo, dynamic stem tiering, hold notes, pause safety, and scoring.
+ * Zero DOM dependencies so automated headless tests can verify every edge case.
  */
 
 import { buildTrackChart, getTrackById } from "./tracks.js";
 
 export const TIMING_WINDOWS = Object.freeze({
-  PERFECT: 0.062,
-  GREAT: 0.118,
-  GOOD: 0.168,
+  PERFECT: 0.062, // ±62ms
+  GREAT: 0.118,   // ±118ms
+  GOOD: 0.168,    // ±168ms
   HOLD_RELEASE: 0.16,
 });
 
@@ -47,6 +49,19 @@ export class BeatDropEngine {
     this.activeHold = null;
     this.lastFeedback = null;
     this.finished = false;
+    this.paused = false;
+  }
+
+  setPaused(paused) {
+    const next = Boolean(paused);
+    if (this.paused === next) return this.paused;
+    this.paused = next;
+    if (next && this.activeHold) {
+      // Safely release any in-flight hold on pause so returning never leaves a stuck hold
+      this.activeHold.holding = false;
+      this.activeHold = null;
+    }
+    return this.paused;
   }
 
   get stemLevel() {
@@ -90,10 +105,18 @@ export class BeatDropEngine {
     return Math.max(0, Math.min(1, this.songTimeSec / this.durationSec));
   }
 
+  /**
+   * Advances simulation clock to songTimeSec, resolving missed notes and hold ticks.
+   * Returns an array of discrete events for audio/visual reactions.
+   */
   update(songTimeSec) {
+    if (this.paused || typeof songTimeSec !== "number" || !Number.isFinite(songTimeSec)) {
+      return [];
+    }
     this.songTimeSec = songTimeSec;
     const events = [];
 
+    // 1. Update active hold note ticks and auto-complete at tail
     if (this.activeHold) {
       const h = this.activeHold;
       const curBeat = songTimeSec / this.secPerBeat;
@@ -114,6 +137,7 @@ export class BeatDropEngine {
       }
     }
 
+    // 2. Auto-miss notes that passed beyond GOOD window
     for (let i = 0; i < this.notes.length; i++) {
       const n = this.notes[i];
       if (n.judged) continue;
@@ -137,8 +161,13 @@ export class BeatDropEngine {
     return events;
   }
 
+  /**
+   * Evaluates a player tap/press at the current songTimeSec.
+   */
   press(songTimeSec = this.songTimeSec) {
-    if (this.finished) return { hit: false };
+    if (this.paused || this.finished || typeof songTimeSec !== "number" || !Number.isFinite(songTimeSec)) {
+      return { hit: false };
+    }
 
     let bestNote = null;
     let bestAbs = Infinity;
@@ -147,7 +176,7 @@ export class BeatDropEngine {
     for (let i = 0; i < this.notes.length; i++) {
       const n = this.notes[i];
       if (n.judged) continue;
-      const delta = songTimeSec - n.timeSec;
+      const delta = songTimeSec - n.timeSec; // negative = early, positive = late
       const abs = Math.abs(delta);
       if (abs <= TIMING_WINDOWS.GOOD && abs < bestAbs) {
         bestAbs = abs;
@@ -198,8 +227,13 @@ export class BeatDropEngine {
     };
   }
 
+  /**
+   * Evaluates a player release (relevant for Hold notes).
+   */
   release(songTimeSec = this.songTimeSec) {
-    if (!this.activeHold) return { released: false };
+    if (this.paused || !this.activeHold || typeof songTimeSec !== "number" || !Number.isFinite(songTimeSec)) {
+      return { released: false };
+    }
     const h = this.activeHold;
     h.holding = false;
     this.activeHold = null;
@@ -214,6 +248,7 @@ export class BeatDropEngine {
       return { released: true, cleared: true, grade: "PERFECT", note: h };
     }
 
+    // Released early: keep combo forgiving, no harsh penalty, just end hold early
     this.lastFeedback = { grade: "GOOD", deltaMs: Math.round(-remaining * 1000), label: "提早放開", at: songTimeSec };
     return { released: true, cleared: false, grade: "GOOD", note: h };
   }

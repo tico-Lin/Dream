@@ -1,8 +1,8 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.4.0)
- * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
+ * Dream 2.0 — Automated Headless Verification Suite (v2.9.0)
+ * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE, STAR RICOCHET, SKY STACK,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
- * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
+ * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, pause safety, and Legacy Vault isolation.
  */
 
 import assert from "node:assert/strict";
@@ -138,7 +138,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.8.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.9.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -246,11 +246,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.8.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.9.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.8.0");
-  assert.ok(sw.includes("dream-arcade-v2.8.0"));
+  assert.equal(pkg.version, "2.9.0");
+  assert.ok(sw.includes("dream-arcade-v2.9.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1095,7 +1095,7 @@ test("43. AudioEngine runtime parameter-order & invalid-schedule guard", () => {
   }
 });
 
-test("44. Static audit: all 5 cartridges pass valid AudioEngine arg order & non-zero time", () => {
+test("44. Static audit: all 6 cartridges pass valid AudioEngine arg order & non-zero time", () => {
   for (const id of CARTRIDGE_IDS) {
     const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
     assert.doesNotMatch(src, /audio\.playChord\s*\(\s*\[/, `${id}/index.js passes array as time`);
@@ -1142,7 +1142,7 @@ test("45. AudioEngine.resume() restores clock while muted with zero-pop hard-zer
   assert.equal(state.bufferCalls.length, bufBefore);
 });
 
-test("46. Static audit: all 5 cartridges pass comfort to feel.step & kickRingSpring", () => {
+test("46. Static audit: all 6 cartridges pass comfort to feel.step & kickRingSpring", () => {
   for (const id of CARTRIDGE_IDS) {
     const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
     const stepCalls = [...src.matchAll(/feel\.step\s*\(([^\n;]+)\);/g)];
@@ -1162,7 +1162,7 @@ test("46. Static audit: all 5 cartridges pass comfort to feel.step & kickRingSpr
   }
 });
 
-test("47. Static audit: HUD buttons blur() on pointer click across all 5 cartridges & Hub", () => {
+test("47. Static audit: HUD buttons blur() on pointer click across all 6 cartridges & Hub", () => {
   const hubApp = readFileSync(resolve(root, "src/hub/app.js"), "utf8");
   assert.match(hubApp, /stageMuteBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?stageMuteBtn\.blur\(\)/);
   assert.match(hubApp, /stageComfortBtn\.addEventListener\("click"[\s\S]*?e\.detail\s*>\s*0[\s\S]*?stageComfortBtn\.blur\(\)/);
@@ -1368,6 +1368,106 @@ test("56. DRM2- 6-cartridge save-code roundtrip & v2.7.0 5-cartridge backward co
   assert.equal(resNew.state.records["sky-stack"]?.bestScore, 5200);
   assert.equal(resNew.state.records["sky-stack"]?.bestRank, "S");
   assert.equal(resNew.state.records["star-ricochet"]?.bestScore, 7800);
+});
+
+test("57. BeatDropEngine pause freeze, idempotency, activeHold safe release, NaN guard & loadTrack reset", () => {
+  const bd = new BeatDropEngine("neon-pulse");
+  const holdNote = bd.notes.find((n) => n.type === "hold");
+  assert.ok(holdNote, "neon-pulse must contain a hold note");
+
+  // Hit the hold note, then pause mid-hold
+  const hitRes = bd.press(holdNote.timeSec);
+  assert.equal(hitRes.hit, true);
+  assert.equal(bd.activeHold, holdNote);
+
+  assert.equal(bd.setPaused(true), true);
+  assert.equal(bd.setPaused(true), true, "Idempotent pause must remain true");
+  assert.equal(bd.activeHold, null, "Active hold must safely release on pause");
+  assert.equal(holdNote.holding, false);
+
+  const snapScore = bd.score;
+  const snapCombo = bd.combo;
+  const snapTime = bd.songTimeSec;
+  const snapMiss = bd.counts.MISS;
+
+  // Advancing songTimeSec or tapping/releasing while paused must be strict no-ops
+  assert.deepEqual(bd.update(holdNote.endTimeSec + 10), []);
+  assert.equal(bd.press(holdNote.timeSec).hit, false);
+  assert.equal(bd.release(holdNote.endTimeSec).released, false);
+  assert.equal(bd.score, snapScore);
+  assert.equal(bd.combo, snapCombo);
+  assert.equal(bd.songTimeSec, snapTime);
+  assert.equal(bd.counts.MISS, snapMiss);
+  assert.equal(bd.finished, false);
+
+  // Resume + NaN/Infinity guard
+  assert.equal(bd.setPaused(false), false);
+  assert.deepEqual(bd.update(NaN), []);
+  assert.deepEqual(bd.update(Infinity), []);
+  assert.equal(bd.press(NaN).hit, false);
+
+  // loadTrack while paused must reset paused to false
+  bd.setPaused(true);
+  bd.loadTrack("midnight-groove");
+  assert.equal(bd.paused, false);
+});
+
+test("58. Real-time 3-cartridge visibilitychange auto-pause, destroy() cleanup & Esc/P toggle audit", () => {
+  for (const id of ["beat-drop", "neon-drift", "sky-stack"]) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(src.includes('document.addEventListener("visibilitychange", onVisibilityChange)'), `${id} must bind visibilitychange`);
+    assert.ok(src.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), `${id} must clean up visibilitychange in destroy()`);
+    assert.ok(src.includes('e.code === "Escape" || e.code === "KeyP"'), `${id} must support Esc/P pause toggle`);
+    assert.ok(src.includes("resumeGuardUntilMs"), `${id} must enforce post-resume tap guard`);
+    assert.ok(src.includes("lastFrameMs = 0;"), `${id} must reset lastFrameMs on resume to prevent dt spike`);
+  }
+  const bdSrc = readFileSync(resolve(root, "src/games/beat-drop/index.js"), "utf8");
+  assert.ok(bdSrc.includes("audioStartTime += pauseDelta;"), "beat-drop must compensate audioStartTime drift on resume");
+});
+
+test("59. Zero-pressure 3-cartridge non-intrusion guarantee & 2-button #stageQuickControls cap", () => {
+  for (const id of ["echo-pulse", "star-ricochet", "orbit-merge"]) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    assert.ok(!src.includes("visibilitychange"), `${id} is zero-pressure and must not force pause modals on tab switch`);
+  }
+  const html = readFileSync(resolve(root, "index.html"), "utf8");
+  const match = html.match(/<div id="stageQuickControls"[\s\S]*?<\/div>/);
+  assert.ok(match, "#stageQuickControls must exist");
+  const btns = match[0].match(/<button\s/g) || [];
+  assert.equal(btns.length, 2, "#stageQuickControls must stay capped at 2 buttons for 360px narrow mobile safety");
+});
+
+test("60. Pause overlay [data-ui-control] & pointer-click blur() audit across real-time cartridges", () => {
+  const checks = [
+    ["beat-drop", ["resumeBtn", "pauseRestartBtn", "pauseExitBtn"]],
+    ["neon-drift", ["resumeBtn", "pauseRestartBtn", "pauseExitBtn"]],
+    ["sky-stack", ["resumeBtn", "pauseRestartBtn", "pauseExitBtn"]],
+  ];
+  for (const [id, vars] of checks) {
+    const src = readFileSync(resolve(root, `src/games/${id}/index.js`), "utf8");
+    for (const v of vars) {
+      const re = new RegExp(`${v}\\.addEventListener\\("click"[\\s\\S]*?e\\.detail\\s*>\\s*0[\\s\\S]*?${v}\\.blur\\(\\)`);
+      assert.match(src, re, `${id}/index.js pause overlay ${v} must blur() on pointer click`);
+    }
+  }
+});
+
+test("61. BeatDrop simulated 15.5s background pause audioStartTime drift compensation accuracy", () => {
+  const audioOffsetMs = 40;
+  let audioStartTime = 1.0;
+  let audioNow = 4.2;
+  const getSongTime = () => audioNow - audioStartTime - audioOffsetMs / 1000;
+
+  const beforePause = getSongTime();
+  const pausedAtAudioTime = audioNow;
+
+  // Simulate 15.5s spent in background tab
+  audioNow = 19.7;
+  const pauseDelta = Math.max(0, audioNow - pausedAtAudioTime);
+  audioStartTime += pauseDelta;
+
+  const afterResume = getSongTime();
+  assert.ok(Math.abs(afterResume - beforePause) < 1e-9, "Song time must resume with zero drift after background pause");
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

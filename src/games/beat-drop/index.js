@@ -60,6 +60,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let destroyed = false;
   let hitFlash = 0;
   let holdGlow = 0;
+  let pausedAtAudioTime = 0;
+  let resumeGuardUntilMs = 0;
 
   const scoreEl = hud.querySelector("#bdScore");
   const stemEls = Array.from(hud.querySelectorAll("#bdStems span"));
@@ -159,6 +161,60 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     });
   }
 
+  function renderPauseOverlay() {
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="bd-card" data-ui-control="1">
+        <div class="bd-badge">BEAT DROP · 已暫停</div>
+        <h2 class="bd-title">${engine.track.title}</h2>
+        <div class="bd-actions">
+          <button class="primary-cta" data-ui-control="1" id="bdResumeBtn" type="button">▶ 繼續打拍子</button>
+          <button class="secondary-cta" data-ui-control="1" id="bdPauseRestartBtn" type="button">↻ 重來</button>
+          <button class="secondary-cta" data-ui-control="1" id="bdPauseExitBtn" type="button">← 大廳</button>
+        </div>
+      </div>
+    `;
+    const resumeBtn = overlay.querySelector("#bdResumeBtn");
+    const pauseRestartBtn = overlay.querySelector("#bdPauseRestartBtn");
+    const pauseExitBtn = overlay.querySelector("#bdPauseExitBtn");
+    resumeBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) resumeBtn.blur();
+      setPaused(false);
+    });
+    pauseRestartBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseRestartBtn.blur();
+      audio.playUiClick(660);
+      startTrack(selectedTrackId);
+    });
+    pauseExitBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseExitBtn.blur();
+      audio.playUiClick(520);
+      onExit();
+    });
+  }
+
+  function setPaused(nextPaused) {
+    if (state !== "playing") return false;
+    const target = Boolean(nextPaused);
+    if (engine.paused === target) return engine.paused;
+
+    if (target) {
+      engine.setPaused(true);
+      pausedAtAudioTime = audio.currentTime;
+      renderPauseOverlay();
+    } else {
+      const pauseDelta = Math.max(0, audio.currentTime - pausedAtAudioTime);
+      audioStartTime += pauseDelta;
+      lastFrameMs = 0;
+      resumeGuardUntilMs = performance.now() + 180;
+      engine.setPaused(false);
+      overlay.classList.add("hidden");
+      audio.unlock();
+      audio.playUiClick(720);
+    }
+    return engine.paused;
+  }
+
   function startTrack(trackId) {
     audio.unlock();
     selectedTrackId = trackId;
@@ -167,6 +223,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     nextStepIndex = 0;
     hitFlash = 0;
     holdGlow = 0;
+    pausedAtAudioTime = 0;
+    resumeGuardUntilMs = 0;
     state = "playing";
     overlay.classList.add("hidden");
     audioStartTime = audio.currentTime + 0.08;
@@ -175,12 +233,13 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
 
   function getSongTimeSec() {
     if (state !== "playing") return 0;
+    if (engine.paused) return engine.songTimeSec;
     const offsetSec = (getSettings().audioOffsetMs || 0) / 1000;
     return audio.currentTime - audioStartTime - offsetSec;
   }
 
   function scheduleMusic() {
-    if (state !== "playing" || !audio.ctx) return;
+    if (state !== "playing" || engine.paused || !audio.ctx) return;
     const track = engine.track;
     const stepDur = engine.secPerBeat / 4; // 16th note
     const totalSteps = engine.totalBeats * 4;
@@ -251,7 +310,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function handlePress() {
-    if (state !== "playing") return;
+    if (state !== "playing" || engine.paused || performance.now() < resumeGuardUntilMs) return;
     const t = getSongTimeSec();
     const comfort = getSettings().comfortMode;
     const hit = getHitPoint();
@@ -278,7 +337,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function handleRelease() {
-    if (state !== "playing") return;
+    if (state !== "playing" || engine.paused) return;
     const t = getSongTimeSec();
     const comfort = getSettings().comfortMode;
     const hit = getHitPoint();
@@ -510,7 +569,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     feel.step(dt, comfort);
 
     const songTime = getSongTimeSec();
-    if (state === "playing") {
+    if (state === "playing" && !engine.paused) {
       scheduleMusic();
       const events = engine.update(songTime);
       const hit = getHitPoint();
@@ -542,8 +601,26 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     rafId = requestAnimationFrame(frame);
   }
 
+  function onVisibilityChange() {
+    if (document.hidden && state === "playing" && !engine.paused) {
+      setPaused(true);
+    }
+  }
+
+  function onPauseKeyDown(e) {
+    if (state !== "playing" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (e.code === "Escape" || e.code === "KeyP") {
+      e.preventDefault();
+      setPaused(!engine.paused);
+    }
+  }
+
   resize();
   window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("keydown", onPauseKeyDown);
   renderReadyOverlay();
   rafId = requestAnimationFrame(frame);
 
@@ -551,6 +628,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     destroyed = true;
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("keydown", onPauseKeyDown);
     input.destroy();
     container.innerHTML = "";
   };

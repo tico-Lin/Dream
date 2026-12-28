@@ -90,6 +90,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
   let lastFrameMs = 0;
   let destroyed = false;
   let resultShown = false;
+  let resumeGuardUntilMs = 0;
 
   let viewW = 360;
   let viewH = 640;
@@ -133,6 +134,57 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     streakEl.classList.toggle("on", engine.perfectStreak >= 1);
   }
 
+  function renderPauseOverlay() {
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="bd-card" data-ui-control="1">
+        <div class="bd-badge">SKY STACK · 已暫停</div>
+        <h2 class="bd-title">已疊 ${engine.floors} 層</h2>
+        <div class="bd-actions">
+          <button class="primary-cta" data-ui-control="1" id="ssResumeBtn" type="button">▶ 繼續疊塔</button>
+          <button class="secondary-cta" data-ui-control="1" id="ssPauseRestartBtn" type="button">↻ 重來</button>
+          <button class="secondary-cta" data-ui-control="1" id="ssPauseExitBtn" type="button">← 大廳</button>
+        </div>
+      </div>
+    `;
+    const resumeBtn = overlay.querySelector("#ssResumeBtn");
+    const pauseRestartBtn = overlay.querySelector("#ssPauseRestartBtn");
+    const pauseExitBtn = overlay.querySelector("#ssPauseExitBtn");
+    resumeBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) resumeBtn.blur();
+      setPaused(false);
+    });
+    pauseRestartBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseRestartBtn.blur();
+      restartGame();
+    });
+    pauseExitBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseExitBtn.blur();
+      audio.playUiClick(520);
+      onExit();
+    });
+  }
+
+  function setPaused(nextPaused) {
+    if (engine.state !== STATE_PLAYING || resultShown) return false;
+    const target = Boolean(nextPaused);
+    if (engine.paused === target) return engine.paused;
+
+    if (target) {
+      engine.paused = true;
+      renderPauseOverlay();
+    } else {
+      engine.paused = false;
+      lastFrameMs = 0;
+      resumeGuardUntilMs = performance.now() + 180;
+      engine.dropCooldown = Math.max(engine.dropCooldown, 0.18);
+      overlay.classList.add("hidden");
+      audio.unlock();
+      audio.playUiClick(720);
+    }
+    return engine.paused;
+  }
+
   function restartGame() {
     audio.unlock();
     audio.playUiClick(700);
@@ -140,6 +192,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     feel.reset();
     resultShown = false;
     floatTimer = 0;
+    resumeGuardUntilMs = 0;
     overlay.classList.add("hidden");
     syncHud();
   }
@@ -244,7 +297,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function triggerDrop() {
-    if (engine.state !== STATE_PLAYING || resultShown) return;
+    if (engine.state !== STATE_PLAYING || resultShown || engine.paused || performance.now() < resumeGuardUntilMs) return;
     audio.unlock();
     engine.drop();
   }
@@ -258,10 +311,20 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
-    if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
     if (e.repeat) return;
+
+    if (e.code === "Escape" || e.code === "KeyP") {
+      if (engine.state === STATE_PLAYING && !resultShown) {
+        e.preventDefault();
+        setPaused(!engine.paused);
+      }
+      return;
+    }
+    if (engine.paused || tag === "BUTTON") return;
+    if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
 
     if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowDown") {
       e.preventDefault();
@@ -439,9 +502,16 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     restartGame();
   });
 
+  function onVisibilityChange() {
+    if (document.hidden && engine.state === STATE_PLAYING && !resultShown && !engine.paused) {
+      setPaused(true);
+    }
+  }
+
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   resize();
   syncHud();
@@ -453,6 +523,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     container.innerHTML = "";
   };
 }

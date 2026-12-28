@@ -87,6 +87,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   let nextBeatTime = 0;
   let stepIndex = 0;
   let audioStarted = false;
+  let resumeGuardUntilMs = 0;
 
   // Viewport transform cache
   let viewW = 360;
@@ -137,11 +138,68 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function renderPauseOverlay() {
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="bd-card" data-ui-control="1">
+        <div class="bd-badge">NEON DRIFT · 已暫停</div>
+        <h2 class="bd-title">剩餘 ${engine.timeLeft.toFixed(1)} 秒</h2>
+        <div class="bd-actions">
+          <button class="primary-cta" data-ui-control="1" id="ndResumeBtn" type="button">▶ 繼續衝刺</button>
+          <button class="secondary-cta" data-ui-control="1" id="ndPauseRestartBtn" type="button">↻ 重來</button>
+          <button class="secondary-cta" data-ui-control="1" id="ndPauseExitBtn" type="button">← 大廳</button>
+        </div>
+      </div>
+    `;
+    const resumeBtn = overlay.querySelector("#ndResumeBtn");
+    const pauseRestartBtn = overlay.querySelector("#ndPauseRestartBtn");
+    const pauseExitBtn = overlay.querySelector("#ndPauseExitBtn");
+    resumeBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) resumeBtn.blur();
+      setPaused(false);
+    });
+    pauseRestartBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseRestartBtn.blur();
+      audio.playUiClick(660);
+      startNewRun();
+    });
+    pauseExitBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) pauseExitBtn.blur();
+      audio.playUiClick(520);
+      onExit();
+    });
+  }
+
+  function setPaused(nextPaused) {
+    if (engine.finished) return false;
+    const target = Boolean(nextPaused);
+    if (engine.paused === target) return engine.paused;
+
+    if (target) {
+      engine.paused = true;
+      pointerDown = false;
+      activePointerId = null;
+      renderPauseOverlay();
+    } else {
+      engine.paused = false;
+      lastFrameMs = 0;
+      resumeGuardUntilMs = performance.now() + 180;
+      overlay.classList.add("hidden");
+      if (audio.ctx) {
+        nextBeatTime = audio.currentTime + 0.04;
+      }
+      audio.unlock();
+      audio.playUiClick(720);
+    }
+    return engine.paused;
+  }
+
   function startNewRun() {
     unlockAndSyncAudio();
     engine.reset();
     feel.reset();
     floatTimer = 0;
+    resumeGuardUntilMs = 0;
     overlay.classList.add("hidden");
     scoreEl.textContent = "0";
     timerEl.textContent = `${GAME_DURATION.toFixed(1)}s`;
@@ -282,7 +340,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   function onPointerDown(e) {
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
-    if (engine.finished) return;
+    if (engine.finished || engine.paused || performance.now() < resumeGuardUntilMs) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
     unlockAndSyncAudio();
@@ -311,17 +369,24 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     if (!pointerDown || e.pointerId !== activePointerId) return;
     pointerDown = false;
     activePointerId = null;
-    if (!swipeTriggered && !engine.finished) {
+    if (!swipeTriggered && !engine.finished && !engine.paused) {
       const relX = e.clientX - canvasRect.left;
       engine.moveLane(relX < canvasRect.width * 0.5 ? -1 : 1);
     }
   }
 
   function onKeyDown(e) {
-    if (engine.finished) return;
+    if (engine.finished || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
     if (e.repeat) return;
+
+    if (e.code === "Escape" || e.code === "KeyP") {
+      e.preventDefault();
+      setPaused(!engine.paused);
+      return;
+    }
+    if (engine.paused || tag === "BUTTON") return;
 
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
       e.preventDefault();
@@ -568,14 +633,22 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     rafId = requestAnimationFrame(frame);
   }
 
+  function onVisibilityChange() {
+    if (document.hidden && !engine.finished && !engine.paused) {
+      setPaused(true);
+    }
+  }
+
   resize();
   window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
     destroyed = true;
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
