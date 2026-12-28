@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Automated Headless Verification Suite (v2.10.0)
+ * Dream 2.0 — Automated Headless Verification Suite (v2.13.0)
  * Covers Shared Core, BEAT DROP, ORBIT MERGE, NEON DRIFT, ECHO PULSE,
  * DRM2 save-code backward compatibility, Service Worker precache zero-404 check,
  * AudioEngine lifecycle/fanfare, prefers-reduced-motion auto-comfort, and Legacy Vault isolation.
@@ -75,6 +75,8 @@ import {
   WORLD_H as SR_WORLD_H,
   COLS as SR_COLS,
   ROWS as SR_ROWS,
+  CELL_H as SR_CELL_H,
+  BALL_R as SR_BALL_R,
   GRID_TOP as SR_GRID_TOP,
   MAX_BALLS as SR_MAX_BALLS,
   MIN_AIM_ANGLE,
@@ -138,7 +140,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.12.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.13.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -246,11 +248,11 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
   assert.ok(readFileSync(resolve(root, "legacy/heresy-132/index.html"), "utf8").includes("../../src/main.js"));
 });
 
-test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.12.0)", () => {
+test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.13.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.12.0");
-  assert.ok(sw.includes("dream-arcade-v2.12.0"));
+  assert.equal(pkg.version, "2.13.0");
+  assert.ok(sw.includes("dream-arcade-v2.13.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1833,8 +1835,7 @@ test("78. Hub save-code modal Tab focus trap & returnToHub() focus restoration a
 test("79. DRM2- v2.11.0 -> v2.12.0 backward compatibility & sw.js v2.12.0 cache sync", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.12.0");
-  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.12.0";'), "sw.js CACHE_NAME must match v2.12.0");
+  assert.ok(sw.includes(`const CACHE_NAME = "dream-arcade-v${pkg.version}";`), "sw.js CACHE_NAME must match package.json version");
 
   const v211State = {
     version: 2,
@@ -1850,6 +1851,143 @@ test("79. DRM2- v2.11.0 -> v2.12.0 backward compatibility & sw.js v2.12.0 cache 
   assert.equal(imported.state.settings.lastPlayedId, "sky-stack");
   assert.equal(imported.state.records["sky-stack"]?.bestScore, 4250);
   assert.equal(imported.state.records["orbit-merge"]?.bestRank, "S");
+});
+
+
+test("80. STAR RICOCHET real brick ray-AABB getAimPreview() stops at first brick, reflects accurately & preserves wall fallback", () => {
+  const sr = new StarRicochetEngine(makeSrRng(42));
+  sr.brickKind.fill(KIND_EMPTY);
+  sr.brickHp.fill(0);
+
+  // Place a single brick directly above launchX (col 3, row 2)
+  const targetRow = 2;
+  const targetCol = 3;
+  const targetIdx = targetRow * SR_COLS + targetCol;
+  sr.brickKind[targetIdx] = KIND_BRICK;
+  sr.brickHp[targetIdx] = 5;
+
+  sr.launchX = targetCol * 60 + 30; // center of col 3
+  sr.setAimAngle(-Math.PI * 0.5); // straight up
+  const pts = new Float32Array(6);
+  const ret = sr.getAimPreview(pts);
+  assert.equal(ret, pts, "getAimPreview must return the same reusable Float32Array (zero GC)");
+  assert.equal(sr.aimHitBrickIdx, targetIdx, "Straight-up ray must lock onto the brick directly above");
+  // Bottom expanded face of row 2 brick: GRID_TOP(36) + (2+1)*46 - 3 + BALL_R(7) = 178
+  const expectedY1 = SR_GRID_TOP + (targetRow + 1) * SR_CELL_H - 3 + SR_BALL_R;
+  assert.ok(Math.abs(pts[3] - expectedY1) < 1e-3, `Expected hit y=${expectedY1}, got ${pts[3]}`);
+  assert.ok(pts[5] > pts[3], "Hitting bottom face of brick must reflect downward (y2 > y1)");
+
+  // Clear all bricks -> must fall back to ceiling and set aimHitBrickIdx = -1
+  sr.brickKind.fill(KIND_EMPTY);
+  sr.getAimPreview(pts);
+  assert.equal(sr.aimHitBrickIdx, -1, "Clear path must hit wall/ceiling with aimHitBrickIdx = -1");
+  assert.ok(Math.abs(pts[3] - (SR_GRID_TOP + SR_BALL_R)) < 1e-3, "Clear straight-up ray must reach ceiling");
+});
+
+test("81. STAR RICOCHET Vivid & Comfort brick palettes WCAG AA (>= 4.5:1) & frozen zero-GC lookup audit", () => {
+  const src = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  const relLum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (a, b) => {
+    const la = relLum(a);
+    const lb = relLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  for (const name of ["PALETTE_VIVID", "PALETTE_COMFORT"]) {
+    const m = src.match(new RegExp(`const ${name} = Object\\.freeze\\(\\{([\\s\\S]*?)\\n\\}\\);`));
+    assert.ok(m, `Missing frozen ${name} static lookup table`);
+    const pairs = [...m[1].matchAll(/fill:\s*"(#[0-9a-fA-F]{6})"[\s\S]*?text:\s*"(#[0-9a-fA-F]{6})"/g)];
+    assert.equal(pairs.length, 5, `${name} must contain 5 brick palette entries`);
+    for (const [, fill, text] of pairs) {
+      const ratio = contrastRatio(fill, text);
+      assert.ok(ratio >= 4.5, `${name} ${fill} vs ${text} contrast ${ratio.toFixed(2)} < 4.5`);
+    }
+  }
+});
+
+test("82. STAR RICOCHET 360x640 #stageQuickControls zero-overlap geometry & --safe-bottom recallBtn audit", () => {
+  const src = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(src.includes("const topPad = viewW < 500 ? 134 : 78;"), "Narrow viewport must set topPad = 134");
+  assert.ok(src.includes("var(--safe-bottom"), "recallBtn must honor --safe-bottom CSS variable");
+
+  // Replicate resize() math at 360x640
+  const viewW = 360;
+  const viewH = 640;
+  const topPad = viewW < 500 ? 134 : 78;
+  const botPad = viewW < 500 ? 58 : 68;
+  const sidePad = 14;
+  const availW = Math.max(240, viewW - sidePad * 2);
+  const availH = Math.max(320, viewH - topPad - botPad);
+  const scale = Math.min(availW / SR_WORLD_W, availH / SR_WORLD_H);
+  const offX = (viewW - SR_WORLD_W * scale) * 0.5;
+  const offY = topPad + (availH - SR_WORLD_H * scale) * 0.5;
+  const gridTopPx = offY + SR_GRID_TOP * scale;
+  const col5Right = offX + SR_WORLD_W * scale;
+
+  // #stageQuickControls occupies x:[302,346], y:[66,162]
+  assert.ok(
+    gridTopPx >= 162 || col5Right <= 302,
+    `360x640 Row 0 Col 5 overlaps #stageQuickControls (gridTopPx=${gridTopPx.toFixed(1)}, col5Right=${col5Right.toFixed(1)})`
+  );
+});
+
+test("83. STAR RICOCHET comfortMode elastic Pop-Scale, +1 pulse gating, zero render performance.now & dual-channel audio", () => {
+  const src = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(src.includes("const hitScale = rawFlash > 0.01 ? 1 - rawFlash * (comfort ? 0.05 : 0.08) : 1;"), "Must render elastic Pop-Scale recoil in comfortMode");
+  assert.ok(src.includes("const pulse = comfort ? 1 : 1 + Math.sin(frameTimeMs * 0.006) * 0.08;"), "+1 orb pulse must be gated by comfortMode and use frameTimeMs");
+  assert.ok(src.includes("lastHitAudioSec") && src.includes("lastBreakAudioSec"), "Must separate hit and break audio throttle channels");
+  assert.ok(src.includes("trailX = new Float32Array(MAX_BALLS * TRAIL_LEN)"), "Ball speed trails must use zero-GC Float32Array");
+  const renderMatch = src.match(/function render\(frameTimeMs\) \{([\s\S]*?)\n  \}/);
+  assert.ok(renderMatch, "render(frameTimeMs) must accept frameTimeMs");
+  assert.ok(!renderMatch[1].includes("performance.now()"), "render() must not call performance.now()");
+});
+
+test("84. STAR RICOCHET keyboard e.repeat guard, KeyR restart, canvasRect/HUD cache & zero-pressure invariant", () => {
+  const src = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(src.includes('if (e.code === "KeyR")'), "star-ricochet must support KeyR restart shortcut");
+  assert.ok((src.match(/if \(e\.repeat\) return;/g) || []).length >= 3, "Action keys (KeyR, launch, recall) must guard e.repeat");
+  assert.ok(src.includes("const rect = canvasRect || canvas.getBoundingClientRect();"), "clientToWorld must use cached canvasRect");
+  assert.ok(src.includes("if (engine.score !== lastHudScore)"), "syncHud must dirty-check before DOM writes");
+  assert.ok(!src.includes("visibilitychange"), "Zero-pressure star-ricochet must NOT force visibilitychange pause modal (Test 59 invariant)");
+});
+
+test("85. storage.js audioOffsetMs boundary sanitization, full 6-cartridge DRM2- roundtrip & v2.13.0 sw.js sync", () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  const sw = readFileSync(resolve(root, "sw.js"), "utf8");
+  assert.equal(pkg.version, "2.13.0");
+  assert.ok(sw.includes('const CACHE_NAME = "dream-arcade-v2.13.0";'), "sw.js CACHE_NAME must match v2.13.0");
+
+  assert.equal(normalizeState({ settings: { audioOffsetMs: -999 } }).settings.audioOffsetMs, -150);
+  assert.equal(normalizeState({ settings: { audioOffsetMs: 999 } }).settings.audioOffsetMs, 150);
+  assert.equal(normalizeState({ settings: { audioOffsetMs: NaN } }).settings.audioOffsetMs, 0);
+
+  const full6State = {
+    version: 2,
+    settings: { muted: true, comfortMode: true, lastPlayedId: "star-ricochet", comfortInitialized: true, audioOffsetMs: -25 },
+    records: {
+      "beat-drop": { bestScore: 22400, bestCombo: 47, bestRank: "S", plays: 5, tracks: {} },
+      "orbit-merge": { bestScore: 8120, bestCombo: 6, bestRank: "S", plays: 9, tracks: {} },
+      "neon-drift": { bestScore: 17500, bestCombo: 15, bestRank: "S", plays: 4, tracks: {} },
+      "echo-pulse": { bestScore: 5400, bestCombo: 28, bestRank: "S", plays: 3, tracks: {} },
+      "star-ricochet": { bestScore: 9600, bestCombo: 42, bestRank: "S", plays: 7, tracks: {} },
+      "sky-stack": { bestScore: 4800, bestCombo: 14, bestRank: "S", plays: 8, tracks: {} },
+    },
+  };
+  const code = exportSaveCode(full6State);
+  const imported = importSaveCode(code);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.settings.audioOffsetMs, -25);
+  assert.equal(imported.state.settings.lastPlayedId, "star-ricochet");
+  for (const id of Object.keys(full6State.records)) {
+    assert.equal(imported.state.records[id]?.bestScore, full6State.records[id].bestScore);
+    assert.equal(imported.state.records[id]?.bestRank, "S");
+  }
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

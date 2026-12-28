@@ -26,6 +26,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.13.0 — 《星軌彈射》真實磚塊反彈雷射、護眼彈性受擊、WCAG AA 零 GC 升級與 360×640 安全區避讓
+- **《星軌彈射 / STAR RICOCHET》真實磚塊雷射與鎖定反彈預覽（`src/games/star-ricochet/engine.js`、`index.js`）**：將 `getAimPreview()` 升級為零 GC 的球體擴張 AABB 射線檢測（同時判定左右牆、天花板與現役磚塊），雷射線精準止於第一個實際命中目標並繪出真實法線反彈方向，同步高亮鎖定目標磚外框與落點準星，3 秒建立 100% 吻合真實物理的無字空間直覺。
+- **全齡護眼彈性受擊與 360×640 窄屏零遮擋**：以彈性縮放回彈（Pop-Scale）搭配柔和內框光替代護眼模式下的受擊歸零缺陷，零白閃仍保有紮實打擊感；`comfortMode` 下同步停用 `+1` 星核呼吸脈衝並柔和化零 GC 球體尾跡；窄屏（`< 500px`）動態拉開頂部安全距（`topPad = 134`），確保 `360×640` 手機第 0 列最右欄磚塊 100% 避開右上角 `#stageQuickControls` 靜音／護眼膠囊，收球鈕改用 `--safe-bottom` 變數。
+- **WCAG AA 色票、零 GC 快取與雙通道音訊節流**：將磚塊調色盤改為凍結常數查表（消除每幀最多 48 次物件配置）並升級 Vivid 色票全數 ≥ `5.77:1`（全 10 組 Vivid + Comfort 皆 ≥ WCAG AA `4.5:1`）；快取 `canvasRect`（消除拖曳 reflow）與 `syncHud()` 髒檢查；拆分 `EVT_BRICK_HIT` 與 `EVT_BRICK_BREAK` 雙通道節流並對同幀連碎微幅錯開 `18ms` 防止吞音與爆音；補齊 `onKeyDown` 動作鍵 `e.repeat` 防連發與 `KeyR` 重開快捷鍵（嚴守零壓力卡帶不強制暫停原則）。
+- **無頭驗證擴充至 85/85 套件**：新增真實磚塊射線反彈驗證、全 10 組磚塊色票 WCAG AA 對比與零 GC 查表稽核、360×640 `#stageQuickControls` 零重疊幾何證明、護眼彈性回彈／雙通道音訊／鍵盤防連發稽核、`storage.js` `audioOffsetMs` 邊界消毒與 6 卡帶 `DRM2-` 往返驗證，並同步 `sw.js` 快取至 `dream-arcade-v2.13.0`。
+
 ### v2.12.0 — 《星塔疊韻》±9px Snap-Zone 磁吸微光與海拔升空漸層 + 全 6 卡帶輸入防誤觸／零 GC 與大廳焦點封口
 - **《星塔疊韻 / SKY STACK》3 秒無字全感官升級**：新增 `±9px`（`PERFECT_EPS`）Snap-Zone 磁吸微光提示（方塊進入完美對齊窗時雙導軌與上緣柔光亮起，護眼模式自動降透明柔化）、零 GC 四段式海拔天空漸層（0–9 層地平線 → 10–19 層暮光 → 20–29 層平流層 → 30+ 層星際微星）、每 10 層無字五聲和弦里程碑慶祝律動（`★ 10 層！`），並將 `SLAB_PALETTE_VIVID` 全面升級至 WCAG AA 對比度（全色票 ≥ `5.77:1`，護眼色票全數 ≥ `4.52:1`）。
 - **全 6 卡帶 `pointercancel` 防誤觸、結算按鈕 `blur()` 與零 GC 漸層收斂**：為 `neon-drift` 與 `star-ricochet` 獨立拆出 `onPointerCancel`（來電／掌壓／系統手勢中斷絕不誤切線或誤射球），補齊 `star-ricochet` 結算卡片 `data-ui-control="1"`、`star-ricochet` 與 `echo-pulse` `onKeyDown` 的 `Cmd/Ctrl+R` 修飾鍵防護、4 款卡帶結算按鈕指標點擊 `blur()`，並全面快取背景漸層 `bgGrad` 消除每幀物件配置。

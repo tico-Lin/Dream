@@ -17,6 +17,7 @@ import {
   GRID_TOP,
   LAUNCH_Y,
   BALL_R,
+  MAX_BALLS,
   KIND_EMPTY,
   KIND_BRICK,
   KIND_PLUS_BALL,
@@ -37,32 +38,36 @@ import {
 const PENTATONIC_MIDI = [72, 74, 76, 79, 81, 84, 86, 88]; // C5..E6
 const CHORD_ALL_CLEAR = [60, 64, 67, 71, 74];
 const CHORD_GAME_OVER = [48, 51, 55];
-const AUDIO_MIN_GAP_SEC = 0.042;
+const AUDIO_HIT_GAP_SEC = 0.05;
+const AUDIO_BREAK_GAP_SEC = 0.032;
+const TRAIL_LEN = 4;
+const DASH_DANGER = [6, 6];
+const DASH_AIM = [7, 7];
+
+// Frozen static brick palettes (zero per-frame allocations, all 10 entries >= WCAG AA 4.5:1)
+const PALETTE_VIVID = Object.freeze({
+  gold: Object.freeze({ fill: "#f59e0b", border: "#fef08a", text: "#090b12" }),
+  t1: Object.freeze({ fill: "#06b6d4", border: "#67e8f9", text: "#081018" }),
+  t2: Object.freeze({ fill: "#1d4ed8", border: "#93c5fd", text: "#f8fafc" }),
+  t3: Object.freeze({ fill: "#6d28d9", border: "#ddd6fe", text: "#f8fafc" }),
+  t4: Object.freeze({ fill: "#be185d", border: "#fbcfe8", text: "#f8fafc" }),
+});
+
+const PALETTE_COMFORT = Object.freeze({
+  gold: Object.freeze({ fill: "#b48a38", border: "#f3d47c", text: "#0b0f19" }),
+  t1: Object.freeze({ fill: "#2e7d7b", border: "#7ad6cf", text: "#f8fafc" }),
+  t2: Object.freeze({ fill: "#4663a8", border: "#9ab5f0", text: "#f8fafc" }),
+  t3: Object.freeze({ fill: "#6f4ea3", border: "#c3a6f0", text: "#f8fafc" }),
+  t4: Object.freeze({ fill: "#a44a6b", border: "#eba5bd", text: "#f8fafc" }),
+});
 
 function getBrickPalette(hp, kind, comfortMode) {
-  if (kind === KIND_GOLD) {
-    return comfortMode
-      ? { fill: "#b48a38", border: "#f3d47c", text: "#0b0f19" }
-      : { fill: "#f59e0b", border: "#fef08a", text: "#090b12" };
-  }
-  if (hp <= 2) {
-    return comfortMode
-      ? { fill: "#2e7d7b", border: "#7ad6cf", text: "#f8fafc" }
-      : { fill: "#06b6d4", border: "#67e8f9", text: "#081018" };
-  }
-  if (hp <= 5) {
-    return comfortMode
-      ? { fill: "#4663a8", border: "#9ab5f0", text: "#f8fafc" }
-      : { fill: "#3b82f6", border: "#93c5fd", text: "#f8fafc" };
-  }
-  if (hp <= 10) {
-    return comfortMode
-      ? { fill: "#6f4ea3", border: "#c3a6f0", text: "#f8fafc" }
-      : { fill: "#8b5cf6", border: "#ddd6fe", text: "#f8fafc" };
-  }
-  return comfortMode
-    ? { fill: "#a44a6b", border: "#eba5bd", text: "#f8fafc" }
-    : { fill: "#ec4899", border: "#fbcfe8", text: "#f8fafc" };
+  const table = comfortMode ? PALETTE_COMFORT : PALETTE_VIVID;
+  if (kind === KIND_GOLD) return table.gold;
+  if (hp <= 2) return table.t1;
+  if (hp <= 5) return table.t2;
+  if (hp <= 10) return table.t3;
+  return table.t4;
 }
 
 export function mountStarRicochet(container, { audio, getSettings, onExit, onScoreSaved }) {
@@ -97,7 +102,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   recallBtn.textContent = "⚡ 收球";
   recallBtn.setAttribute("aria-label", "立即收球並進入下一波");
   recallBtn.style.cssText =
-    "position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:16;min-width:112px;border-color:rgba(255,209,102,0.55);color:#ffd166;background:rgba(15,23,42,0.86);backdrop-filter:blur(6px);";
+    "position:fixed;left:50%;bottom:calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));transform:translateX(-50%);z-index:16;min-width:112px;border-color:rgba(255,209,102,0.55);color:#ffd166;background:rgba(15,23,42,0.86);backdrop-filter:blur(6px);";
   container.appendChild(recallBtn);
 
   const overlay = document.createElement("div");
@@ -118,15 +123,29 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   let lastFrameMs = 0;
   let destroyed = false;
   let resultShown = false;
-  let lastAudioTimeSec = -1;
+  let lastHitAudioSec = -1;
+  let lastBreakAudioSec = -1;
 
-  // Responsive playfield transform
+  // Zero-GC ball trail ring buffer
+  const trailX = new Float32Array(MAX_BALLS * TRAIL_LEN);
+  const trailY = new Float32Array(MAX_BALLS * TRAIL_LEN);
+  const trailValid = new Uint8Array(MAX_BALLS);
+  let trailHead = 0;
+
+  // HUD dirty-check cache (avoids 60Hz redundant DOM writes)
+  let lastHudScore = -1;
+  let lastHudWaveText = "";
+  let lastHudBalls = -1;
+  let lastHudShooting = null;
+
+  // Responsive playfield transform + cached canvas rect
   let viewW = 360;
   let viewH = 640;
   let dpr = 1;
   let scale = 1;
   let offX = 0;
   let offY = 72;
+  let canvasRect = null;
 
   // Pointer aiming state
   let isDragging = false;
@@ -148,8 +167,9 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     canvas.style.width = `${viewW}px`;
     canvas.style.height = `${viewH}px`;
 
-    const topPad = 78;
-    const botPad = 68;
+    // Clear #stageQuickControls (y: 66..162, right edge) cleanly on narrow viewports
+    const topPad = viewW < 500 ? 134 : 78;
+    const botPad = viewW < 500 ? 58 : 68;
     const sidePad = 14;
     const availW = Math.max(240, viewW - sidePad * 2);
     const availH = Math.max(320, viewH - topPad - botPad);
@@ -157,10 +177,11 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     scale = Math.min(availW / WORLD_W, availH / WORLD_H);
     offX = (viewW - WORLD_W * scale) * 0.5;
     offY = topPad + (availH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvasRect || canvas.getBoundingClientRect();
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
     return {
@@ -170,14 +191,24 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   }
 
   function syncHud() {
-    scoreEl.textContent = engine.score.toLocaleString();
+    if (engine.score !== lastHudScore) {
+      lastHudScore = engine.score;
+      scoreEl.textContent = engine.score.toLocaleString();
+    }
     const mult = engine.getSpeedMultiplier();
-    waveEl.textContent = mult > 1 ? `第 ${engine.wave} 波 · ${mult}×` : `第 ${engine.wave} 波`;
-    ballsEl.textContent = `● ×${engine.totalBalls}`;
-    if (engine.state === STATE_SHOOTING) {
-      recallBtn.classList.remove("hidden");
-    } else {
-      recallBtn.classList.add("hidden");
+    const waveText = mult > 1 ? `第 ${engine.wave} 波 · ${mult}×` : `第 ${engine.wave} 波`;
+    if (waveText !== lastHudWaveText) {
+      lastHudWaveText = waveText;
+      waveEl.textContent = waveText;
+    }
+    if (engine.totalBalls !== lastHudBalls) {
+      lastHudBalls = engine.totalBalls;
+      ballsEl.textContent = `● ×${engine.totalBalls}`;
+    }
+    const isShooting = engine.state === STATE_SHOOTING;
+    if (isShooting !== lastHudShooting) {
+      lastHudShooting = isShooting;
+      recallBtn.classList.toggle("hidden", !isShooting);
     }
   }
 
@@ -186,6 +217,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     audio.playUiClick(700);
     engine.reset(makeMulberry32((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0));
     feel.reset();
+    trailValid.fill(0);
     isDragging = false;
     aimCancelled = false;
     activePointerId = -1;
@@ -250,6 +282,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     const throttleNow = performance.now() / 1000;
     const audioNow = audio.currentTime;
     const gainScale = comfort ? 0.78 : 1.0;
+    let frameBreaks = 0;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -258,21 +291,23 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       const val = engine.evtVal[i];
 
       if (type === EVT_BRICK_HIT) {
-        if (audio.ctx && throttleNow - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
-          lastAudioTimeSec = throttleNow;
+        if (audio.ctx && throttleNow - lastHitAudioSec >= AUDIO_HIT_GAP_SEC) {
+          lastHitAudioSec = throttleNow;
           const idx = Math.min(PENTATONIC_MIDI.length - 1, Math.floor(Math.max(0, val - 1) / 2));
           audio.playLead(audioNow, PENTATONIC_MIDI[idx], comfort ? 0.1 : 0.08, 0.2 * gainScale);
         }
         feel.spawnBurst(ex, ey, comfort ? 2 : 4, "#7dd3fc", 50, 140, 2.5);
       } else if (type === EVT_BRICK_BREAK) {
-        if (audio.ctx && throttleNow - lastAudioTimeSec >= AUDIO_MIN_GAP_SEC) {
-          lastAudioTimeSec = throttleNow;
-          const idx = Math.min(PENTATONIC_MIDI.length - 1, (engine.bricksBroken + 2) % PENTATONIC_MIDI.length);
+        if (audio.ctx && frameBreaks < 2 && throttleNow - lastBreakAudioSec >= AUDIO_BREAK_GAP_SEC) {
+          lastBreakAudioSec = throttleNow;
+          const stagger = frameBreaks * 0.018;
+          frameBreaks += 1;
+          const idx = Math.min(PENTATONIC_MIDI.length - 1, (engine.bricksBroken + 2 + frameBreaks) % PENTATONIC_MIDI.length);
           const midi = PENTATONIC_MIDI[idx];
-          audio.playHat(audioNow, false, 0.16 * gainScale);
-          audio.playLead(audioNow, midi, comfort ? 0.15 : 0.12, 0.24 * gainScale);
+          audio.playHat(audioNow + stagger, false, 0.16 * gainScale);
+          audio.playLead(audioNow + stagger, midi, comfort ? 0.15 : 0.12, 0.24 * gainScale);
           if (val === KIND_GOLD) {
-            audio.playLead(audioNow + 0.05, Math.min(96, midi + 7), 0.16, 0.2 * gainScale);
+            audio.playLead(audioNow + stagger + 0.05, Math.min(96, midi + 7), 0.16, 0.2 * gainScale);
           }
         }
         const color = val === KIND_GOLD ? "#fde047" : "#38bdf8";
@@ -308,7 +343,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   let bgGrad = null;
   let bgGradKey = "";
 
-  function render() {
+  function render(frameTimeMs) {
     const comfort = Boolean(getSettings().comfortMode);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -337,7 +372,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     // Danger line above bottom row
     const dangerY = GRID_TOP + (ROWS - 1) * CELL_H;
     ctx.save();
-    ctx.setLineDash([6, 6]);
+    ctx.setLineDash(DASH_DANGER);
     ctx.strokeStyle = "rgba(244,63,94,0.38)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -345,6 +380,13 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     ctx.lineTo(WORLD_W - 4, dangerY);
     ctx.stroke();
     ctx.restore();
+
+    // Pre-compute real brick/wall laser preview when aiming so targeted brick highlights
+    const showAim = engine.state === STATE_AIM && !(isDragging && aimCancelled);
+    if (showAim) {
+      engine.getAimPreview(previewPts);
+    }
+    const targetBrickIdx = showAim ? engine.aimHitBrickIdx : -1;
 
     // Draw bricks & +1 orbs
     ctx.textAlign = "center";
@@ -364,7 +406,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         const cy = ry + rh * 0.5;
 
         if (kind === KIND_PLUS_BALL) {
-          const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.08;
+          const pulse = comfort ? 1 : 1 + Math.sin(frameTimeMs * 0.006) * 0.08;
           ctx.beginPath();
           ctx.arc(cx, cy, 13 * pulse, 0, Math.PI * 2);
           ctx.fillStyle = "rgba(52,211,153,0.18)";
@@ -380,26 +422,36 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
 
         const hp = engine.brickHp[idx];
         const pal = getBrickPalette(hp, kind, comfort);
-        const flash = comfort ? 0 : engine.brickFlash[idx];
+        const rawFlash = engine.brickFlash[idx];
+        const whiteFlash = !comfort && rawFlash > 0.35;
+        // Elastic Pop-Scale recoil gives tactile impact even in comfortMode (zero white flash)
+        const hitScale = rawFlash > 0.01 ? 1 - rawFlash * (comfort ? 0.05 : 0.08) : 1;
+        const drw = rw * hitScale;
+        const drh = rh * hitScale;
+        const drx = cx - drw * 0.5;
+        const dry = cy - drh * 0.5;
+        const isLocked = idx === targetBrickIdx;
 
-        ctx.fillStyle = flash > 0.35 ? "#ffffff" : pal.fill;
+        ctx.fillStyle = whiteFlash ? "#ffffff" : pal.fill;
         ctx.beginPath();
-        ctx.roundRect(rx, ry, rw, rh, 10);
+        ctx.roundRect(drx, dry, drw, drh, 10);
         ctx.fill();
 
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = pal.border;
+        ctx.lineWidth = isLocked ? 3 : 2;
+        ctx.strokeStyle = isLocked
+          ? (comfort ? "#bae6fd" : "#f8fafc")
+          : (comfort && rawFlash > 0.15 ? "#fde68a" : pal.border);
         ctx.stroke();
 
         // Dual-coded symbol for golden double-score brick
         if (kind === KIND_GOLD) {
           ctx.fillStyle = pal.text;
           ctx.font = "800 10px system-ui, sans-serif";
-          ctx.fillText("★×2", cx, ry + 11);
+          ctx.fillText("★×2", cx, dry + 11);
         }
 
         // Crisp high-contrast HP number
-        ctx.fillStyle = flash > 0.35 ? "#090b12" : pal.text;
+        ctx.fillStyle = whiteFlash ? "#090b12" : pal.text;
         ctx.font = "900 19px system-ui, sans-serif";
         ctx.fillText(String(hp), cx, kind === KIND_GOLD ? cy + 5 : cy + 1);
       }
@@ -412,11 +464,12 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         ctx.font = "700 13px system-ui, sans-serif";
         ctx.fillText("放開取消發射", engine.launchX, LAUNCH_Y - 24);
       } else {
-        engine.getAimPreview(previewPts);
         ctx.save();
-        ctx.setLineDash([7, 7]);
+        ctx.setLineDash(DASH_AIM);
         ctx.lineWidth = 2.5;
-        ctx.strokeStyle = isDragging ? "rgba(56,189,248,0.92)" : "rgba(148,163,184,0.38)";
+        ctx.strokeStyle = isDragging
+          ? (targetBrickIdx >= 0 ? "rgba(125,211,252,0.95)" : "rgba(56,189,248,0.88)")
+          : "rgba(148,163,184,0.42)";
         ctx.beginPath();
         ctx.moveTo(previewPts[0], previewPts[1]);
         ctx.lineTo(previewPts[2], previewPts[3]);
@@ -424,11 +477,20 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         ctx.stroke();
         ctx.restore();
 
-        // Target dot at first bounce
+        // Target impact indicator at first real brick/wall contact
         ctx.beginPath();
-        ctx.arc(previewPts[2], previewPts[3], 5, 0, Math.PI * 2);
-        ctx.fillStyle = isDragging ? "#38bdf8" : "rgba(148,163,184,0.45)";
+        ctx.arc(previewPts[2], previewPts[3], targetBrickIdx >= 0 ? 6 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = isDragging
+          ? (targetBrickIdx >= 0 ? "#fde047" : "#38bdf8")
+          : "rgba(148,163,184,0.45)";
         ctx.fill();
+        if (targetBrickIdx >= 0) {
+          ctx.beginPath();
+          ctx.arc(previewPts[2], previewPts[3], 10, 0, Math.PI * 2);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = comfort ? "rgba(253,224,71,0.45)" : "rgba(253,224,71,0.8)";
+          ctx.stroke();
+        }
 
         // Subtle first-shot zero-text visual cue
         if (engine.shotsFired === 0 && !isDragging) {
@@ -447,6 +509,29 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     ctx.lineWidth = 2;
     ctx.strokeStyle = "#f8fafc";
     ctx.stroke();
+
+    // Zero-GC ball speed trails (only while shooting)
+    const speedMult = engine.getSpeedMultiplier();
+    if (engine.state === STATE_SHOOTING) {
+      const trailSteps = comfort ? 2 : TRAIL_LEN - 1;
+      const trailColor = speedMult >= 2 ? "#fde68a" : "#7dd3fc";
+      ctx.save();
+      ctx.fillStyle = trailColor;
+      for (let i = 0; i < MAX_BALLS; i++) {
+        if (!engine.ballActive[i] || trailValid[i] < 2) continue;
+        const maxS = Math.min(trailSteps, trailValid[i] - 1);
+        const base = i * TRAIL_LEN;
+        for (let s = 1; s <= maxS; s++) {
+          const slot = (trailHead - s + TRAIL_LEN) % TRAIL_LEN;
+          const frac = 1 - s / (maxS + 1);
+          ctx.globalAlpha = frac * (comfort ? 0.18 : (speedMult >= 2 ? 0.42 : 0.3));
+          ctx.beginPath();
+          ctx.arc(trailX[base + slot], trailY[base + slot], BALL_R * (0.55 + 0.35 * frac), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
 
     // Active flying balls
     ctx.fillStyle = "#f8fafc";
@@ -483,10 +568,25 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
 
     engine.step(dt);
+    if (engine.state === STATE_SHOOTING) {
+      trailHead = (trailHead + 1) % TRAIL_LEN;
+      for (let i = 0; i < MAX_BALLS; i++) {
+        if (engine.ballActive[i]) {
+          const idx = i * TRAIL_LEN + trailHead;
+          trailX[idx] = engine.ballX[i];
+          trailY[idx] = engine.ballY[i];
+          if (trailValid[i] < TRAIL_LEN) trailValid[i] += 1;
+        } else if (trailValid[i] !== 0) {
+          trailValid[i] = 0;
+        }
+      }
+    } else if (lastHudShooting) {
+      trailValid.fill(0);
+    }
     handleEngineEvents();
     feel.step(dt, comfort);
     syncHud();
-    render();
+    render(nowMs);
 
     rafId = requestAnimationFrame(loop);
   }
@@ -499,6 +599,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     audio.unlock();
     if (e.cancelable) e.preventDefault();
 
+    canvasRect = canvas.getBoundingClientRect();
     isDragging = true;
     activePointerId = e.pointerId;
     const { wx, wy } = clientToWorld(e.clientX, e.clientY);
@@ -538,6 +639,13 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
     if (resultShown) return;
 
+    if (e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
+      restartGame();
+      return;
+    }
+
     if (engine.state === STATE_AIM) {
       if (e.code === "ArrowLeft" || e.code === "KeyA") {
         e.preventDefault();
@@ -546,6 +654,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
         e.preventDefault();
         engine.setAimAngle(engine.aimAngle + 0.06);
       } else if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowUp") {
+        if (e.repeat) return;
         e.preventDefault();
         audio.unlock();
         if (audio.ctx) audio.playKick(audio.currentTime, 0.35);
@@ -553,6 +662,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       }
     } else if (engine.state === STATE_SHOOTING) {
       if (e.code === "ArrowDown" || e.code === "KeyS") {
+        if (e.repeat) return;
         e.preventDefault();
         audio.playUiClick(580);
         engine.recallBalls();

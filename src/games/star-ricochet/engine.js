@@ -110,6 +110,7 @@ export class StarRicochetEngine {
     this.launchX = WORLD_W * 0.5;
     this.nextLaunchX = -1;
     this.aimAngle = -Math.PI * 0.5;
+    this.aimHitBrickIdx = -1;
 
     this.ballsToFire = 0;
     this.fireTimer = 0;
@@ -509,8 +510,9 @@ export class StarRicochetEngine {
   }
 
   /**
-   * Computes a 1-bounce laser preview into a reusable Float32Array(6):
-   * [x0, y0, x1, y1, x2, y2]. Zero allocations.
+   * Computes a real 1-bounce laser preview (walls + ceiling + active brick AABBs)
+   * into a reusable Float32Array(6): [x0, y0, x1, y1, x2, y2]. Zero allocations.
+   * Sets this.aimHitBrickIdx to the first hit brick index (or -1 for wall/ceiling).
    */
   getAimPreview(outPts) {
     const x0 = this.launchX;
@@ -518,40 +520,110 @@ export class StarRicochetEngine {
     const dx = Math.cos(this.aimAngle);
     const dy = Math.sin(this.aimAngle);
 
-    // Distance to left/right wall and ceiling
+    // 1. Distance to left/right wall and ceiling
     let tHit = 9999;
-    let hitVerticalWall = false;
+    let hitVertical = false;
+    let hitBrickIdx = -1;
 
     if (dx < -1e-5) {
       const tL = (BALL_R - x0) / dx;
       if (tL > 0 && tL < tHit) {
         tHit = tL;
-        hitVerticalWall = true;
+        hitVertical = true;
       }
     } else if (dx > 1e-5) {
       const tR = (WORLD_W - BALL_R - x0) / dx;
       if (tR > 0 && tR < tHit) {
         tHit = tR;
-        hitVerticalWall = true;
+        hitVertical = true;
       }
     }
     if (dy < -1e-5) {
       const tTop = (GRID_TOP + BALL_R - y0) / dy;
       if (tTop > 0 && tTop < tHit) {
         tHit = tTop;
-        hitVerticalWall = false;
+        hitVertical = false;
       }
     }
+
+    // 2. Zero-GC slab ray-AABB intersection against active bricks (expanded by BALL_R)
+    const hasDx = Math.abs(dx) > 1e-6;
+    const hasDy = Math.abs(dy) > 1e-6;
+    const invDx = hasDx ? 1 / dx : 0;
+    const invDy = hasDy ? 1 / dy : 0;
+
+    for (let r = 0; r < ROWS; r++) {
+      const rowOff = r * COLS;
+      const minY = GRID_TOP + r * CELL_H + 3 - BALL_R;
+      const maxY = GRID_TOP + (r + 1) * CELL_H - 3 + BALL_R;
+
+      let tyMin = -Infinity;
+      let tyMax = Infinity;
+      if (hasDy) {
+        const t3 = (minY - y0) * invDy;
+        const t4 = (maxY - y0) * invDy;
+        tyMin = t3 < t4 ? t3 : t4;
+        tyMax = t3 < t4 ? t4 : t3;
+      } else if (y0 < minY || y0 > maxY) {
+        continue;
+      }
+      if (tyMax < 0 || tyMin >= tHit) continue;
+
+      for (let c = 0; c < COLS; c++) {
+        const idx = rowOff + c;
+        const kind = this.brickKind[idx];
+        if (kind !== KIND_BRICK && kind !== KIND_GOLD) continue;
+
+        const minX = c * CELL_W + 3 - BALL_R;
+        const maxX = (c + 1) * CELL_W - 3 + BALL_R;
+
+        let txMin = -Infinity;
+        let txMax = Infinity;
+        if (hasDx) {
+          const t1 = (minX - x0) * invDx;
+          const t2 = (maxX - x0) * invDx;
+          txMin = t1 < t2 ? t1 : t2;
+          txMax = t1 < t2 ? t2 : t1;
+        } else if (x0 < minX || x0 > maxX) {
+          continue;
+        }
+
+        const tEnter = txMin > tyMin ? txMin : tyMin;
+        const tExit = txMax < tyMax ? txMax : tyMax;
+        if (tExit >= 0 && tEnter > 0 && tEnter < tExit && tEnter < tHit) {
+          tHit = tEnter;
+          hitVertical = txMin > tyMin;
+          hitBrickIdx = idx;
+        }
+      }
+    }
+
+    this.aimHitBrickIdx = hitBrickIdx;
 
     const x1 = x0 + dx * tHit;
     const y1 = y0 + dy * tHit;
 
-    // Reflected bounce preview segment (shortened for crisp readability)
-    const rdx = hitVerticalWall ? -dx : dx;
-    const rdy = hitVerticalWall ? dy : -dy;
-    const bounceLen = 140;
-    const x2 = Math.max(BALL_R, Math.min(WORLD_W - BALL_R, x1 + rdx * bounceLen));
-    const y2 = Math.max(GRID_TOP + BALL_R, Math.min(LAUNCH_Y, y1 + rdy * bounceLen));
+    // 3. Reflected bounce preview segment clamped cleanly along true reflection ray
+    const rdx = hitVertical ? -dx : dx;
+    const rdy = hitVertical ? dy : -dy;
+    let bounceLen = 135;
+    if (rdx < -1e-5) {
+      const tW = (BALL_R - x1) / rdx;
+      if (tW >= 0 && tW < bounceLen) bounceLen = tW;
+    } else if (rdx > 1e-5) {
+      const tW = (WORLD_W - BALL_R - x1) / rdx;
+      if (tW >= 0 && tW < bounceLen) bounceLen = tW;
+    }
+    if (rdy < -1e-5) {
+      const tC = (GRID_TOP + BALL_R - y1) / rdy;
+      if (tC >= 0 && tC < bounceLen) bounceLen = tC;
+    } else if (rdy > 1e-5) {
+      const tF = (LAUNCH_Y - y1) / rdy;
+      if (tF >= 0 && tF < bounceLen) bounceLen = tF;
+    }
+
+    const x2 = x1 + rdx * bounceLen;
+    const y2 = y1 + rdy * bounceLen;
 
     outPts[0] = x0;
     outPts[1] = y0;
