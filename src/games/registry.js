@@ -117,6 +117,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-snake",
+    title: "霓虹貪吃蛇",
+    enTitle: "NEON SNAKE",
+    category: "經典街機",
+    tagline: "60/120Hz 絲滑插值滑行、2 格折角緩衝與五聲音階能量波",
+    accent: "#00e5c3",
+    secondary: "#ffd166",
+    icon: "〰",
+    status: "playable",
+    badge: "經典蛇蛇",
+    load: async () => {
+      const mod = await import("./neon-snake/index.js");
+      return mod.mountNeonSnake;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
