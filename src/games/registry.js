@@ -245,6 +245,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-breaker",
+    title: "光稜打磚塊",
+    enTitle: "PRISM BREAKER",
+    category: "經典街機",
+    tagline: "底部獨立滑軌無遮擋控板反彈，五聲音階連擊碎磚與無盡關卡",
+    accent: "#38bdf8",
+    secondary: "#f472b6",
+    icon: "▬",
+    status: "playable",
+    badge: "經典打磚",
+    load: async () => {
+      const mod = await import("./prism-breaker/index.js");
+      return mod.mountPrismBreaker;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
