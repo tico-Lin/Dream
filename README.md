@@ -26,6 +26,14 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.28.0
+- **《星軌彈射》單手瞄準防多指搶奪、失焦靜默歸位與零 GC 座標防護（`src/games/star-ricochet/index.js`）**：
+  - 補齊多指 `pointerdown` 防搶奪守衛（`if (... || isDragging) return`）與 `canvas.setPointerCapture`，杜絕單手握持時掌緣或第二指覆蓋 `activePointerId` 導致瞄準瞬移或提前誤射。
+  - 補掛 `canvas` `lostpointercapture` 與 `window blur` 靜默拖曳歸位（null-safe `onPointerCancel`），並於 `destroy()` 成對卸載且釋放漸層快取，嚴守零壓力卡帶契約（不彈強制暫停視窗）。
+  - 將 `clientToWorld` 改為零 GC `updatePointerWorld` 並補上 `canvasRect.width > 0` 與 `scale > 0` 防呆；窄屏（`< 500px`）`topPad` 微調至 `138px`（`360×640` 磚塊頂緣 `166.5px > 162px` 安全閃開右上角快捷鍵）；下拉進入取消區新增單次微震回饋（`feel.vibrate(6, comfort)`）。
+- **自動化驗證升級至 141 套（`scripts/verify-dream2.mjs`）**：新增 Tests 140–141 無頭實機掛載行為測試（驗證 `star-ricochet` 右鍵拒收、多指防搶奪、`lostpointercapture`／`window blur` 靜默歸位、零寬高 `rect` 防呆、`Test 59` 零壓力不綁 `visibilitychange`、`destroy()` 清理與 v2.28.0 版本同步）。
+- **離線快取更新**：`package.json` 升級至 `2.28.0`，`sw.js` 快取命名空間更新為 `dream-arcade-v2.28.0`。
+
 ### v2.27.0
 - **《極速霓虹衝刺》單手觸控防誤切、多指防搶奪與失焦歸位（`src/games/neon-drift/index.js`）**：
   - 修正垂直滑動誤觸換道（`onPointerUp`）：手指垂直滑動達 `SWIPE_THRESHOLD` 但未觸發水平換道時，不再被誤判為左右點按而把飛船硬切撞牆；同步加入零寬度 `canvasRect` 防呆。

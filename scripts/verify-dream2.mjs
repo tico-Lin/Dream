@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.27.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.28.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.27.0");
-  assert.ok(sw.includes("dream-arcade-v2.27.0"));
+  assert.equal(pkg.version, "2.28.0");
+  assert.ok(sw.includes("dream-arcade-v2.28.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -1928,13 +1928,13 @@ test("81. STAR RICOCHET Vivid & Comfort brick palettes WCAG AA (>= 4.5:1) & froz
 
 test("82. STAR RICOCHET 360x640 #stageQuickControls zero-overlap geometry & --safe-bottom recallBtn audit", () => {
   const src = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
-  assert.ok(src.includes("const topPad = viewW < 500 ? 134 : 78;"), "Narrow viewport must set topPad = 134");
+  assert.ok(src.includes("const topPad = viewW < 500 ? 138 : 78;"), "Narrow viewport must set topPad = 138");
   assert.ok(src.includes("var(--safe-bottom"), "recallBtn must honor --safe-bottom CSS variable");
 
   // Replicate resize() math at 360x640
   const viewW = 360;
   const viewH = 640;
-  const topPad = viewW < 500 ? 134 : 78;
+  const topPad = viewW < 500 ? 138 : 78;
   const botPad = viewW < 500 ? 58 : 68;
   const sidePad = 14;
   const availW = Math.max(240, viewW - sidePad * 2);
@@ -3662,15 +3662,199 @@ await (async () => {
 })();
 
 // 139. v2.27.0 release version, SW cache & README changelog sync
-test("139. v2.27.0 release files (package.json, sw.js, README.md) and neon-drift vertical-drag guard align", () => {
+test("139. v2.27.0 README changelog and neon-drift vertical-drag guard align", () => {
   const ndSrc = readFileSync(resolve(root, "src/games/neon-drift/index.js"), "utf8");
   assert.ok(ndSrc.includes("Math.abs(dy) < SWIPE_THRESHOLD && Math.abs(dx) < SWIPE_THRESHOLD"), "neon-drift must guard tap against vertical/horizontal drift");
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.27.0"));
+});
+
+
+// 140. v2.28.0 Behavioral headless mount test: star-ricochet multi-touch hijack, lostpointercapture/blur recovery, zero-rect guard & Test 59
+await (async () => {
+  const name = "140. star-ricochet guards right-click, multi-touch hijack, lostpointercapture/blur recovery, zero-rect & Test 59";
+  try {
+    const { mountStarRicochet } = await import("../src/games/star-ricochet/index.js");
+    const prevWin = globalThis.window;
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+
+    const canvasListeners = new Map();
+    const winListeners = new Map();
+    const docListeners = new Map();
+    const capturedIds = [];
+    let kickCount = 0;
+    let zeroRectMode = false;
+
+    const makeEl = (tag = "div") => {
+      const classes = new Set();
+      return {
+        tagName: tag.toUpperCase(),
+        style: {},
+        dataset: {},
+        className: "",
+        textContent: "",
+        innerHTML: "",
+        disabled: false,
+        classList: {
+          add: (...c) => c.forEach((x) => classes.add(x)),
+          remove: (...c) => c.forEach((x) => classes.delete(x)),
+          toggle: (c, force) => (force === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true)) : (force ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: (c) => classes.has(c),
+        },
+        setAttribute() {},
+        focus() {},
+        blur() {},
+        appendChild() {},
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: (sel) => {
+          if (!elements.has(sel)) elements.set(sel, makeEl("div"));
+          return elements.get(sel);
+        },
+        querySelectorAll: () => [],
+      };
+    };
+
+    const elements = new Map();
+    const fakeCtx = new Proxy({}, {
+      get: (_, prop) =>
+        prop === "createLinearGradient" || prop === "createRadialGradient" ? () => ({ addColorStop() {} }) :
+        () => {},
+      set: () => true,
+    });
+    const canvasEl = {
+      ...makeEl("canvas"),
+      width: 360,
+      height: 640,
+      getContext: () => fakeCtx,
+      getBoundingClientRect: () => (zeroRectMode ? { left: 0, top: 0, width: 0, height: 0 } : { left: 0, top: 0, width: 360, height: 640 }),
+      addEventListener: (t, fn) => canvasListeners.set(t, fn),
+      removeEventListener: (t, fn) => { if (canvasListeners.get(t) === fn) canvasListeners.delete(t); },
+      setPointerCapture: (id) => capturedIds.push(id),
+    };
+    const container = {
+      ...makeEl("div"),
+      clientWidth: 360,
+      clientHeight: 640,
+      getBoundingClientRect: () => (zeroRectMode ? { left: 0, top: 0, width: 0, height: 0 } : { left: 0, top: 0, width: 360, height: 640 }),
+      querySelector: (sel) => {
+        if (sel === "canvas") return canvasEl;
+        if (!elements.has(sel)) elements.set(sel, makeEl("div"));
+        return elements.get(sel);
+      },
+    };
+    globalThis.window = {
+      innerWidth: 360,
+      innerHeight: 640,
+      devicePixelRatio: 1,
+      addEventListener: (t, fn) => winListeners.set(t, fn),
+      removeEventListener: (t, fn) => { if (winListeners.get(t) === fn) winListeners.delete(t); },
+    };
+    globalThis.document = {
+      hidden: false,
+      createElement: (tag) => (tag === "canvas" ? canvasEl : makeEl(tag)),
+      addEventListener: (t, fn) => docListeners.set(t, fn),
+      removeEventListener: (t, fn) => { if (docListeners.get(t) === fn) docListeners.delete(t); },
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const mockAudio = {
+      ctx: {}, currentTime: 0, muted: false,
+      unlock() {}, setComfortMode() {}, playUiClick() {},
+      playKick() { kickCount++; }, playSnare() {}, playHat() {}, playBass() {},
+      playLead() {}, playChord() {}, playNewBestFanfare() {},
+    };
+
+    try {
+      const destroy = mountStarRicochet(container, {
+        audio: mockAudio,
+        getSettings: () => ({ comfortMode: false, muted: false }),
+        onExit() {},
+        onScoreSaved() {},
+      });
+
+      assert.ok(!docListeners.has("visibilitychange"), "star-ricochet must NOT bind visibilitychange (Test 59 zero-pressure invariant)");
+      assert.ok(canvasListeners.has("pointerdown"), "star-ricochet must bind pointerdown");
+      assert.ok(canvasListeners.has("lostpointercapture"), "star-ricochet must bind lostpointercapture");
+      assert.ok(winListeners.has("blur"), "star-ricochet must bind window blur");
+
+      const pDown = canvasListeners.get("pointerdown");
+      const pLost = canvasListeners.get("lostpointercapture");
+      const pMove = winListeners.get("pointermove");
+      const pUp = winListeners.get("pointerup");
+      const onBlur = winListeners.get("blur");
+      const onResize = winListeners.get("resize");
+
+      // 1) Right-click must be ignored and never launch
+      pDown({ pointerId: 99, pointerType: "mouse", button: 2, clientX: 180, clientY: 320, cancelable: true, preventDefault() {} });
+      pUp({ pointerId: 99, clientX: 180, clientY: 320 });
+      assert.equal(capturedIds.length, 0, "star-ricochet must ignore right-click");
+      assert.equal(kickCount, 0, "star-ricochet right-click must not launch");
+
+      // 2) Primary touch acquires capture; second finger must NOT hijack or prematurely launch
+      pDown({ pointerId: 1, pointerType: "touch", button: 0, clientX: 180, clientY: 320, cancelable: true, preventDefault() {} });
+      assert.deepEqual(capturedIds, [1], "star-ricochet must capture primary pointerId 1");
+      pDown({ pointerId: 2, pointerType: "touch", button: 0, clientX: 240, clientY: 320, cancelable: true, preventDefault() {} });
+      assert.deepEqual(capturedIds, [1], "star-ricochet must ignore second finger while aiming");
+      pUp({ pointerId: 2, clientX: 240, clientY: 320 });
+      assert.equal(kickCount, 0, "second finger release must not launch primary aim");
+
+      // 3) lostpointercapture silently cancels drag without launching
+      pLost({ pointerId: 1 });
+      pUp({ pointerId: 1, clientX: 180, clientY: 320 });
+      assert.equal(kickCount, 0, "pointerup after lostpointercapture must not launch");
+
+      // 4) Fresh pointer accepted, then window blur silently cancels drag without launching
+      pDown({ pointerId: 3, pointerType: "touch", button: 0, clientX: 180, clientY: 320, cancelable: true, preventDefault() {} });
+      assert.deepEqual(capturedIds, [1, 3], "star-ricochet must accept fresh pointer after lostpointercapture");
+      onBlur();
+      pUp({ pointerId: 3, clientX: 180, clientY: 320 });
+      assert.equal(kickCount, 0, "pointerup after window blur must not launch");
+
+      // 5) Zero-width/height rect must not throw during resize/pointermove
+      zeroRectMode = true;
+      onResize();
+      pDown({ pointerId: 4, pointerType: "touch", button: 0, clientX: 180, clientY: 320, cancelable: true, preventDefault() {} });
+      pMove({ pointerId: 4, clientX: 200, clientY: 300, cancelable: true, preventDefault() {} });
+      onBlur();
+      zeroRectMode = false;
+
+      // 6) destroy() removes all listeners cleanly
+      destroy();
+      assert.ok(!canvasListeners.has("pointerdown"), "star-ricochet destroy() must remove pointerdown");
+      assert.ok(!canvasListeners.has("lostpointercapture"), "star-ricochet destroy() must remove lostpointercapture");
+      assert.ok(!winListeners.has("blur"), "star-ricochet destroy() must remove window blur");
+      assert.ok(!winListeners.has("pointermove"), "star-ricochet destroy() must remove pointermove");
+      assert.ok(!winListeners.has("pointerup"), "star-ricochet destroy() must remove pointerup");
+      assert.ok(!winListeners.has("pointercancel"), "star-ricochet destroy() must remove pointercancel");
+    } finally {
+      globalThis.window = prevWin;
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+    }
+    passed++;
+  } catch (err) {
+    console.error(`FAIL: ${name}`);
+    throw err;
+  }
+})();
+
+// 141. v2.28.0 release version, SW cache, README changelog & star-ricochet narrow-screen clearance sync
+test("141. v2.28.0 release files (package.json, sw.js, README.md) and star-ricochet guards align", () => {
+  const srSrc = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
+  assert.ok(srSrc.includes("const topPad = viewW < 500 ? 138 : 78;"), "star-ricochet narrow topPad must be 138px");
+  assert.ok(srSrc.includes("function updatePointerWorld("), "star-ricochet must use zero-GC updatePointerWorld");
+  assert.ok(srSrc.includes("engine.state !== STATE_AIM || resultShown || isDragging"), "star-ricochet must guard multi-touch re-entry");
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.27.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.27.0";'));
-  assert.ok(readme.includes("### v2.27.0"));
+  assert.equal(pkg.version, "2.28.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.28.0";'));
+  assert.ok(readme.includes("### v2.28.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

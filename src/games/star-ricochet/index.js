@@ -147,12 +147,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   let scale = 1;
   let offX = 0;
   let offY = 72;
-  let canvasRect = null;
+  let canvasRect = { left: 0, top: 0, width: 360, height: 640 };
 
-  // Pointer aiming state
+  // Pointer aiming state (zero-GC scratch coordinates)
   let isDragging = false;
   let aimCancelled = false;
   let activePointerId = -1;
+  let ptrWx = 0;
+  let ptrWy = 0;
 
   // Floating banner message (e.g., ALL CLEAR!)
   let bannerText = "";
@@ -169,8 +171,8 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     canvas.style.width = `${viewW}px`;
     canvas.style.height = `${viewH}px`;
 
-    // Clear #stageQuickControls (y: 66..162, right edge) cleanly on narrow viewports
-    const topPad = viewW < 500 ? 134 : 78;
+    // Clear #stageQuickControls (y: 66..162, right edge) cleanly on narrow viewports (gridTopPx ~166.5px on 360x640)
+    const topPad = viewW < 500 ? 138 : 78;
     const botPad = viewW < 500 ? 58 : 68;
     const sidePad = 14;
     const availW = Math.max(240, viewW - sidePad * 2);
@@ -182,14 +184,13 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     canvasRect = canvas.getBoundingClientRect();
   }
 
-  function clientToWorld(clientX, clientY) {
+  function updatePointerWorld(clientX, clientY) {
     const rect = canvasRect || canvas.getBoundingClientRect();
-    const lx = clientX - rect.left;
-    const ly = clientY - rect.top;
-    return {
-      wx: (lx - offX) / scale,
-      wy: (ly - offY) / scale,
-    };
+    const left = rect && rect.width > 0 ? rect.left : 0;
+    const top = rect && rect.height > 0 ? rect.top : 0;
+    const safeScale = scale > 0 ? scale : 1;
+    ptrWx = (clientX - left - offX) / safeScale;
+    ptrWy = (clientY - top - offY) / safeScale;
   }
 
   function syncHud() {
@@ -602,22 +603,29 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   function onPointerDown(e) {
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (engine.state !== STATE_AIM || resultShown) return;
+    if (engine.state !== STATE_AIM || resultShown || isDragging) return;
     audio.unlock();
     if (e.cancelable) e.preventDefault();
 
     canvasRect = canvas.getBoundingClientRect();
     isDragging = true;
     activePointerId = e.pointerId;
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    aimCancelled = !engine.setAimToward(wx, wy);
+    try {
+      if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    } catch {}
+    updatePointerWorld(e.clientX, e.clientY);
+    aimCancelled = !engine.setAimToward(ptrWx, ptrWy);
   }
 
   function onPointerMove(e) {
     if (!isDragging || e.pointerId !== activePointerId) return;
     if (e.cancelable) e.preventDefault();
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    aimCancelled = !engine.setAimToward(wx, wy);
+    updatePointerWorld(e.clientX, e.clientY);
+    const prevCancelled = aimCancelled;
+    aimCancelled = !engine.setAimToward(ptrWx, ptrWy);
+    if (!prevCancelled && aimCancelled) {
+      feel.vibrate(6, Boolean(getSettings().comfortMode));
+    }
   }
 
   function onPointerUp(e) {
@@ -632,10 +640,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   }
 
   function onPointerCancel(e) {
-    if (!isDragging || e.pointerId !== activePointerId) return;
+    if (!isDragging || (e && e.pointerId !== activePointerId)) return;
     isDragging = false;
     activePointerId = -1;
     aimCancelled = false;
+  }
+
+  function onWindowBlur() {
+    onPointerCancel(null);
   }
 
   // Desktop keyboard controls
@@ -695,9 +707,11 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   });
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  canvas.addEventListener("lostpointercapture", onPointerCancel);
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", resize);
 
@@ -709,11 +723,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     destroyed = true;
     cancelAnimationFrame(rafId);
     canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("lostpointercapture", onPointerCancel);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    bgGrad = null;
     container.innerHTML = "";
   };
 }
