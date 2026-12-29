@@ -467,6 +467,31 @@ input:focus-visible {
   color: var(--text-1);
 }
 
+.bd-lane-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.bd-lane-btn {
+  min-height: 38px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.bd-lane-btn.selected {
+  border-color: var(--accent);
+  background: rgba(0, 245, 212, 0.16);
+  color: var(--text-0);
+}
+
 .bd-track-list {
   display: flex;
   flex-direction: column;

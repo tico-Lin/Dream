@@ -9,12 +9,12 @@ export const GAME_REGISTRY = [
     title: "節拍重擊",
     enTitle: "BEAT DROP",
     category: "節奏音樂",
-    tagline: "單指跟著鼓點重擊，連擊越高樂器越豐富",
+    tagline: "1 軌輕鬆入門到 5 軌多指連擊，連擊越高樂器越豐富",
     accent: "#00f5d4",
     secondary: "#7b61ff",
     icon: "♪",
     status: "playable",
-    badge: "單鍵節奏",
+    badge: "1·3·5軌",
     load: async () => {
       const mod = await import("./beat-drop/index.js");
       return mod.mountBeatDrop;
@@ -30,7 +30,7 @@ export const GAME_REGISTRY = [
     secondary: "#ff8c42",
     icon: "◉",
     status: "playable",
-    badge: "全齡解壓",
+    badge: "物理合成",
     load: async () => {
       const mod = await import("./orbit-merge/index.js");
       return mod.mountOrbitMerge;
@@ -62,7 +62,7 @@ export const GAME_REGISTRY = [
     secondary: "#e879f9",
     icon: "❖",
     status: "playable",
-    badge: "全齡益智",
+    badge: "記憶益智",
     load: async () => {
       const mod = await import("./echo-pulse/index.js");
       return mod.mountEchoPulse;

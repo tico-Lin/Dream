@@ -1,14 +1,27 @@
 /**
- * Dream 2.0 — BEAT DROP Track Library & Deterministic Chart Generator
+ * Dream 2.0 — BEAT DROP Track Library & Deterministic Multi-Lane Chart Generator
  * 4 distinct, genuinely groovy electronic & chill tracks (92-136 BPM) with 4-bar chord progressions,
- * dynamic stems (drums, bass, chords, lead), and musical Tap + Hold beatmaps.
+ * dynamic stems (drums, bass, chords, lead), and deterministic 1K / 3K / 5K Tap + Hold beatmaps.
  */
+
+export const VALID_LANE_COUNTS = Object.freeze([1, 3, 5]);
+
+export function normalizeLaneCount(laneCount) {
+  const n = Number(laneCount);
+  if (n === 3 || n === 5) return n;
+  return 1;
+}
+
+export function getTrackRecordKey(trackId, laneCount = 1) {
+  const lanes = normalizeLaneCount(laneCount);
+  return lanes === 1 ? trackId : `${trackId}-${lanes}k`;
+}
 
 export const BEAT_DROP_TRACKS = [
   {
     id: "sunday-breeze",
     title: "SUNDAY BREEZE",
-    subtitle: "全齡舒緩 · 暖調晨光慢歌",
+    subtitle: "舒緩入門 · 暖調晨光慢歌",
     genre: "Warm Chill",
     difficulty: "舒緩",
     stars: 1,
@@ -43,7 +56,7 @@ export const BEAT_DROP_TRACKS = [
       [72, 0, 0, 0, 77, 0, 0, 0, 76, 0, 0, 0, 72, 0, 0, 0],
       [74, 0, 0, 0, 76, 0, 0, 0, 79, 0, 0, 0, 76, 0, 0, 0],
     ],
-    // Spacious all-ages beatmap: strictly quarter-note+ spacing (min gap 652ms), zero 8th-note clusters
+    // Spacious beatmap: strictly quarter-note+ spacing (min gap 652ms), zero 8th-note clusters
     chartSections: [
       // Section A (bars 1-4): relaxed half-note breathing intro
       [
@@ -265,40 +278,153 @@ export function getTrackById(id) {
   return BEAT_DROP_TRACKS.find((t) => t.id === id) || BEAT_DROP_TRACKS[0];
 }
 
-export function buildTrackChart(track) {
+// Deterministic musical lane phrases (stairs, pendulum, center-anchored grooves)
+const PHRASE_PATTERNS_3K = Object.freeze([
+  [1, 0, 1, 2, 1, 2, 0, 1],
+  [0, 1, 2, 1, 0, 2, 1, 2],
+  [2, 1, 0, 1, 2, 0, 1, 0],
+  [0, 2, 1, 0, 1, 2, 0, 2],
+]);
+
+const PHRASE_PATTERNS_5K = Object.freeze([
+  [2, 1, 0, 1, 2, 3, 4, 3],
+  [0, 1, 2, 3, 4, 3, 2, 1],
+  [4, 3, 2, 1, 0, 2, 4, 2],
+  [1, 3, 2, 0, 4, 2, 1, 3],
+]);
+
+function hashTrackId(id) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+function pickFreeLane(preferred, lanes, timeSec, lastEndByLane, minGapSec) {
+  if (timeSec >= lastEndByLane[preferred] + minGapSec) return preferred;
+  for (let d = 1; d < lanes; d++) {
+    const right = preferred + d;
+    if (right < lanes && timeSec >= lastEndByLane[right] + minGapSec) return right;
+    const left = preferred - d;
+    if (left >= 0 && timeSec >= lastEndByLane[left] + minGapSec) return left;
+  }
+  return -1;
+}
+
+export function buildTrackChart(track, laneCount = 1) {
+  const lanes = normalizeLaneCount(laneCount);
   const secPerBeat = 60 / track.bpm;
   // Bar 0 (beats 0..3) is a clean 4-beat visual + drum count-in
   const countInBeats = 4;
   const notes = [];
   let idCounter = 1;
 
-  for (let s = 0; s < track.chartSections.length; s++) {
-    const sectionBaseBeat = countInBeats + s * 16;
-    const items = track.chartSections[s];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const beat = sectionBaseBeat + item.b;
-      const holdBeats = item.hold || 0;
-      const endBeat = beat + holdBeats;
-      notes.push({
-        id: idCounter++,
-        type: holdBeats > 0 ? "hold" : "tap",
-        beat,
-        timeSec: beat * secPerBeat,
-        holdBeats,
-        endBeat,
-        endTimeSec: endBeat * secPerBeat,
-        judged: false,
-        result: null,
-        holding: false,
-        holdFinished: false,
-        nextTickBeat: beat + 0.5,
-      });
+  if (lanes === 1) {
+    for (let s = 0; s < track.chartSections.length; s++) {
+      const sectionBaseBeat = countInBeats + s * 16;
+      const items = track.chartSections[s];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const beat = sectionBaseBeat + item.b;
+        const holdBeats = item.hold || 0;
+        const endBeat = beat + holdBeats;
+        notes.push({
+          id: idCounter++,
+          lane: 0,
+          type: holdBeats > 0 ? "hold" : "tap",
+          beat,
+          timeSec: beat * secPerBeat,
+          holdBeats,
+          endBeat,
+          endTimeSec: endBeat * secPerBeat,
+          judged: false,
+          result: null,
+          holding: false,
+          holdFinished: false,
+          nextTickBeat: beat + 0.5,
+        });
+      }
+    }
+  } else {
+    const patterns = lanes === 3 ? PHRASE_PATTERNS_3K : PHRASE_PATTERNS_5K;
+    const seed = hashTrackId(track.id);
+    const lastEndByLane = new Float64Array(lanes);
+    lastEndByLane.fill(-10);
+    const minGapSec = 0.12;
+    const centerLane = (lanes - 1) >> 1;
+
+    for (let s = 0; s < track.chartSections.length; s++) {
+      const sectionBaseBeat = countInBeats + s * 16;
+      const items = track.chartSections[s];
+      const pat = patterns[(seed + s) % patterns.length];
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const beat = sectionBaseBeat + item.b;
+        const timeSec = beat * secPerBeat;
+        const holdBeats = item.hold || 0;
+        const endBeat = beat + holdBeats;
+        const endTimeSec = endBeat * secPerBeat;
+
+        // Musical lane selection: holds anchor cleanly on outer/center lanes; runs follow stairs/pendulums
+        const isDownbeat = Math.abs(item.b % 4) < 0.001;
+        const preferred = holdBeats > 0
+          ? (i % 2 === 0 ? centerLane : (s % 2 === 0 ? 0 : lanes - 1))
+          : pat[(i + s * 2) % pat.length];
+
+        const lane = pickFreeLane(preferred, lanes, timeSec, lastEndByLane, minGapSec);
+        if (lane < 0) continue;
+
+        notes.push({
+          id: idCounter++,
+          lane,
+          type: holdBeats > 0 ? "hold" : "tap",
+          beat,
+          timeSec,
+          holdBeats,
+          endBeat,
+          endTimeSec,
+          judged: false,
+          result: null,
+          holding: false,
+          holdFinished: false,
+          nextTickBeat: beat + 0.5,
+        });
+        lastEndByLane[lane] = endTimeSec;
+
+        // Add symmetrical chords (雙押) on strong bar downbeats in Sections B..D (and 5K section A bar 3)
+        const allowChord =
+          isDownbeat &&
+          holdBeats === 0 &&
+          ((lanes === 5 && (s >= 1 || item.b >= 8)) || (lanes === 3 && s >= 1 && item.b % 8 === 0));
+
+        if (allowChord) {
+          let mirror = lanes - 1 - lane;
+          if (mirror === lane) mirror = (s + Math.floor(item.b / 4)) % 2 === 0 ? 0 : lanes - 1;
+          if (mirror !== lane && timeSec >= lastEndByLane[mirror] + minGapSec) {
+            notes.push({
+              id: idCounter++,
+              lane: mirror,
+              type: "tap",
+              beat,
+              timeSec,
+              holdBeats: 0,
+              endBeat: beat,
+              endTimeSec: timeSec,
+              judged: false,
+              result: null,
+              holding: false,
+              holdFinished: false,
+              nextTickBeat: beat + 0.5,
+            });
+            lastEndByLane[mirror] = timeSec;
+          }
+        }
+      }
     }
   }
 
-  notes.sort((a, b) => a.timeSec - b.timeSec);
+  notes.sort((a, b) => a.timeSec - b.timeSec || a.lane - b.lane);
   const totalBeats = countInBeats + track.totalBars * 4;
   const durationSec = totalBeats * secPerBeat;
-  return { notes, secPerBeat, countInBeats, totalBeats, durationSec };
+  return { notes, laneCount: lanes, secPerBeat, countInBeats, totalBeats, durationSec };
 }

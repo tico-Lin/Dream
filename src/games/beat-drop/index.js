@@ -1,13 +1,13 @@
 /**
- * Dream 2.0 — BEAT DROP Cartridge (Flagship Single-Tap Rhythm Arcade)
+ * Dream 2.0 — BEAT DROP Cartridge (1K / 3K / 5K Multi-Lane Rhythm Arcade)
  * 3-second zero-text visual onboarding, lookahead Web Audio multi-track groove,
- * dynamic 4-stem combo layering, and 60fps Canvas2D rendering.
+ * dynamic 4-stem combo layering, independent multi-finger touch & ergonomic keyboard,
+ * and 60fps zero-GC Canvas2D rendering.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { InputRouter } from "../../core/input-router.js";
 import { recordGameResult, loadState } from "../../core/storage.js";
-import { BEAT_DROP_TRACKS } from "./tracks.js";
+import { BEAT_DROP_TRACKS, VALID_LANE_COUNTS, getTrackRecordKey, normalizeLaneCount } from "./tracks.js";
 import { BeatDropEngine } from "./engine.js";
 
 const APPROACH_SEC = 1.45; // Note travel time from top to hit ring
@@ -15,6 +15,51 @@ const LOOKAHEAD_SEC = 0.14; // Audio scheduler lookahead window
 const DEFAULT_MIX = Object.freeze({ kick: 1, snare: 1, hat: 1, chord: 1, bass: 1, lead: 1 });
 const PREVIEW_COOLDOWN_MS = 140;
 const HEX_RGB_CACHE = Object.create(null);
+
+const KEY_TO_LANE = Object.freeze({
+  1: Object.freeze({
+    Space: 0,
+    Enter: 0,
+    KeyD: 0,
+    KeyF: 0,
+    KeyJ: 0,
+    KeyK: 0,
+    ArrowDown: 0,
+    ArrowUp: 0,
+  }),
+  3: Object.freeze({
+    KeyD: 0,
+    KeyF: 0,
+    ArrowLeft: 0,
+    Space: 1,
+    ArrowDown: 1,
+    KeyJ: 2,
+    KeyK: 2,
+    ArrowRight: 2,
+  }),
+  5: Object.freeze({
+    KeyD: 0,
+    KeyF: 1,
+    Space: 2,
+    KeyJ: 3,
+    KeyK: 4,
+  }),
+});
+
+const LANE_KEY_LABELS = Object.freeze({
+  1: Object.freeze([""]),
+  3: Object.freeze(["D", "SPACE", "K"]),
+  5: Object.freeze(["D", "F", "SPACE", "J", "K"]),
+});
+
+const LANE_COLORS_3K = Object.freeze(["#38bdf8", "#00f5d4", "#ff6b9d"]);
+const LANE_COLORS_5K = Object.freeze(["#38bdf8", "#a78bfa", "#ffd166", "#00f5d4", "#ff6b9d"]);
+
+const LANE_SUBTITLES = Object.freeze({
+  1: "光球落進底部光環時點擊螢幕或按空白鍵，長條音符按住不放。",
+  3: "點擊左・中・右三區或按 D · Space · K，長條音符按住不放。",
+  5: "五軌支援多指分區觸控，桌機按 D · F · Space · J · K。",
+});
 
 export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -51,10 +96,11 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   container.appendChild(overlay);
 
   const feel = new FeelKit(160, 24);
-  const engine = new BeatDropEngine(BEAT_DROP_TRACKS[0].id);
+  let selectedTrackId = BEAT_DROP_TRACKS[0].id;
+  let selectedLanes = 1;
+  const engine = new BeatDropEngine(selectedTrackId, selectedLanes);
 
   let state = "ready"; // ready | playing | results
-  let selectedTrackId = BEAT_DROP_TRACKS[0].id;
   let rafId = 0;
   let lastFrameMs = 0;
   let audioStartTime = 0;
@@ -68,7 +114,17 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let pausedAtAudioTime = 0;
   let resumeGuardUntilMs = 0;
   let lastPreviewMs = 0;
+
+  // Zero-GC preallocated multi-lane layout & per-lane visual/input buffers
   const hitPt = { x: 180, y: 499.2, radius: 34.2 };
+  const layout = { left: 90, totalW: 180, laneW: 180, hitY: 499.2, radius: 34.2, lanes: 1 };
+  const laneXs = new Float64Array(5);
+  const laneFlash = new Float32Array(5);
+  const laneHoldGlow = new Float32Array(5);
+  const lanePressCount = new Uint8Array(5);
+  const pointerLaneMap = new Map();
+  const keyLaneMap = new Map();
+
   let bgGrad = null;
   let bgGradComfort = null;
   let bgGradH = 0;
@@ -77,6 +133,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let auraGradComfort = null;
   let auraGradW = 0;
   let auraGradH = 0;
+  let lastHudScore = -1;
+  let lastHudStem = -1;
 
   const scoreEl = hud.querySelector("#bdScore");
   const stemEls = Array.from(hud.querySelectorAll("#bdStems span"));
@@ -93,17 +151,65 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function getHitPoint() {
+  function computeLayout() {
+    const lanes = engine.laneCount;
+    let totalW;
+    if (lanes === 1) {
+      totalW = Math.min(180, width * 0.42);
+    } else if (lanes === 3) {
+      totalW = Math.min(348, Math.max(264, width - 24));
+    } else {
+      // 5K: guarantee >= 60px per lane on 360px mobile portrait (344 / 5 = 68.8px)
+      totalW = Math.min(460, Math.max(300, width - 16));
+    }
+    const left = (width - totalW) * 0.5;
+    const laneW = totalW / lanes;
+    const hitY = height * 0.78;
+    const radius =
+      lanes === 1
+        ? Math.max(30, Math.min(44, width * 0.095))
+        : Math.max(21, Math.min(36, laneW * 0.36));
+
+    layout.left = left;
+    layout.totalW = totalW;
+    layout.laneW = laneW;
+    layout.hitY = hitY;
+    layout.radius = radius;
+    layout.lanes = lanes;
+
+    for (let l = 0; l < lanes; l++) {
+      laneXs[l] = left + (l + 0.5) * laneW;
+    }
+
     hitPt.x = width * 0.5;
-    hitPt.y = height * 0.78;
-    hitPt.radius = Math.max(30, Math.min(44, width * 0.095));
-    return hitPt;
+    hitPt.y = hitY;
+    hitPt.radius = radius;
+    return layout;
   }
 
-  function renderReadyOverlay(focusTrackId = null) {
+  function getLaneColor(lane, track) {
+    if (engine.laneCount === 1) return track.accent;
+    if (engine.laneCount === 3) return LANE_COLORS_3K[lane] || track.accent;
+    return LANE_COLORS_5K[lane] || track.accent;
+  }
+
+  function clearActiveInputs() {
+    pointerLaneMap.clear();
+    keyLaneMap.clear();
+    lanePressCount.fill(0);
+  }
+
+  function renderReadyOverlay(focusSelector = null) {
     const saved = loadState().records["beat-drop"]?.tracks || {};
+    const laneBtns = VALID_LANE_COUNTS.map((n) => {
+      const active = n === selectedLanes ? "selected" : "";
+      const tag = n === 1 ? "1 軌" : n === 3 ? "3 軌" : "5 軌";
+      return `<button class="bd-lane-btn ${active}" type="button" aria-pressed="${n === selectedLanes ? "true" : "false"}" data-ui-control="1" data-lanes="${n}">${tag}</button>`;
+    }).join("");
+
     const trackCards = BEAT_DROP_TRACKS.map((t) => {
-      const rec = saved[t.id];
+      const recKey = getTrackRecordKey(t.id, selectedLanes);
+      const rec = saved[recKey];
       const active = t.id === selectedTrackId ? "selected" : "";
       const filledStars = Math.max(0, Math.min(3, Math.round(t.stars || 1)));
       const stars = "★".repeat(filledStars) + "☆".repeat(3 - filledStars);
@@ -122,13 +228,26 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     overlay.classList.remove("hidden");
     overlay.innerHTML = `
       <div class="bd-card" data-ui-control="1">
-        <div class="bd-badge">DREAM 2.0 · 單鍵街機節奏</div>
+        <div class="bd-badge">DREAM 2.0 · ${selectedLanes} 軌街機節奏</div>
         <h2 class="bd-title">節拍重擊</h2>
-        <p class="bd-subtitle">光球落進底部光環時點擊螢幕或按空白鍵，長條音符按住不放。</p>
+        <p class="bd-subtitle">${LANE_SUBTITLES[selectedLanes]}</p>
+        <div class="bd-lane-switch" role="group" aria-label="軌道數選擇">${laneBtns}</div>
         <div class="bd-track-list">${trackCards}</div>
         <button class="primary-cta" type="button" data-ui-control="1" id="bdStartBtn">開始打拍子</button>
       </div>
     `;
+
+    overlay.querySelectorAll("[data-lanes]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const viaKeyboard = e.detail === 0;
+        if (!viaKeyboard) btn.blur();
+        audio.unlock();
+        audio.playUiClick(780);
+        selectedLanes = normalizeLaneCount(btn.dataset.lanes);
+        engine.loadTrack(selectedTrackId, selectedLanes);
+        renderReadyOverlay(viaKeyboard ? `[data-lanes="${selectedLanes}"]` : null);
+      });
+    });
 
     overlay.querySelectorAll("[data-track]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -137,7 +256,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         audio.unlock();
         audio.playUiClick(720);
         selectedTrackId = btn.dataset.track;
-        engine.loadTrack(selectedTrackId);
+        engine.loadTrack(selectedTrackId, selectedLanes);
         const nowMs = performance.now();
         const previewChord = engine.track.chords && engine.track.chords[0];
         if (audio.ctx && previewChord && previewChord.length > 0 && nowMs - lastPreviewMs >= PREVIEW_COOLDOWN_MS) {
@@ -147,17 +266,17 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           const previewGain = (comfort ? 0.11 : 0.16) * (mix.chord ?? 1);
           audio.playChord(audio.currentTime + 0.01, previewChord, 0.28, previewGain);
         }
-        renderReadyOverlay(viaKeyboard ? selectedTrackId : null);
+        renderReadyOverlay(viaKeyboard ? `[data-track="${selectedTrackId}"]` : null);
       });
     });
 
     const startBtn = overlay.querySelector("#bdStartBtn");
     startBtn.addEventListener("click", (e) => {
       if (e.detail > 0) startBtn.blur();
-      startTrack(selectedTrackId);
+      startTrack(selectedTrackId, selectedLanes);
     });
-    if (focusTrackId) {
-      const activeTrackBtn = overlay.querySelector(`[data-track="${focusTrackId}"]`);
+    if (focusSelector) {
+      const activeTrackBtn = overlay.querySelector(focusSelector);
       if (activeTrackBtn && typeof activeTrackBtn.focus === "function") {
         activeTrackBtn.focus({ preventScroll: true });
       }
@@ -170,7 +289,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
-        <h2 class="bd-title">${engine.track.title}</h2>
+        <h2 class="bd-title">${engine.track.title} · ${summary.laneCount}K</h2>
         <div class="bd-big-score">${summary.score.toLocaleString()}</div>
         <div class="bd-stats-grid">
           <div><span>準確率</span><strong>${summary.accuracy}%</strong></div>
@@ -189,7 +308,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const changeTrackBtn = overlay.querySelector("#bdChangeTrack");
     playAgainBtn.addEventListener("click", (e) => {
       if (e.detail > 0) playAgainBtn.blur();
-      startTrack(selectedTrackId);
+      startTrack(selectedTrackId, selectedLanes);
     });
     changeTrackBtn.addEventListener("click", (e) => {
       if (e.detail > 0) changeTrackBtn.blur();
@@ -206,7 +325,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     overlay.classList.remove("hidden");
     overlay.innerHTML = `
       <div class="bd-card" data-ui-control="1">
-        <div class="bd-badge">BEAT DROP · 已暫停</div>
+        <div class="bd-badge">BEAT DROP · ${engine.laneCount} 軌 · 已暫停</div>
         <h2 class="bd-title">${engine.track.title}</h2>
         <div class="bd-actions">
           <button class="primary-cta" data-ui-control="1" id="bdResumeBtn" type="button">▶ 繼續打拍子</button>
@@ -225,7 +344,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     pauseRestartBtn.addEventListener("click", (e) => {
       if (e.detail > 0) pauseRestartBtn.blur();
       audio.playUiClick(660);
-      startTrack(selectedTrackId);
+      startTrack(selectedTrackId, selectedLanes);
     });
     pauseExitBtn.addEventListener("click", (e) => {
       if (e.detail > 0) pauseExitBtn.blur();
@@ -241,6 +360,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     if (engine.paused === target) return engine.paused;
 
     if (target) {
+      clearActiveInputs();
       engine.setPaused(true);
       pausedAtAudioTime = audio.currentTime;
       renderPauseOverlay();
@@ -257,20 +377,24 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     return engine.paused;
   }
 
-  function startTrack(trackId) {
+  function startTrack(trackId, laneCount = selectedLanes) {
     audio.unlock();
     selectedTrackId = trackId;
-    engine.loadTrack(trackId);
+    selectedLanes = normalizeLaneCount(laneCount);
+    clearActiveInputs();
+    engine.loadTrack(trackId, selectedLanes);
     feel.reset();
     nextStepIndex = 0;
     hitFlash = 0;
     holdGlow = 0;
+    laneFlash.fill(0);
+    laneHoldGlow.fill(0);
     pausedAtAudioTime = 0;
     resumeGuardUntilMs = 0;
     state = "playing";
     overlay.classList.add("hidden");
     audioStartTime = audio.currentTime + 0.08;
-    updateHud();
+    updateHud(true);
   }
 
   function getSongTimeSec() {
@@ -301,14 +425,12 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       const stem = engine.stemLevel;
 
       if (isCountIn) {
-        // Crisp 4-beat count-in kick + hi-hat so player immediately locks into the BPM
         if (stepInBar % 4 === 0) {
           audio.playKick(stepTime, 0.72 * mix.kick * gainScale);
           audio.playHat(stepTime, false, 0.35 * mix.hat * gainScale);
           feel.triggerBassPump(0.45, comfort);
         }
       } else {
-        // Tier 1 (always): Punchy Drums + Warm Chords
         if (track.kick[stepInBar]) {
           audio.playKick(stepTime, (stem >= 4 ? 0.92 : 0.82) * mix.kick * gainScale);
           feel.triggerBassPump(stem >= 4 ? 0.85 : 0.55, comfort);
@@ -324,7 +446,6 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           audio.playChord(stepTime, chord, stepDur * 7.5, (stepInBar === 0 ? 0.16 : 0.1) * mix.chord * gainScale);
         }
 
-        // Tier 2 (combo >= 6): Driving Synth Bassline
         if (stem >= 2) {
           const bassMidi = track.bassBars[progBar][stepInBar];
           if (bassMidi > 0) {
@@ -332,7 +453,6 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
           }
         }
 
-        // Tier 3 (combo >= 16): Catchy FM Synth Lead Hook
         if (stem >= 3) {
           const leadMidi = track.leadBars[progBar][stepInBar];
           if (leadMidi > 0) {
@@ -345,61 +465,136 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     }
   }
 
-  function updateHud() {
-    scoreEl.textContent = engine.score.toLocaleString();
+  function updateHud(force = false) {
+    const score = engine.score;
     const stem = engine.stemLevel;
-    for (let i = 0; i < stemEls.length; i++) {
-      stemEls[i].classList.toggle("on", i + 1 <= stem);
+    if (force || score !== lastHudScore) {
+      lastHudScore = score;
+      scoreEl.textContent = score.toLocaleString();
+    }
+    if (force || stem !== lastHudStem) {
+      lastHudStem = stem;
+      for (let i = 0; i < stemEls.length; i++) {
+        stemEls[i].classList.toggle("on", i + 1 <= stem);
+      }
     }
   }
 
-  function handlePress() {
+  function handlePress(ev) {
     if (state !== "playing" || engine.paused || performance.now() < resumeGuardUntilMs) return;
+    const lane = ev && typeof ev.lane === "number" ? ev.lane : 0;
     const t = getSongTimeSec();
-    const comfort = getSettings().comfortMode;
-    const hit = getHitPoint();
-    const res = engine.press(t);
+    const comfort = Boolean(getSettings().comfortMode);
+    computeLayout();
+    const lx = laneXs[lane];
+    const ly = layout.hitY;
+    const res = engine.press(t, lane);
 
     if (res.hit) {
-      const accent = engine.track.accent;
+      const laneColor = getLaneColor(lane, engine.track);
       const color =
-        res.grade === "PERFECT" ? accent : res.grade === "GREAT" ? "#ffd166" : "#a8dadc";
+        res.grade === "PERFECT" ? laneColor : res.grade === "GREAT" ? "#ffd166" : "#a8dadc";
       audio.playHitFeedback(res.grade, res.combo, engine.track.rootMidi);
       feel.kickRingSpring(res.grade === "PERFECT" ? 5.2 : 3.4, comfort);
       feel.addShake(res.grade === "PERFECT" ? 0.36 : 0.18, comfort);
-      feel.spawnBurst(hit.x, hit.y, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5, comfort);
-      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.6, color, 0.32, 5, comfort);
+      feel.spawnBurst(lx, ly, res.grade === "PERFECT" ? 18 : 10, color, 110, 340, 5, comfort);
+      feel.spawnRing(lx, ly, layout.radius, layout.radius * 2.5, color, 0.32, 5, comfort);
       feel.vibrate(res.grade === "PERFECT" ? 14 : 8, comfort);
       hitFlash = comfort ? 0.45 : 1.0;
+      laneFlash[lane] = comfort ? 0.45 : 1.0;
       updateHud();
     } else {
-      // Gentle tap pulse so the screen still feels responsive even between notes
       feel.kickRingSpring(1.8, comfort);
       hitFlash = comfort ? 0.2 : 0.35;
+      laneFlash[lane] = comfort ? 0.2 : 0.42;
     }
   }
 
   function handleRelease(ev) {
     if (state !== "playing" || engine.paused) return;
     if (ev && ev.activeCount > 0) return;
+    const lane = ev && typeof ev.lane === "number" ? ev.lane : 0;
     const t = getSongTimeSec();
-    const comfort = getSettings().comfortMode;
-    const hit = getHitPoint();
-    const res = engine.release(t);
+    const comfort = Boolean(getSettings().comfortMode);
+    computeLayout();
+    const lx = laneXs[lane];
+    const ly = layout.hitY;
+    const res = engine.release(t, lane);
     if (res.released && res.cleared) {
+      const laneColor = getLaneColor(lane, engine.track);
       audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
-      feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
-      feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5, comfort);
+      feel.spawnBurst(lx, ly, 20, laneColor, 120, 360, 5, comfort);
+      feel.spawnRing(lx, ly, layout.radius, layout.radius * 2.7, laneColor, 0.34, 5, comfort);
       feel.addShake(0.32, comfort);
       updateHud();
     }
   }
 
-  const input = new InputRouter(container, {
-    onPress: handlePress,
-    onRelease: handleRelease,
-  });
-  input.attach();
+  function resolvePointerLane(clientX) {
+    computeLayout();
+    if (layout.lanes === 1) return 0;
+    const rect = container.getBoundingClientRect();
+    const localX = clientX - (rect.left || 0);
+    const raw = Math.floor((localX - layout.left) / layout.laneW);
+    return Math.max(0, Math.min(layout.lanes - 1, raw));
+  }
+
+  function onPointerDown(e) {
+    if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (state !== "playing" || engine.paused) return;
+    if (e.cancelable) e.preventDefault();
+    const pid = e.pointerId ?? 0;
+    if (pointerLaneMap.has(pid)) return;
+    const lane = resolvePointerLane(e.clientX ?? width * 0.5);
+    pointerLaneMap.set(pid, lane);
+    lanePressCount[lane] += 1;
+    handlePress({ source: e.pointerType || "pointer", lane, activeCount: lanePressCount[lane] });
+  }
+
+  function onPointerUp(e) {
+    const pid = e.pointerId ?? 0;
+    if (!pointerLaneMap.has(pid)) return;
+    const lane = pointerLaneMap.get(pid);
+    pointerLaneMap.delete(pid);
+    if (lanePressCount[lane] > 0) lanePressCount[lane] -= 1;
+    handleRelease({ source: e.pointerType || "pointer", lane, activeCount: lanePressCount[lane] });
+  }
+
+  function onPlayKeyDown(e) {
+    if (state !== "playing" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
+
+    if (!e.repeat && (e.code === "Escape" || e.code === "KeyP")) {
+      e.preventDefault();
+      setPaused(!engine.paused);
+      return;
+    }
+
+    if (engine.paused) return;
+    const map = KEY_TO_LANE[engine.laneCount] || KEY_TO_LANE[1];
+    if (!Object.prototype.hasOwnProperty.call(map, e.code)) return;
+    if (e.repeat) {
+      e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    if (keyLaneMap.has(e.code)) return;
+    const lane = map[e.code];
+    keyLaneMap.set(e.code, lane);
+    lanePressCount[lane] += 1;
+    handlePress({ source: "keyboard", code: e.code, lane, activeCount: lanePressCount[lane] });
+  }
+
+  function onPlayKeyUp(e) {
+    if (!keyLaneMap.has(e.code)) return;
+    const lane = keyLaneMap.get(e.code);
+    keyLaneMap.delete(e.code);
+    if (lanePressCount[lane] > 0) lanePressCount[lane] -= 1;
+    handleRelease({ source: "keyboard", code: e.code, lane, activeCount: lanePressCount[lane] });
+  }
 
   backBtn.addEventListener("click", (e) => {
     if (e.detail > 0) backBtn.blur();
@@ -411,16 +606,19 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     if (state === "playing" || state === "results") {
-      startTrack(selectedTrackId);
+      startTrack(selectedTrackId, selectedLanes);
     }
   });
 
   function drawScene(songTime) {
-    const comfort = getSettings().comfortMode;
+    const comfort = Boolean(getSettings().comfortMode);
     const track = engine.track;
-    const hit = getHitPoint();
+    computeLayout();
+    const lanes = layout.lanes;
+    const laneLeft = layout.left;
+    const laneRight = layout.left + layout.totalW;
     const laneTop = 76;
-    const travelPx = hit.y - laneTop;
+    const travelPx = layout.hitY - laneTop;
     const pxPerSec = travelPx / APPROACH_SEC;
 
     ctx.save();
@@ -445,7 +643,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       auraGradH !== height
     ) {
       const baseAuraR = Math.max(width, height) * 0.55;
-      auraGrad = ctx.createRadialGradient(hit.x, hit.y, 12, hit.x, hit.y, baseAuraR);
+      auraGrad = ctx.createRadialGradient(hitPt.x, hitPt.y, 12, hitPt.x, hitPt.y, baseAuraR);
       auraGrad.addColorStop(0, hexAlpha(track.accent, comfort ? 0.14 : 0.28));
       auraGrad.addColorStop(0.55, hexAlpha(track.secondary, comfort ? 0.05 : 0.1));
       auraGrad.addColorStop(1, "rgba(0,0,0,0)");
@@ -460,26 +658,46 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
 
-    // 2. Central luminous runway
-    const laneW = Math.min(180, width * 0.42);
+    // 2. Luminous multi-lane runway & active press beams
     ctx.fillStyle = "rgba(255,255,255,0.035)";
-    ctx.fillRect(hit.x - laneW * 0.5, 0, laneW, height);
+    ctx.fillRect(laneLeft, 0, layout.totalW, height);
 
+    for (let l = 0; l < lanes; l++) {
+      const glow = Math.max(laneFlash[l], lanePressCount[l] > 0 ? (comfort ? 0.22 : 0.4) : 0);
+      if (glow > 0.01) {
+        const lCol = getLaneColor(l, track);
+        ctx.fillStyle = hexAlpha(lCol, glow * (comfort ? 0.12 : 0.22));
+        ctx.fillRect(laneLeft + l * layout.laneW, 0, layout.laneW, height);
+      }
+    }
+
+    // Outer borders
     ctx.strokeStyle = hexAlpha(track.accent, 0.25);
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(hit.x - laneW * 0.5, 0);
-    ctx.lineTo(hit.x - laneW * 0.5, height);
-    ctx.moveTo(hit.x + laneW * 0.5, 0);
-    ctx.lineTo(hit.x + laneW * 0.5, height);
+    ctx.moveTo(laneLeft, 0);
+    ctx.lineTo(laneLeft, height);
+    ctx.moveTo(laneRight, 0);
+    ctx.lineTo(laneRight, height);
     ctx.stroke();
+
+    // Internal lane dividers for 3K / 5K
+    if (lanes > 1) {
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let l = 1; l < lanes; l++) {
+        const dx = laneLeft + l * layout.laneW;
+        ctx.moveTo(dx, 0);
+        ctx.lineTo(dx, height);
+      }
+      ctx.stroke();
+    }
 
     // 3. Beat grid lines scrolling smoothly (strong bar downbeat b % 4 === 0 vs weak beats)
     if (state === "playing") {
       const startBeat = Math.max(0, Math.floor((songTime - 0.2) / engine.secPerBeat));
       const endBeat = Math.ceil((songTime + APPROACH_SEC) / engine.secPerBeat);
-      const laneLeft = hit.x - laneW * 0.5;
-      const laneRight = hit.x + laneW * 0.5;
 
       ctx.strokeStyle = "rgba(255,255,255,0.075)";
       ctx.lineWidth = 1;
@@ -487,7 +705,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       for (let b = startBeat; b <= endBeat; b++) {
         if (b % 4 === 0) continue;
         const dt = b * engine.secPerBeat - songTime;
-        const y = hit.y - dt * pxPerSec;
+        const y = layout.hitY - dt * pxPerSec;
         if (y < 0 || y > height) continue;
         ctx.moveTo(laneLeft, y);
         ctx.lineTo(laneRight, y);
@@ -500,7 +718,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       for (let b = startBeat; b <= endBeat; b++) {
         if (b % 4 !== 0) continue;
         const dt = b * engine.secPerBeat - songTime;
-        const y = hit.y - dt * pxPerSec;
+        const y = layout.hitY - dt * pxPerSec;
         if (y < 0 || y > height) continue;
         ctx.moveTo(laneLeft, y);
         ctx.lineTo(laneRight, y);
@@ -508,22 +726,46 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       ctx.stroke();
     }
 
-    // 4. Target Hit Ring (thumb zone)
-    const targetR = hit.radius * feel.ringScale;
-    ctx.save();
-    ctx.strokeStyle = hexAlpha(track.accent, 0.55 + hitFlash * 0.45);
-    ctx.lineWidth = 4 + hitFlash * 3;
-    ctx.beginPath();
-    ctx.arc(hit.x, hit.y, targetR, 0, Math.PI * 2);
-    ctx.stroke();
+    // 4. Target Hit Rings (per lane) + horizontal judge line in multi-lane
+    if (lanes > 1) {
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(laneLeft, layout.hitY);
+      ctx.lineTo(laneRight, layout.hitY);
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = hexAlpha(track.accent, 0.12 + hitFlash * 0.28 + holdGlow * 0.25);
-    ctx.beginPath();
-    ctx.arc(hit.x, hit.y, targetR * 0.82, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const keyLabels = LANE_KEY_LABELS[lanes] || LANE_KEY_LABELS[1];
+    for (let l = 0; l < lanes; l++) {
+      const lx = laneXs[l];
+      const lCol = getLaneColor(l, track);
+      const lFlash = laneFlash[l];
+      const lHold = laneHoldGlow[l];
+      const lScale = 1 + (feel.ringScale - 1) * (lanes === 1 ? 1 : 0.45) + lFlash * 0.12;
+      const targetR = layout.radius * lScale;
 
-    // 5. 3-second zero-text count-in pulse (Bar 0)
+      ctx.strokeStyle = hexAlpha(lCol, 0.55 + lFlash * 0.45);
+      ctx.lineWidth = (lanes === 1 ? 4 : 3) + lFlash * 2.5;
+      ctx.beginPath();
+      ctx.arc(lx, layout.hitY, targetR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = hexAlpha(lCol, 0.12 + lFlash * 0.28 + lHold * 0.25);
+      ctx.beginPath();
+      ctx.arc(lx, layout.hitY, targetR * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (lanes > 1 && keyLabels[l]) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(255,255,255,0.58)";
+        ctx.font = lanes === 5 ? "700 10px system-ui, -apple-system, sans-serif" : "700 11px system-ui, -apple-system, sans-serif";
+        ctx.fillText(keyLabels[l], lx, layout.hitY + layout.radius + 18);
+      }
+    }
+
+    // 5. 3-second count-in pulse (Bar 0)
     if (state === "playing" && songTime < engine.countInBeats * engine.secPerBeat) {
       const beatsLeft = Math.max(1, Math.ceil(engine.countInBeats - songTime / engine.secPerBeat));
       ctx.save();
@@ -531,16 +773,17 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#ffffff";
       ctx.font = "800 44px system-ui, -apple-system, sans-serif";
-      ctx.fillText(String(beatsLeft), hit.x, hit.y - 120);
+      ctx.fillText(String(beatsLeft), hitPt.x, layout.hitY - 120);
       ctx.fillStyle = hexAlpha(track.accent, 0.92);
       ctx.font = "600 15px system-ui, -apple-system, sans-serif";
-      ctx.fillText("跟著光環點一下！", hit.x, hit.y + targetR + 34);
+      ctx.fillText(lanes === 1 ? "跟著光環點一下！" : `準備迎接 ${lanes} 軌節拍！`, hitPt.x, layout.hitY + layout.radius + 42);
       ctx.restore();
     }
 
-    // 6. Notes (Tap Orbs + Hold Ribbons)
+    // 6. Notes (Tap Orbs + Hold Ribbons per lane)
     if (state === "playing") {
       const notes = engine.notes;
+      const noteR = layout.radius * 0.64;
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
         if (n.judged && !n.holding) continue;
@@ -549,40 +792,40 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         if (dtStart > APPROACH_SEC + 0.1) break;
         if (dtEnd < -0.22) continue;
 
-        const yHead = n.holding ? hit.y : hit.y - dtStart * pxPerSec;
-        const noteR = hit.radius * 0.62;
+        const nx = laneXs[n.lane] ?? hitPt.x;
+        const nCol = getLaneColor(n.lane, track);
+        const yHead = n.holding ? layout.hitY : layout.hitY - dtStart * pxPerSec;
 
         if (n.type === "hold") {
-          const yTail = hit.y - dtEnd * pxPerSec;
+          const yTail = layout.hitY - dtEnd * pxPerSec;
           const ribbonW = noteR * 1.1;
           const topY = Math.min(yHead, yTail);
           const botY = Math.max(yHead, yTail);
           const ribbonH = Math.max(12, botY - topY);
-          ctx.fillStyle = track.accent;
+          ctx.fillStyle = nCol;
           ctx.beginPath();
-          ctx.roundRect(hit.x - ribbonW * 0.5, topY, ribbonW, ribbonH, ribbonW * 0.5);
+          ctx.roundRect(nx - ribbonW * 0.5, topY, ribbonW, ribbonH, ribbonW * 0.5);
           ctx.fill();
           ctx.fillStyle = track.secondary;
           ctx.beginPath();
-          ctx.roundRect(hit.x - ribbonW * 0.28, topY + 2, ribbonW * 0.56, Math.max(8, ribbonH - 4), ribbonW * 0.28);
+          ctx.roundRect(nx - ribbonW * 0.28, topY + 2, ribbonW * 0.56, Math.max(8, ribbonH - 4), ribbonW * 0.28);
           ctx.fill();
 
-          // Tail cap
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
-          ctx.arc(hit.x, yTail, noteR * 0.45, 0, Math.PI * 2);
+          ctx.arc(nx, yTail, noteR * 0.45, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Head orb
-        ctx.fillStyle = n.type === "hold" ? track.secondary : track.accent;
+        ctx.fillStyle = n.type === "hold" ? track.secondary : nCol;
         ctx.beginPath();
-        ctx.arc(hit.x, yHead, noteR, 0, Math.PI * 2);
+        ctx.arc(nx, yHead, noteR, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = "rgba(255,255,255,0.88)";
         ctx.beginPath();
-        ctx.arc(hit.x, yHead, noteR * 0.44, 0, Math.PI * 2);
+        ctx.arc(nx, yHead, noteR * 0.44, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -598,10 +841,10 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         ctx.textBaseline = "middle";
         ctx.fillStyle = hexAlpha("#ffffff", 0.95);
         ctx.font = "900 54px system-ui, -apple-system, sans-serif";
-        ctx.fillText(String(engine.combo), hit.x, height * 0.34);
+        ctx.fillText(String(engine.combo), hitPt.x, height * 0.34);
         ctx.fillStyle = hexAlpha(track.accent, 0.9);
         ctx.font = "700 13px system-ui, -apple-system, sans-serif";
-        ctx.fillText(`COMBO · ${engine.multiplier}x`, hit.x, height * 0.34 + 36);
+        ctx.fillText(`COMBO · ${engine.multiplier}x`, hitPt.x, height * 0.34 + 36);
         ctx.restore();
       }
 
@@ -621,11 +864,11 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         ctx.textAlign = "center";
         ctx.fillStyle = fbColor;
         ctx.font = "800 22px system-ui, -apple-system, sans-serif";
-        ctx.fillText(fb.label, hit.x, hit.y - targetR - 28 - age * 18);
+        ctx.fillText(fb.label, hitPt.x, layout.hitY - layout.radius - 28 - age * 18);
         if (fb.hint) {
           ctx.font = "600 12px system-ui, -apple-system, sans-serif";
           ctx.fillStyle = "rgba(255,255,255,0.75)";
-          ctx.fillText(fb.hint, hit.x, hit.y - targetR - 8 - age * 18);
+          ctx.fillText(fb.hint, hitPt.x, layout.hitY - layout.radius - 8 - age * 18);
         }
         ctx.restore();
       }
@@ -648,28 +891,38 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     const comfort = Boolean(getSettings().comfortMode);
     hitFlash = Math.max(0, hitFlash - dt * 5.2);
     holdGlow = engine.activeHold ? Math.min(1, holdGlow + dt * 8) : Math.max(0, holdGlow - dt * 6);
+    for (let l = 0; l < engine.laneCount; l++) {
+      laneFlash[l] = Math.max(0, laneFlash[l] - dt * 5.2);
+      laneHoldGlow[l] = engine.activeHolds[l]
+        ? Math.min(1, laneHoldGlow[l] + dt * 8)
+        : Math.max(0, laneHoldGlow[l] - dt * 6);
+    }
     feel.step(dt, comfort);
 
     const songTime = getSongTimeSec();
     if (state === "playing" && !engine.paused) {
       scheduleMusic();
       const events = engine.update(songTime);
-      const hit = getHitPoint();
+      computeLayout();
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
+        const lx = laneXs[ev.lane ?? 0] ?? hitPt.x;
+        const ly = layout.hitY;
+        const lCol = getLaneColor(ev.lane ?? 0, engine.track);
         if (ev.type === "miss") {
           audio.playHitFeedback("MISS", 0, engine.track.rootMidi);
           feel.addShake(0.25, comfort);
           updateHud();
         } else if (ev.type === "hold-tick") {
-          feel.spawnBurst(hit.x, hit.y, 4, engine.track.secondary, 60, 180, 3.5, comfort);
+          feel.spawnBurst(lx, ly, 4, lCol, 60, 180, 3.5, comfort);
           updateHud();
         } else if (ev.type === "hold-clear") {
           audio.playHitFeedback("PERFECT", engine.combo, engine.track.rootMidi);
-          feel.spawnBurst(hit.x, hit.y, 20, engine.track.secondary, 120, 360, 5, comfort);
-          feel.spawnRing(hit.x, hit.y, hit.radius, hit.radius * 2.8, engine.track.secondary, 0.34, 5, comfort);
+          feel.spawnBurst(lx, ly, 20, lCol, 120, 360, 5, comfort);
+          feel.spawnRing(lx, ly, layout.radius, layout.radius * 2.7, lCol, 0.34, 5, comfort);
           updateHud();
         } else if (ev.type === "finish") {
+          clearActiveInputs();
           state = "results";
           const summary = engine.getSummary();
           const saved = recordGameResult("beat-drop", summary);
@@ -696,37 +949,39 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   function onWindowBlur() {
     if (state === "playing" && !engine.paused) {
       setPaused(true);
-    }
-  }
-
-  function onPauseKeyDown(e) {
-    if (state !== "playing" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
-    if (e.code === "Escape" || e.code === "KeyP") {
-      e.preventDefault();
-      setPaused(!engine.paused);
+    } else {
+      clearActiveInputs();
     }
   }
 
   resize();
+  container.addEventListener("pointerdown", onPointerDown, { passive: false });
+  container.addEventListener("lostpointercapture", onPointerUp);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
   window.addEventListener("resize", resize);
   window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
-  window.addEventListener("keydown", onPauseKeyDown);
+  window.addEventListener("keydown", onPlayKeyDown);
+  window.addEventListener("keyup", onPlayKeyUp);
   renderReadyOverlay();
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
     destroyed = true;
     cancelAnimationFrame(rafId);
+    container.removeEventListener("pointerdown", onPointerDown);
+    container.removeEventListener("lostpointercapture", onPointerUp);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
     window.removeEventListener("resize", resize);
     window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
-    window.removeEventListener("keydown", onPauseKeyDown);
+    window.removeEventListener("keydown", onPlayKeyDown);
+    window.removeEventListener("keyup", onPlayKeyUp);
+    clearActiveInputs();
     bgGrad = null;
     auraGrad = null;
-    input.destroy();
     container.innerHTML = "";
   };
 }

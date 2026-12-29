@@ -9,11 +9,11 @@
 - **跨裝置免登入進度轉移**：內建 `DRM2-...` 存檔碼匯出／匯入，手機與電腦隨時無縫接關。
 - **原版封存館**：v1.60 原版 `HERESY-132` 已獨立封存於 `archive/heresy-132-v1` 分支，並於大廳底部「實驗室 · 經典封存館」提供隔離執行入口（`legacy/heresy-132/index.html`）。
 
-## 館內遊戲陣容（全齡六大象限對稱集結）
-- **《節拍重擊 / BEAT DROP》**（節奏音樂）：單指／單鍵街機節奏，內建 4 首由慢到快的全齡曲目（*SUNDAY BREEZE* 92 BPM / *NEON PULSE* 116 BPM / *MIDNIGHT GROOVE* 126 BPM / *HYPER NOVA* 136 BPM）、點按＋長條音符與 4 階動態樂器疊軌。
-- **《星際合成彈珠 / ORBIT MERGE》**（物理療癒）：全齡秒懂的物理彈射合成，10 階三重編碼星球（尺寸＋高對比色＋幾何紋理與數字）、零 GC 6 子步防抽搐物理、五聲音階連鎖合成音效與最高階超新星湮滅獎勵。
+## 館內遊戲陣容
+- **《節拍重擊 / BEAT DROP》**（節奏音樂）：支援 1 軌入門到 3 軌／5 軌多指連擊的街機節奏，內建 4 首由慢到快的原創曲目（*SUNDAY BREEZE* 92 BPM / *NEON PULSE* 116 BPM / *MIDNIGHT GROOVE* 126 BPM / *HYPER NOVA* 136 BPM）、點按＋長條音符與 4 階動態樂器疊軌。
+- **《星際合成彈珠 / ORBIT MERGE》**（物理療癒）：秒懂的物理彈射合成，10 階三重編碼星球（尺寸＋高對比色＋幾何紋理與數字）、零 GC 6 子步防抽搐物理、五聲音階連鎖合成音效與最高階超新星湮滅獎勵。
 - **《極速霓虹衝刺 / NEON DRIFT》**（反應街機）：30 秒一局單指切線閃避，3 寬車道防誤觸操控、貼身擦彈倍率最高 `×8`、撞擊只歸零倍率不提前踢出局，搭配 136 BPM 三段式動態合成電音律動。
-- **《光音記憶陣 / ECHO PULSE》**（腦力益智）：零時間壓力全齡光音記憶，2×2 超大觸控音磚、四重無障礙編碼（高對比色＋幾何符號＋數字＋五聲音階）、3 心容錯溫和重播，隨輪數自動疊加鋪底律動。
+- **《光音記憶陣 / ECHO PULSE》**（腦力益智）：零時間壓力光音記憶，2×2 超大觸控音磚、四重無障礙編碼（高對比色＋幾何符號＋數字＋五聲音階）、3 心容錯溫和重播，隨輪數自動疊加鋪底律動。
 - **《星軌彈射 / STAR RICOCHET》**（瞄準彈射）：單指直覺指向瞄準＋1 段牆面折射虛線預覽，多球連發（最高 64 球）、五聲音階節流連彈音效、自動倍速與一鍵「⚡ 收球」防拖沓，兼顧零壓力休閒與清屏高分追逐。
 - **《星塔疊韻 / SKY STACK》**（精準疊塔）：純 2D 正視高對比一鍵疊塔，零手指遮擋（`pointerdown` 即落塊）與雙導軌對齊輔助，3 連完美自動回復寬度、拋物線切塊碎裂與不刺耳單八度五聲音階和弦。
 - **《HERESY-132 (v1.60 封存版)》**（經典封存館）：早期 132 BPM Kuramoto 物理節奏原型完整保留。
@@ -26,6 +26,16 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.31.0
+- **《節拍重擊 / BEAT DROP》1 軌／3 軌／5 軌多軌道升級（`src/games/beat-drop/tracks.js`、`engine.js`、`index.js`）**：
+  - 選歌面板新增極簡三段膠囊切換器 `[ 1 軌 | 3 軌 | 5 軌 ]`，保留 1 軌單指輕鬆入門，補齊 3 軌（3K）與 5 軌（5K）進階多軌挑戰。
+  - `buildTrackChart(track, laneCount)` 針對 3K／5K 確定性生成階梯樂句與小節強拍對稱雙押，並以每軌獨立結束時間守門杜絕同軌音符重疊；1K 譜面維持 100% 向後相容。
+  - `BeatDropEngine` 升級分軌 `activeHolds` 陣列，支援雙指同時長按與獨立釋放，`setPaused(true)` 自動清場所有分軌長條並保留 `activeHold` 向後相容存取器。
+  - 行動端直屏（`360×640`）5 軌每軌寬度達 `68.8px`（`≥ 60px`），以獨立 `pointerId -> lane` 與 `key -> lane` 計數器徹底隔離多指觸控與 `pointercancel`/`blur` 恢復；桌機對應 `D / Space / K`（3K）與 `D / F / Space / J / K`（5K）。
+  - 成績紀錄以 `${trackId}-3k`／`${trackId}-5k` 獨立儲存，1K 沿用原 `trackId`，100% 相容 `DRM2-` 跨裝置存檔碼。
+- **去刻板印象文案整理（`README.md`、`src/games/registry.js`、`tracks.js`）**：全面採用客觀玩法節奏、軌道數與操作風格描述，移除歷史文案中的年齡層標籤。
+- **全套自動化驗證（`scripts/verify-dream2.mjs`、`scripts/verify-v231.mjs`）**：擴充至 147 項測試套件，涵蓋 1K/3K/5K 獨立判定與雙押／雙指長條、`360×640` 5 軌寬度、獨立 `pointerId` 釋放、`DRM2-` 多軌存檔回環與零年齡標籤文案掃描。
+
 ### v2.30.0
 - **《星塔疊韻》窄螢幕安全區避讓、HUD 零冗餘髒檢查與失焦自動暫停（`src/games/sky-stack/index.js`）**：
   - **窄螢幕動態 `topPad` 安全區避讓**：在窄直屏（`viewW < 500`）將頂部留白調整為 `Math.max(88, Math.min(116, Math.round(viewH * 0.19)))`（標準手機 `360×640` 為 `116px`，短螢幕自動依高度比例收斂、寬螢幕維持 `76px`），完整閃開右上角 `#stageQuickControls` 同時確保方塊與樓層數字易讀。
@@ -88,7 +98,7 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 - **跨裝置存檔碼嚴格 Base64URL 驗證對齊（`src/core/storage.js`）**：於 `fromBase64Url()` 加入嚴格 Base64URL 字元集（`/^[A-Za-z0-9\-_]+$/`）與合法長度（`len % 4 !== 1`）檢核，消弭 Node `Buffer` 與瀏覽器 `atob()` 對非法符號、空白與 `=` padding 的行為落差，同時 100% 向下相容既有合法 `DRM2-` 存檔碼。
 - **自動化驗證擴充（124 → 128 項）**：新增 Tests 125–128 驗證 `100dvh`／安全區樣式、`returnToHub()` 焦點回傳、`InputRouter` `lostpointercapture` 釋放與 `DRM2-` 嚴格 Base64URL 邊界防禦，以及 `v2.22.0` 版本同步。
 
-### v2.21.0 (Core AudioEngine All-Ages Polish: Ear-Care Low-Pass, iOS Interrupted Recovery, Zero-Click Ramps & Polyphony Guard)
+### v2.21.0 (Core AudioEngine Polish: Ear-Care Low-Pass, iOS Interrupted Recovery, Zero-Click Ramps & Polyphony Guard)
 - **iOS Safari / WKWebView `interrupted` 音訊死鎖修復（`src/core/audio-engine.js`）**：`unlock()` 與 `resume()` 同步識別 `"suspended"` 與 `"interrupted"` 狀態並在靜音下先執行零爆音硬歸零，徹底解決行動端來電、藍牙耳機切換或切回前景後靜音卡死與《節拍重擊》時鐘停擺問題。
 - **護眼同步升級為「護眼＋護耳」溫暖低通濾波（`src/core/audio-engine.js` / `src/hub/app.js`）**：於壓縮器與主增益之間串入常駐低通濾波器（一般模式 `20000 Hz`、護眼模式平滑收斂至 `4200 Hz`），一併柔化全館 6 款卡帶的軍鼓與鈸高頻毛邊；並修正 `toggleComfort()` 呼叫順序，開啟護眼當下的點擊回饋音即刻套用柔和音色。
 - **零起音爆音（DC Click）消除與高音區 FM 刺耳抑振（`src/core/audio-engine.js`）**：為 `playHitFeedback("MISS")` 與 `playUiClick()` 補上 `4ms` 起音斜坡消除耳機切換喀哒聲；`playLead()` 對 `> 900 Hz` 高頻（如《星軌彈射》／《星際合成彈珠》連擊高音）自動衰減 FM 調變深度，消除 4–6 kHz 刺耳金屬聽感且零額外 DSP 節點。
@@ -116,11 +126,11 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
   - `app.js` `onScoreSaved(meta)` 同步支援 `isNewBest` / `isTrackBest` 元資料並維持無參數向後相容。
 - **自動化驗證擴充 (`scripts/verify-dream2.mjs`)**：新增 Tests 108–112，共 **112/112** 測試全數通過；同步更新 `sw.js` 快取至 `dream-arcade-v2.18.0`。
 
-### v2.17.0 — 旗艦手感與全齡無障礙底座精煉：120Hz 幀率無關震波、零 GC 光暈、單曲破紀錄慶祝音與彈窗無障礙封口
+### v2.17.0 — 旗艦手感與無障礙底座精煉：120Hz 幀率無關震波、零 GC 光暈、單曲破紀錄慶祝音與彈窗無障礙封口
 - **共用打擊底座 `FeelKit` 跨刷新率一致化與零 GC 渲染（`src/core/feel-kit.js`）**：修正 `spawnRing()`／`step()` 衝擊波半徑公式（改為純時間歸一化緩出 `startR + (maxR - startR) * eased`），根治 120Hz 手機與高刷螢幕震波擴張過快 2 倍的體感差異；`step()` 與 `spawnBurst()` 補齊 `NaN`／`Infinity`／非正數防呆；`render()` 粒子層改為惰性 `save()/restore()`（空池零狀態切換）；`spawnBurst()` 新增向下相容護眼參數（`comfortMode` 下粒子自動減半）。
 - **共用音訊引擎護眼柔化與邊界防護（`src/core/audio-engine.js`）**：`playHitFeedback("MISS")`（`0.16 → 0.10`）與 `playUiClick()`（`0.12 → 0.08`）同步納入 `comfortMode` 柔化，並於 `playUiClick()` 加入非有限／非正頻率早退防呆。
 - **旗艦《節拍重擊 / BEAT DROP》單曲破紀錄慶祝音、零 GC 渲染與 A11y 加固（`src/games/beat-drop/index.js`）**：修正玩家刷新單曲紀錄（`isTrackBest`）卻未超越全卡帶最高分時靜音無慶祝音的漏接缺陷（搭配 v2.16.0 600ms 去重不重疊）；以快取 `auraGrad`＋雙層長條音符全面消除 `drawScene()` 每幀 `createRadialGradient`／`createLinearGradient` 配置；移除未接線的死碼 `triggerHitStop` 並傳入 `comfort` 縮放爆發粒子；補齊曲目按鈕 `type="button"`、`aria-pressed`、`44px` 觸控高度與暫停自動聚焦 `#bdResumeBtn`。
-- **大廳玩家視角徽章與全齡無障礙封口（`src/games/registry.js`、`styles/hub.css`、`src/hub/app.js`）**：將內部開發術語徽章改為直覺 4 字玩法亮點（《節拍重擊》`單鍵節奏`、《星軌彈射》`折射連彈`、《星塔疊韻》`一鍵疊塔`）；`.modal-card` 補上 `max-height: calc(100dvh - 32px)` 與 `overflow-y: auto` 防止 360×640 或鍵盤彈起時裁切按鈕；開啟存檔彈窗時對背景 `#hubView` 設定 `aria-hidden`＋`inert` 並在關閉時還原；`body.comfort` 手動切換同步停用卡片／按鈕過渡動畫。
+- **大廳玩家視角徽章與無障礙封口（`src/games/registry.js`、`styles/hub.css`、`src/hub/app.js`）**：將內部開發術語徽章改為直覺 4 字玩法亮點（《節拍重擊》`單鍵節奏`、《星軌彈射》`折射連彈`、《星塔疊韻》`一鍵疊塔`）；`.modal-card` 補上 `max-height: calc(100dvh - 32px)` 與 `overflow-y: auto` 防止 360×640 或鍵盤彈起時裁切按鈕；開啟存檔彈窗時對背景 `#hubView` 設定 `aria-hidden`＋`inert` 並在關閉時還原；`body.comfort` 手動切換同步停用卡片／按鈕過渡動畫。
 - **無頭自動化驗證擴充至 107/107 套件（`scripts/verify-dream2.mjs`）**：新增 Tests 101–107（120Hz vs 60Hz 震波一致與極端 `dt`/空池驗證、`FeelKit.vibrate()` 護眼阻斷與容錯、`AudioEngine` 護眼柔化與頻率防呆、`beat-drop` 單曲破紀錄慶祝音／零 GC 渲染／A11y 稽核、大廳徽章／彈窗 `inert` 與捲動／手動護眼動畫稽核、以及 `sw.js PRECACHE_ASSETS` 雙向零遺漏檢查），並同步 `sw.js` 快取至 `dream-arcade-v2.17.0`。
 
 ### v2.16.0 — 共用底座無損升級：跨裝置 `DRM2-` 智慧合併、破紀錄慶祝音去重、護眼 FM 柔化與桌機修飾鍵防護
@@ -143,7 +153,7 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 
 ### v2.13.0 — 《星軌彈射》真實磚塊反彈雷射、護眼彈性受擊、WCAG AA 零 GC 升級與 360×640 安全區避讓
 - **《星軌彈射 / STAR RICOCHET》真實磚塊雷射與鎖定反彈預覽（`src/games/star-ricochet/engine.js`、`index.js`）**：將 `getAimPreview()` 升級為零 GC 的球體擴張 AABB 射線檢測（同時判定左右牆、天花板與現役磚塊），雷射線精準止於第一個實際命中目標並繪出真實法線反彈方向，同步高亮鎖定目標磚外框與落點準星，3 秒建立 100% 吻合真實物理的無字空間直覺。
-- **全齡護眼彈性受擊與 360×640 窄屏零遮擋**：以彈性縮放回彈（Pop-Scale）搭配柔和內框光替代護眼模式下的受擊歸零缺陷，零白閃仍保有紮實打擊感；`comfortMode` 下同步停用 `+1` 星核呼吸脈衝並柔和化零 GC 球體尾跡；窄屏（`< 500px`）動態拉開頂部安全距（`topPad = 134`），確保 `360×640` 手機第 0 列最右欄磚塊 100% 避開右上角 `#stageQuickControls` 靜音／護眼膠囊，收球鈕改用 `--safe-bottom` 變數。
+- **護眼彈性受擊與 360×640 窄屏零遮擋**：以彈性縮放回彈（Pop-Scale）搭配柔和內框光替代護眼模式下的受擊歸零缺陷，零白閃仍保有紮實打擊感；`comfortMode` 下同步停用 `+1` 星核呼吸脈衝並柔和化零 GC 球體尾跡；窄屏（`< 500px`）動態拉開頂部安全距（`topPad = 134`），確保 `360×640` 手機第 0 列最右欄磚塊 100% 避開右上角 `#stageQuickControls` 靜音／護眼膠囊，收球鈕改用 `--safe-bottom` 變數。
 - **WCAG AA 色票、零 GC 快取與雙通道音訊節流**：將磚塊調色盤改為凍結常數查表（消除每幀最多 48 次物件配置）並升級 Vivid 色票全數 ≥ `5.77:1`（全 10 組 Vivid + Comfort 皆 ≥ WCAG AA `4.5:1`）；快取 `canvasRect`（消除拖曳 reflow）與 `syncHud()` 髒檢查；拆分 `EVT_BRICK_HIT` 與 `EVT_BRICK_BREAK` 雙通道節流並對同幀連碎微幅錯開 `18ms` 防止吞音與爆音；補齊 `onKeyDown` 動作鍵 `e.repeat` 防連發與 `KeyR` 重開快捷鍵（嚴守零壓力卡帶不強制暫停原則）。
 - **無頭驗證擴充至 85/85 套件**：新增真實磚塊射線反彈驗證、全 10 組磚塊色票 WCAG AA 對比與零 GC 查表稽核、360×640 `#stageQuickControls` 零重疊幾何證明、護眼彈性回彈／雙通道音訊／鍵盤防連發稽核、`storage.js` `audioOffsetMs` 邊界消毒與 6 卡帶 `DRM2-` 往返驗證，並同步 `sw.js` 快取至 `dream-arcade-v2.13.0`。
 
@@ -159,12 +169,12 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 - **全館護眼音量統一與核心無障礙升級**：於 `AudioEngine` 內建 `setComfortMode(enabled)` 主增益柔化（`0.66 / 0.85 ≈ 0.78×`）並由大廳 `syncSettingsUI()` 即時連動，讓全部 6 款卡帶在護眼模式下皆享柔和音量且即時生效；同步移除 `index.html` 封鎖雙指縮放的 `user-scalable=no`（符合 WCAG 1.4.4）、調亮經典封存館按鈕對比度至 `> 7.5:1`，並修復 `storage.js` `recordGameResult()` 回傳物件的 `NaN`/超界 `accuracy` 邊界消毒。
 - **無頭驗證擴充至 73/73 套件**：新增 `orbit-merge` 360×640 窄屏座標零交集、落點預覽／進化條與 `pointercancel` 零誤觸契約、`AudioEngine.setComfortMode()` 執行期行為驗證、WCAG 1.4.4 viewport 與封存館按鈕對比度數學檢核，以及 `recordGameResult()` 邊界值消毒測試，並同步 `sw.js` 快取至 `dream-arcade-v2.11.0`。
 
-### v2.10.0 — 《節拍重擊》全齡慢速療癒新曲《SUNDAY BREEZE》與選曲／長條無障礙加固
-- **新增 92 BPM 大調全齡入門曲《SUNDAY BREEZE》**：打破既有 3 首皆為 ≥ 116 BPM 小調舞曲的門檻，以溫暖 C 大調（`C → Am → F → G`）與舒展四分音符＋長條拍點（最小拍距 `652ms`、零密集八分音符、單局約 `44.3` 秒）作為預設首曲，讓兒童、銀髮族與節奏新手 3 秒無壓力入戲。
+### v2.10.0 — 《節拍重擊》慢速療癒新曲《SUNDAY BREEZE》與選曲／長條無障礙加固
+- **新增 92 BPM 大調舒緩入門曲《SUNDAY BREEZE》**：打破既有 3 首皆為 ≥ 116 BPM 小調舞曲的門檻，以溫暖 C 大調（`C → Am → F → G`）與舒展四分音符＋長條拍點（最小拍距 `652ms`、零密集八分音符、單局約 `44.3` 秒）作為預設首曲，讓初次接觸節奏遊戲的玩家 3 秒無壓力入戲。
 - **專屬溫和混音與護眼柔化**：`beat-drop` 新增可選曲目 `mix` 混音係數（`SUNDAY BREEZE` 自動調降鼓組與高頻增益，既有 3 首維持原味不變），並補齊 `comfortMode` 音量柔化（`0.8×`）與擊中閃光衰減，同時快取背景漸層消除每幀物件配置。
 - **消除長條卡鍵與多指誤斷**：修復 `BeatDropEngine` 連續命中長條音符時舊 `activeHold.holding` 未清除的狀態殘留；`handleRelease()` 補上 `ev.activeCount > 0` 防護，手機單手遊玩時掌根誤觸抬起不再誤斷長條音符。
 - **窄屏防裁切與 WCAG AA 對比提升**：`.bd-card` 補上 `max-height` 與 `overflow-y: auto` 確保 4 首曲目在 `360×640` 矮屏手機絕不裁切「開始打拍子」按鈕，`.bd-stems span` 提升字級至 `11px` 與非啟動對比度至 `rgba(255,255,255,0.62)`，選曲／結算按鈕統一補上指標點擊 `blur()` 與星數安全鉗制。
-- **無頭驗證擴充至 66/66 套件**：新增全齡慢曲節奏地板與全曲目長條零重疊驗證、連續長條安全切換、選曲頁防溢出與高對比靜態稽核及 `v2.9.0 → v2.10.0` 存檔碼向下相容驗證，並同步 `sw.js` 快取至 `dream-arcade-v2.10.0`。
+- **無頭驗證擴充至 66/66 套件**：新增慢曲節奏地板與全曲目長條零重疊驗證、連續長條安全切換、選曲頁防溢出與高對比靜態稽核及 `v2.9.0 → v2.10.0` 存檔碼向下相容驗證，並同步 `sw.js` 快取至 `dream-arcade-v2.10.0`。
 
 ### v2.9.0 — 即時類三卡帶「零新增全域按鈕」防打斷安全暫停與切頁自動凍結
 - **只凍結真正有時序壓力的三款即時卡帶**：為 **《節拍重擊 / BEAT DROP》**、**《極速霓虹衝刺 / NEON DRIFT》** 與 **《星塔疊韻 / SKY STACK》** 實作 `visibilitychange` 切頁／來電自動暫停與桌機 `Esc`/`P` 一鍵暫停復歸；零時間壓力的《星際合成彈珠》、《光音記憶陣》、《星軌彈射》嚴格維持切回即玩、零彈窗打擾。
@@ -172,7 +182,7 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 - **《節拍重擊》音訊時鐘零漂移補償與長條安全釋放**：`BeatDropEngine` 新增冪等 `setPaused()` 與非有限時間防護，切頁暫停時安全釋放按住中的長條音符避免幽靈卡鍵，點擊繼續時自動以 `audioStartTime += pauseDelta` 精準補償音訊時鐘、不漏拍不重疊。
 - **無頭驗證擴充至 61/61 套件**：新增 `BeatDropEngine` 暫停凍結與 15.5 秒切頁補償驗證、三款即時卡帶生命週期與復歸防誤觸靜態稽核、三款零壓力卡帶無打擾保證與雙鍵上限檢核，並同步 `sw.js` 預快取至 `dream-arcade-v2.9.0`。
 
-### v2.8.0 — 上架第六象限全齡卡帶《星塔疊韻 / SKY STACK》（6 卡對稱大廳集結）
+### v2.8.0 — 上架第六象限卡帶《星塔疊韻 / SKY STACK》（6 卡對稱大廳集結）
 - 推出第六款獨立正交卡帶 **《星塔疊韻 / SKY STACK》**（`src/games/sky-stack/engine.js`、`index.js`），補齊「空間收斂・精準疊塔」象限，讓大廳在手機直屏（2×3）與桌面端（3×2）皆呈現完整對稱陳列。
 - 採「純 2D 正視高對比」設計（拒絕 2.5D 等角深度錯覺），附頂層邊緣垂直虛線對齊導軌與樓層數字雙重編碼；全畫面 `pointerdown` 零延遲一鍵落塊（手機零拇指遮擋、桌機支援 `Space`/`Enter` 防長按連發），3 秒無字上手。
 - 實作零 GC 固定容量環形緩衝（32 層可見塔體＋16 槽拋物線切塊碎片池），內建寬容完美吸附（`±9px`）、**連續 3 次以上完美自動回復寬度（`+12px`、上限初始寬度）** 與 `70ms` 防連點雙落保護。
@@ -185,7 +195,7 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 - **全館 5 款卡帶護眼止震與鍵盤焦點對齊**：補齊《節拍重擊》、《星際合成彈珠》、《極速霓虹衝刺》、《光音記憶陣》的 `feel.step(dt, comfort)` 與 `kickRingSpring(..., comfort)` 傳參，並統一 5 款卡帶 HUD 返回／重來按鈕的指標點擊 `blur()` 防空白鍵誤觸。
 - **無頭驗證擴充至 49/49 套件**：新增執行期 `AudioEngine` 參數防呆、靜音切頁零爆音行為測試、全館 5 卡帶音訊簽名／護眼傳參／按鈕 `blur()` 靜態稽核與五卡帶 `DRM2-` 狀態往返驗證，並同步 `sw.js` 預快取至 `dream-arcade-v2.7.0`。
 
-### v2.6.0 — 上架第五象限全齡卡帶《星軌彈射 / STAR RICOCHET》
+### v2.6.0 — 上架第五象限卡帶《星軌彈射 / STAR RICOCHET》
 - 推出第五款完全正交的獨立卡帶 **《星軌彈射 / STAR RICOCHET》**（`src/games/star-ricochet/engine.js`、`index.js`），補齊「瞄準彈射・清屏爆發」象限，零時間壓力且 3 秒無字上手。
 - 採用手機單手最直覺的「正向指向瞄準＋1 段牆面折射虛線預覽」，拉回發射線下方自動取消防誤射；桌機完整支援鍵盤 `←`/`→` 調角、`Space`/`Enter` 發射與 `↓` 一鍵收球。
 - 實作零 GC 固定容量 TypedArray SoA 物理引擎（`6×8` 磚格、`64` 球上限、`4` 子步防穿牆）、強制 `12°` 最小仰角與防平射卡死偏折、回合逾 `4.5s / 8.5s` 自動 `2× / 3×` 加速及一鍵「⚡ 收球」安全閥。
@@ -199,15 +209,15 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 - **`DRM2-` 存檔碼安全加固**：新增 64KB 匯入長度上限、`trackId` 鍵名白名單消毒（防 `__proto__` 污染）與 `bestRank` 合法等級白名單驗證。
 - **無頭驗證擴充至 35/35 套件**：新增護眼即時止震、`InputRouter` UI 控制攔截、存檔碼安全邊界、生命週期防競態與 CSS 層級／安全區斷言。
 
-### v2.4.0 — 全館共用底座、離線 PWA 修復與全齡無障礙大升級
+### v2.4.0 — 全館共用底座、離線 PWA 修復與無障礙大升級
 - **修復 P0 離線快取 404 缺陷**：移除 `sw.js`、`manifest.webmanifest` 與 `index.html` 中指向不存在 PNG 圖示的殘留路徑，統一採用既有 `assets/icon.svg`，確保 `cache.addAll()` 離線安裝 100% 成功；並於自動化測試加入 `PRECACHE_ASSETS` 逐項檔案存在檢核。
 - **全館便利性與零侵入遊戲中快捷控制**：大廳升級為「整張卡片皆可點擊開玩」並新增「▶ 繼續上次玩」一鍵續玩；舞台外掛不中斷遊戲的右上角迷你膠囊（即時切換靜音／護眼），搭配 `launchGame()` 網路失敗安全回退提示與 `Esc` 關閉存檔視窗。
 - **音訊省電與破紀錄慶祝回饋**：`AudioEngine` 新增 `visibilitychange` 切分頁自動 `suspend()`/`resume()` 防背景耗電，以及零外部檔 `playNewBestFanfare()`（Cmaj9 破紀錄慶祝和弦）。
 - **行動端與護眼無障礙達標**：補齊四向安全區（`safe-area-inset-left/right`）、`44–48px` 大觸控熱區與 `touch-action: manipulation` 防雙擊縮放，首次進入自動遵循系統 `prefers-reduced-motion` 開啟護眼模式（同時保留使用者手動覆寫權）。
 - 擴充 `scripts/verify-dream2.mjs` 至 30 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.4.0`。
 
-### v2.3.0 — 上架第四象限卡帶《光音記憶陣 / ECHO PULSE》（全齡四象限集結）
-- 推出第四款獨立卡帶 **《光音記憶陣 / ECHO PULSE》**（`src/games/echo-pulse/engine.js`、`index.js`），補齊「腦力益智／零時間壓力」象限，兼顧兒童專注訓練、銀髮族記憶保健與音樂即興快感。
+### v2.3.0 — 上架第四象限卡帶《光音記憶陣 / ECHO PULSE》（四象限集結）
+- 推出第四款獨立卡帶 **《光音記憶陣 / ECHO PULSE》**（`src/games/echo-pulse/engine.js`、`index.js`），補齊「腦力益智／零時間壓力」象限，兼顧專注訓練、記憶挑戰與音樂即興快感。
 - 實作零 GC 固定容量 `Uint8Array(64)` 序列與事件位元遮罩、示範階段嚴格鎖定輸入防誤觸、3 心容錯溫和重播機制，以及高輪數節奏硬下限防護（`comfortMode` 下進一步放寬亮度衰減與間隔）。
 - 採用高對比色＋幾何符號（○ / △ / ◇ / □）＋數字（1–4）＋五聲音階四重編碼，靜音或色盲環境皆可 100% 無障礙通關；並隨輪數自動疊加 TR-808 鼓組與合成貝斯鋪底。
 - 擴充 `scripts/verify-dream2.mjs` 至 25 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.3.0`。
@@ -215,13 +225,13 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ### v2.2.0 — 上架《極速霓虹衝刺 / NEON DRIFT》（首波三大招牌卡帶全員到齊）
 - 推出第三款獨立卡帶 **《極速霓虹衝刺 / NEON DRIFT》**（`src/games/neon-drift/engine.js`、`index.js`），完整支援手機單指左右點擊／短滑切線（底部 30% 防拇指遮擋盲操區）與桌機鍵盤操控。
 - 實作零 GC TypedArray SoA 固定障礙池（48 槽）＋事件環、3 寬車道臨界阻尼平滑切線、必留可解安全通道的波次生成器、偏袒玩家的雙層判定箱與單障礙防重複擦彈計次（最高 `×8` 倍率）。
-- 採用全齡「30 秒必完賽」規則：撞擊僅重置倍率並給予短暫降速與 1.1 秒無敵緩衝，永不提前踢人出局；並內建 136 BPM 三段式動態合成律動與 `comfortMode` 無閃爍護眼保護。
+- 採用「30 秒必完賽」規則：撞擊僅重置倍率並給予短暫降速與 1.1 秒無敵緩衝，永不提前踢人出局；並內建 136 BPM 三段式動態合成律動與 `comfortMode` 無閃爍護眼保護。
 - 擴充 `scripts/verify-dream2.mjs` 至 19 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.2.0`。
 
 ### v2.1.0 — 上架《星際合成彈珠 / ORBIT MERGE》
 - 推出第二款獨立卡帶 **《星際合成彈珠 / ORBIT MERGE》**（`src/games/orbit-merge/planets.js`、`engine.js`、`index.js`），完整支援手機單指無遮擋拖曳落球與桌機鍵鼠操控。
 - 實作零 GC TypedArray SoA 實體池（上限 128 顆）、6 子步固定物理與 Baumgarte 位置修正、同幀防重複合成鎖、2.5 秒危險線寬限倒數（排除剛落球誤判）、落球冷卻防連點與最高階恆星超新星湮滅機制。
-- 採用尺寸＋高對比色＋幾何圖騰與數字三重編碼強化色盲與銀髮族辨識度，並加入五聲音階限流合成音效避免連爆破音。
+- 採用尺寸＋高對比色＋幾何圖騰與數字三重編碼強化色覺友善與高對比辨識度，並加入五聲音階限流合成音效避免連爆破音。
 - 擴充 `scripts/verify-dream2.mjs` 至 13 項自動化驗證套件並更新 `sw.js` 預快取至 `dream-arcade-v2.1.0`。
 
 ### v2.0.0 — Dream 2.0 Phase 1 重構啟航

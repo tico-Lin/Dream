@@ -1,6 +1,6 @@
 {
   "name": "dream-arcade",
-  "version": "2.30.0",
+  "version": "2.31.0",
   "private": true,
   "type": "module",
   "description": "Dream 2.0 — 零依賴純 ESM 跨平台現代版遊戲天堂（Web / Mobile PWA / Tauri v2）",
