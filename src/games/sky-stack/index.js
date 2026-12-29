@@ -131,6 +131,12 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
   let floatY = 300;
   let floatTimer = 0;
 
+  // HUD dirty-check scalar cache (zero per-frame DOM writes & string allocs)
+  let lastHudScore = -1;
+  let lastHudFloors = -1;
+  let lastHudStreak = -1;
+  let lastHudStreakOn = null;
+
   // Cached altitude sky gradient (rebuilt only on resize / comfort / altitude tier change)
   let bgGrad = null;
   let bgGradKey = "";
@@ -146,7 +152,8 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     canvas.style.width = `${viewW}px`;
     canvas.style.height = `${viewH}px`;
 
-    const topPad = 76;
+    // Clear #stageQuickControls on narrow portrait screens while capping to 19% of viewH on short viewports
+    const topPad = viewW < 500 ? Math.max(88, Math.min(116, Math.round(viewH * 0.19))) : 76;
     const botPad = 24;
     const sidePad = 12;
     const availW = Math.max(240, viewW - sidePad * 2);
@@ -157,11 +164,24 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     offY = topPad + (availH - WORLD_H * scale) * 0.5;
   }
 
-  function syncHud() {
-    scoreEl.textContent = engine.score.toLocaleString();
-    floorEl.textContent = `${engine.floors} 層`;
-    streakEl.textContent = `PERFECT ×${engine.perfectStreak}`;
-    streakEl.classList.toggle("on", engine.perfectStreak >= 1);
+  function syncHud(force = false) {
+    if (force || engine.score !== lastHudScore) {
+      lastHudScore = engine.score;
+      scoreEl.textContent = engine.score.toLocaleString();
+    }
+    if (force || engine.floors !== lastHudFloors) {
+      lastHudFloors = engine.floors;
+      floorEl.textContent = `${engine.floors} 層`;
+    }
+    if (force || engine.perfectStreak !== lastHudStreak) {
+      lastHudStreak = engine.perfectStreak;
+      streakEl.textContent = `PERFECT ×${engine.perfectStreak}`;
+    }
+    const streakOn = engine.perfectStreak >= 1;
+    if (force || streakOn !== lastHudStreakOn) {
+      lastHudStreakOn = streakOn;
+      streakEl.classList.toggle("on", streakOn);
+    }
   }
 
   function renderPauseOverlay() {
@@ -225,7 +245,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     floatTimer = 0;
     resumeGuardUntilMs = 0;
     overlay.classList.add("hidden");
-    syncHud();
+    syncHud(true);
   }
 
   function showGameOverOverlay() {
@@ -587,13 +607,20 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     }
   }
 
+  function onWindowBlur() {
+    if (engine.state === STATE_PLAYING && !resultShown && !engine.paused) {
+      setPaused(true);
+    }
+  }
+
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", resize);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
 
   resize();
-  syncHud();
+  syncHud(true);
   rafId = requestAnimationFrame(loop);
 
   return function destroy() {
@@ -602,7 +629,10 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    bgGrad = null;
+    bgGradKey = "";
     container.innerHTML = "";
   };
 }

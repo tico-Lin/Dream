@@ -26,6 +26,14 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.30.0
+- **《星塔疊韻》窄螢幕安全區避讓、HUD 零冗餘髒檢查與失焦自動暫停（`src/games/sky-stack/index.js`）**：
+  - **窄螢幕動態 `topPad` 安全區避讓**：在窄直屏（`viewW < 500`）將頂部留白調整為 `Math.max(88, Math.min(116, Math.round(viewH * 0.19)))`（標準手機 `360×640` 為 `116px`，短螢幕自動依高度比例收斂、寬螢幕維持 `76px`），完整閃開右上角 `#stageQuickControls` 同時確保方塊與樓層數字易讀。
+  - **HUD 零 GC 髒檢查快取（`syncHud(force)`）**：以純量快取分數、樓層、連擊與 `.on` 狀態，60–120Hz 連續未變幀達 0 次 DOM 寫入與 0 次字串配置；`restartGame()` 與初始化強制刷新確保歸零不殘留。
+  - **`window blur` 冪等自動暫停與資源釋放**：補齊 5/5 即時卡帶一致的失焦暫停保護（僅於遊玩中觸發、切回 `focus` 絕不自動恢復），於 `destroy()` 成對卸載監聽並清空 `bgGrad` 漸層參考。
+- **自動化驗證升級至 145 套（`scripts/verify-dream2.mjs`）**：新增 Tests 144–145 無頭實機掛載行為測試（實測 `sky-stack` `360×640` / `360×520` / `800×600` 頂部安全區、未變幀 0 次 HUD DOM 寫入與重開歸零、`window blur` 冪等暫停、`focus` 不自動恢復、`destroy()` 清理與 v2.30.0 版本同步）。
+- **離線快取更新**：`package.json` 升級至 `2.30.0`，`sw.js` 快取命名空間更新為 `dream-arcade-v2.30.0`。
+
 ### v2.29.0
 - **《節拍重擊》選曲和弦試聽、小節首拍線層級、失焦暫停與零 GC 渲染打磨（`src/games/beat-drop/index.js`）**：
   - **選曲卡片和弦試聽**：點選任一曲目卡片即以該曲代表和弦（`track.chords[0]`）播放 0.28s 柔和預覽音色，搭配 `140ms` 防連點節流與 `comfortMode` 音量縮放（0.11 vs 0.16），零新按鈕、3 秒聽出每首歌的節奏氛圍。

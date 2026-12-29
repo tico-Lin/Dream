@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.29.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.30.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.29.0");
-  assert.ok(sw.includes("dream-arcade-v2.29.0"));
+  assert.equal(pkg.version, "2.30.0");
+  assert.ok(sw.includes("dream-arcade-v2.30.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -3960,8 +3960,8 @@ await (async () => {
   }
 })();
 
-// 143. v2.29.0 release version, SW cache, README changelog & beat-drop source guards sync
-test("143. v2.29.0 release files (package.json, sw.js, README.md) and beat-drop guards align", () => {
+// 143. v2.29.0 historical changelog & beat-drop source guards sync
+test("143. v2.29.0 README changelog and beat-drop guards remain intact", () => {
   const bdSrc = readFileSync(resolve(root, "src/games/beat-drop/index.js"), "utf8");
   assert.ok(bdSrc.includes("const PREVIEW_COOLDOWN_MS = 140;"), "beat-drop must define 140ms preview cooldown");
   assert.ok(bdSrc.includes("const HEX_RGB_CACHE = Object.create(null);"), "beat-drop must cache parsed hex RGB");
@@ -3971,12 +3971,188 @@ test("143. v2.29.0 release files (package.json, sw.js, README.md) and beat-drop 
   const unlockIdx = bdSrc.indexOf("audio.unlock();", bdSrc.indexOf("function setPaused("));
   const deltaIdx = bdSrc.indexOf("const pauseDelta =", bdSrc.indexOf("function setPaused("));
   assert.ok(unlockIdx > 0 && deltaIdx > unlockIdx, "setPaused(false) must call audio.unlock() before computing pauseDelta");
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.29.0"));
+});
+
+// 144. v2.30.0 Behavioral headless mount test: sky-stack narrow/short/wide topPad, zero-redundant HUD writes, window blur idempotent pause & destroy cleanup
+await (async () => {
+  const name = "144. Behavioral mount: sky-stack responsive topPad, syncHud dirty-check, window blur idempotent pause, focus no-auto-resume & destroy cleanup";
+  try {
+    const prevWindow = globalThis.window, prevDoc = globalThis.document, prevRaf = globalThis.requestAnimationFrame, prevCaf = globalThis.cancelAnimationFrame;
+    const winListeners = new Map(), docListeners = new Map(), translates = [], createdEls = [];
+    const addL = (m, t, fn) => { if (!m.has(t)) m.set(t, new Set()); m.get(t).add(fn); };
+    const remL = (m, t, fn) => { if (m.has(t)) m.get(t).delete(fn); };
+    const fire = (m, t, ev = {}) => { for (const fn of [...(m.get(t) || [])]) fn(ev); };
+    let vpW = 360, vpH = 640, rafCb = null, destroy = null;
+    const hudWrites = { score: 0, floor: 0, streak: 0, toggle: 0 };
+
+    const mockCtx = {
+      setTransform() {}, save() {}, restore() {},
+      translate(x, y) { translates.push({ x, y }); },
+      scale() {}, fillRect() {}, clip() {}, setLineDash() {}, rotate() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, roundRect() {}, fill() {}, stroke() {}, fillText() {},
+      createLinearGradient() { return { addColorStop() {} }; },
+      lineWidth: 1, strokeStyle: "", fillStyle: "", globalAlpha: 1, font: "", textAlign: "", textBaseline: "",
+    };
+
+    const makeEl = (tag, trackKey = null) => {
+      const ls = new Map(), cls = new Set();
+      let html = "", txt = "", qMap = new Map();
+      return {
+        tagName: tag.toUpperCase(), className: "", dataset: {}, style: {}, width: 360, height: 640,
+        get textContent() { return txt; },
+        set textContent(v) { txt = String(v); if (trackKey) hudWrites[trackKey]++; },
+        classList: {
+          add(c) { cls.add(c); },
+          remove(c) { cls.delete(c); },
+          contains(c) { return cls.has(c); },
+          toggle(c, f) {
+            if (trackKey === "streak") hudWrites.toggle++;
+            if (f) cls.add(c); else cls.delete(c);
+          },
+        },
+        setAttribute() {},
+        getBoundingClientRect() { return { left: 0, top: 0, width: vpW, height: vpH }; },
+        getContext() { return mockCtx; },
+        appendChild(ch) { return ch; },
+        addEventListener(t, fn) { addL(ls, t, fn); },
+        removeEventListener(t, fn) { remL(ls, t, fn); },
+        dispatch(t, ev = {}) { fire(ls, t, ev); },
+        blur() {}, focus() {}, closest() { return null; },
+        querySelector(s) { return qMap.get(s) || null; },
+        get innerHTML() { return html; },
+        set innerHTML(v) {
+          html = String(v); qMap = new Map();
+          if (html.includes("ssBackBtn")) {
+            qMap.set("#ssScore", makeEl("div", "score"));
+            qMap.set("#ssFloor", makeEl("span", "floor"));
+            qMap.set("#ssStreak", makeEl("span", "streak"));
+            qMap.set("#ssBackBtn", makeEl("button"));
+            qMap.set("#ssRestartBtn", makeEl("button"));
+          }
+          if (html.includes("ssResumeBtn")) {
+            qMap.set("#ssResumeBtn", makeEl("button"));
+            qMap.set("#ssPauseRestartBtn", makeEl("button"));
+            qMap.set("#ssPauseExitBtn", makeEl("button"));
+          }
+          if (html.includes("ssPlayAgainBtn")) {
+            qMap.set("#ssPlayAgainBtn", makeEl("button"));
+            qMap.set("#ssExitBtn", makeEl("button"));
+          }
+        },
+      };
+    };
+
+    globalThis.window = {
+      get innerWidth() { return vpW; },
+      get innerHeight() { return vpH; },
+      devicePixelRatio: 1,
+      addEventListener: (t, fn) => addL(winListeners, t, fn),
+      removeEventListener: (t, fn) => remL(winListeners, t, fn),
+    };
+    globalThis.document = {
+      hidden: false,
+      createElement: (tag) => { const e = makeEl(tag); createdEls.push(e); return e; },
+      addEventListener: (t, fn) => addL(docListeners, t, fn),
+      removeEventListener: (t, fn) => remL(docListeners, t, fn),
+    };
+    globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+    globalThis.cancelAnimationFrame = () => {};
+
+    const mockAudio = {
+      ctx: {}, currentTime: 1.0, unlock() {}, playUiClick() {},
+      playSnare() {}, playBass() {}, playLead() {}, playChord() {}, playHat() {},
+    };
+
+    try {
+      const { mountSkyStack } = await import("../src/games/sky-stack/index.js");
+      destroy = mountSkyStack(makeEl("div"), { audio: mockAudio, getSettings: () => ({ comfortMode: false }), onExit: () => {}, onScoreSaved: () => {} });
+
+      assert.equal(winListeners.get("blur")?.size || 0, 1, "sky-stack must attach window blur listener");
+      assert.equal(docListeners.get("visibilitychange")?.size || 0, 1, "sky-stack must keep Test 58 visibilitychange listener");
+
+      const hudEl = createdEls.find((el) => el.className === "bd-hud");
+      const overlayEl = createdEls.find((el) => el.className.includes("bd-overlay"));
+      assert.ok(hudEl && overlayEl, "sky-stack HUD and overlay must be created");
+
+      // Initial syncHud(true) wrote once to each element
+      assert.equal(hudWrites.score, 1);
+      assert.equal(hudWrites.floor, 1);
+      assert.equal(hudWrites.streak, 1);
+      assert.equal(hudWrites.toggle, 1);
+
+      // 1) Narrow 360x640 topPad clearance (>= 116) & zero redundant HUD writes across unchanged frames
+      translates.length = 0;
+      rafCb(1000);
+      rafCb(1016);
+      rafCb(1032);
+      assert.ok(translates[0].y >= 116, `360x640 offY must clear #stageQuickControls (>=116), got ${translates[0].y}`);
+      assert.equal(hudWrites.score, 1, "unchanged frames must perform 0 redundant scoreEl writes");
+      assert.equal(hudWrites.floor, 1, "unchanged frames must perform 0 redundant floorEl writes");
+      assert.equal(hudWrites.streak, 1, "unchanged frames must perform 0 redundant streakEl writes");
+      assert.equal(hudWrites.toggle, 1, "unchanged frames must perform 0 redundant classList.toggle calls");
+
+      // 2) Short mobile viewport 360x520 caps topPad to <= 100 (19% of 520 = 99)
+      vpW = 360; vpH = 520;
+      fire(winListeners, "resize");
+      translates.length = 0;
+      rafCb(1048);
+      assert.ok(translates[0].y >= 98 && translates[0].y <= 102, `360x520 short viewport offY should be capped ~99, got ${translates[0].y}`);
+
+      // 3) Wide desktop 800x600 keeps topPad = 76
+      vpW = 800; vpH = 600;
+      fire(winListeners, "resize");
+      translates.length = 0;
+      rafCb(1064);
+      assert.ok(translates[0].y >= 75 && translates[0].y <= 80, `800x600 wide viewport offY should be ~76, got ${translates[0].y}`);
+
+      // 4) window blur idempotent pause & focus must NOT auto-resume
+      fire(winListeners, "blur");
+      assert.ok(!overlayEl.classList.contains("hidden") && overlayEl.innerHTML.includes("ssResumeBtn"), "window blur while playing must pause");
+      const pauseHtmlAfterFirstBlur = overlayEl.innerHTML;
+      fire(winListeners, "blur");
+      globalThis.document.hidden = true;
+      fire(docListeners, "visibilitychange");
+      assert.equal(overlayEl.innerHTML, pauseHtmlAfterFirstBlur, "repeated blur/visibilitychange while paused must be idempotent");
+      globalThis.document.hidden = false;
+      fire(winListeners, "focus");
+      assert.ok(!overlayEl.classList.contains("hidden"), "window focus must NEVER auto-resume paused game");
+
+      // 5) Restart button forces clean HUD sync (including streak .on=false) and hides overlay
+      hudEl.querySelector("#ssRestartBtn").dispatch("click", { detail: 1 });
+      assert.ok(overlayEl.classList.contains("hidden"), "restartGame must hide pause overlay");
+      assert.equal(hudWrites.score, 2, "restartGame must force HUD score sync");
+      assert.equal(hudWrites.toggle, 2, "restartGame must force HUD streak class sync");
+    } finally {
+      if (destroy) destroy();
+      assert.equal(winListeners.get("blur")?.size || 0, 0, "destroy() must remove window blur listener");
+      assert.equal(docListeners.get("visibilitychange")?.size || 0, 0, "destroy() must remove visibilitychange listener");
+      // Dispatching blur after destroy must not throw
+      fire(winListeners, "blur");
+      globalThis.window = prevWindow; globalThis.document = prevDoc; globalThis.requestAnimationFrame = prevRaf; globalThis.cancelAnimationFrame = prevCaf;
+    }
+    passed++;
+  } catch (err) {
+    console.error(`FAIL: ${name}`);
+    throw err;
+  }
+})();
+
+// 145. v2.30.0 release version, SW cache, README changelog & sky-stack source guards sync
+test("145. v2.30.0 release files (package.json, sw.js, README.md) and sky-stack guards align", () => {
+  const ssSrc = readFileSync(resolve(root, "src/games/sky-stack/index.js"), "utf8");
+  assert.ok(ssSrc.includes("Math.max(88, Math.min(116, Math.round(viewH * 0.19)))"), "sky-stack must use responsive capped narrow topPad");
+  assert.ok(ssSrc.includes("function syncHud(force = false)"), "sky-stack must implement dirty-checked syncHud(force)");
+  assert.ok(ssSrc.includes("function onWindowBlur()"), "sky-stack must define window blur auto-pause");
+  assert.ok(ssSrc.includes('window.removeEventListener("blur", onWindowBlur)'), "sky-stack destroy() must remove blur listener");
+  assert.ok(ssSrc.includes("bgGrad = null;"), "sky-stack destroy() must clear bgGrad reference");
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.29.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.29.0";'));
-  assert.ok(readme.includes("### v2.29.0"));
+  assert.equal(pkg.version, "2.30.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.30.0";'));
+  assert.ok(readme.includes("### v2.30.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);
