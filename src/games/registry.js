@@ -293,6 +293,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-swarm",
+    title: "星群防衛",
+    enTitle: "NEON SWARM",
+    category: "經典街機",
+    tagline: "底部滑軌無遮擋自動連射清場，連擊升級三向火力與波次核心首領",
+    accent: "#38bdf8",
+    secondary: "#f43f5e",
+    icon: "❖",
+    status: "playable",
+    badge: "星群射擊",
+    load: async () => {
+      const mod = await import("./neon-swarm/index.js");
+      return mod.mountNeonSwarm;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
