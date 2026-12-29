@@ -325,6 +325,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-pinball",
+    title: "霓虹彈珠台",
+    enTitle: "NEON PINBALL",
+    category: "經典街機",
+    tagline: "雙指左右半屏擊發膠囊擋板，240Hz 彈跳連擊、三標倍率清檯與三球對決",
+    accent: "#a78bfa",
+    secondary: "#fde047",
+    icon: "◉",
+    status: "playable",
+    badge: "經典彈珠",
+    load: async () => {
+      const mod = await import("./neon-pinball/index.js");
+      return mod.mountNeonPinball;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

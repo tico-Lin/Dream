@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.45.0";
+const CACHE_NAME = "dream-arcade-v2.46.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -54,6 +54,8 @@ const PRECACHE_ASSETS = [
   "./src/games/neon-swarm/index.js",
   "./src/games/neon-rally/engine.js",
   "./src/games/neon-rally/index.js",
+  "./src/games/neon-pinball/engine.js",
+  "./src/games/neon-pinball/index.js",
 ];
 
 self.addEventListener("install", (event) => {
