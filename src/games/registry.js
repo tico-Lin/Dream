@@ -181,6 +181,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "sky-glide",
+    title: "霓虹滑翔",
+    enTitle: "SKY GLIDE",
+    category: "經典街機",
+    tagline: "一指脈衝穿越霓虹光閘，中心精準連貫疊加五聲律動",
+    accent: "#38bdf8",
+    secondary: "#f43f5e",
+    icon: "➤",
+    status: "playable",
+    badge: "霓虹滑翔",
+    load: async () => {
+      const mod = await import("./sky-glide/index.js");
+      return mod.mountSkyGlide;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

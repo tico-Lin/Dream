@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.36.0";
+const CACHE_NAME = "dream-arcade-v2.37.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -36,6 +36,8 @@ const PRECACHE_ASSETS = [
   "./src/games/block-flux/index.js",
   "./src/games/pulse-catch/engine.js",
   "./src/games/pulse-catch/index.js",
+  "./src/games/sky-glide/engine.js",
+  "./src/games/sky-glide/index.js",
 ];
 
 self.addEventListener("install", (event) => {
