@@ -213,6 +213,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-tris",
+    title: "霓虹落塊",
+    enTitle: "NEON TRIS",
+    category: "經典益智",
+    tagline: "直屏單手友善經典落塊，7-Bag 公平發塊、落點虛影與底部獨立觸控帶",
+    accent: "#38bdf8",
+    secondary: "#a78bfa",
+    icon: "◫",
+    status: "playable",
+    badge: "經典落塊",
+    load: async () => {
+      const mod = await import("./neon-tris/index.js");
+      return mod.mountNeonTris;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
