@@ -149,6 +149,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "block-flux",
+    title: "霓虹聚塊",
+    enTitle: "BLOCK FLUX",
+    category: "空間益智",
+    tagline: "零時間壓力 8×8 拖放消行，橫直同步連鎖清屏超解壓",
+    accent: "#a78bfa",
+    secondary: "#00f5d4",
+    icon: "▦",
+    status: "playable",
+    badge: "經典方塊",
+    load: async () => {
+      const mod = await import("./block-flux/index.js");
+      return mod.mountBlockFlux;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
