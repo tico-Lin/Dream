@@ -341,6 +341,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-link",
+    title: "霓虹連連看",
+    enTitle: "PRISM LINK",
+    category: "經典益智",
+    tagline: "零時間壓力 6×6 兩折光束連連看，九種幾何雙編碼、外圍走道與自動防死局洗牌",
+    accent: "#22d3ee",
+    secondary: "#f472b6",
+    icon: "☍",
+    status: "playable",
+    badge: "經典連連",
+    load: async () => {
+      const mod = await import("./prism-link/index.js");
+      return mod.mountPrismLink;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
