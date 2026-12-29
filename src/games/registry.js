@@ -197,6 +197,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-match",
+    title: "光稜三消",
+    enTitle: "PRISM MATCH",
+    category: "經典益智",
+    tagline: "零時間壓力 7×7 稜鏡三消，極速連鎖下落與五聲音階爆發",
+    accent: "#f472b6",
+    secondary: "#fbbf24",
+    icon: "◆",
+    status: "playable",
+    badge: "經典三消",
+    load: async () => {
+      const mod = await import("./prism-match/index.js");
+      return mod.mountPrismMatch;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
