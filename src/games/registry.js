@@ -357,6 +357,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-dart",
+    title: "光輪飛刃",
+    enTitle: "NEON DART",
+    category: "經典街機",
+    tagline: "單點直覺射出飛刃釘入旋轉光輪，避開已插飛刃、五聲音階連擊與碎輪破關",
+    accent: "#22d3ee",
+    secondary: "#fb923c",
+    icon: "⌖",
+    status: "playable",
+    badge: "飛刃轉盤",
+    load: async () => {
+      const mod = await import("./neon-dart/index.js");
+      return mod.mountNeonDart;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
