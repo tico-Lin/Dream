@@ -277,6 +277,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-hop",
+    title: "霓虹躍遷",
+    enTitle: "NEON HOP",
+    category: "經典街機",
+    tagline: "點按前跳、滑動切線穿越霓虹車陣，內縮容錯判定與推進光柵壓迫感",
+    accent: "#22d3ee",
+    secondary: "#f472b6",
+    icon: "▲",
+    status: "playable",
+    badge: "經典過街",
+    load: async () => {
+      const mod = await import("./neon-hop/index.js");
+      return mod.mountNeonHop;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
