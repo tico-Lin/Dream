@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.33.0";
+const CACHE_NAME = "dream-arcade-v2.34.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -30,6 +30,8 @@ const PRECACHE_ASSETS = [
   "./src/games/grid-2048/index.js",
   "./src/games/neon-snake/engine.js",
   "./src/games/neon-snake/index.js",
+  "./src/games/prism-sweep/engine.js",
+  "./src/games/prism-sweep/index.js",
 ];
 
 self.addEventListener("install", (event) => {

@@ -133,6 +133,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-sweep",
+    title: "光稜掃雷",
+    enTitle: "PRISM SWEEP",
+    category: "邏輯推理",
+    tagline: "零時間壓力 7×9 大格掃雷，首擊必安全與單點和弦連鎖展開",
+    accent: "#38bdf8",
+    secondary: "#fbbf24",
+    icon: "⚑",
+    status: "playable",
+    badge: "經典掃雷",
+    load: async () => {
+      const mod = await import("./prism-sweep/index.js");
+      return mod.mountPrismSweep;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
