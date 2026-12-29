@@ -309,6 +309,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-rally",
+    title: "霓虹氣墊球",
+    enTitle: "NEON RALLY",
+    category: "經典街機",
+    tagline: "半場 2D 自由拖曳氣墊球 1v1 對決，動量暴扣、五聲拉力與三段動態 AI",
+    accent: "#22d3ee",
+    secondary: "#fb7185",
+    icon: "◎",
+    status: "playable",
+    badge: "1v1 氣墊球",
+    load: async () => {
+      const mod = await import("./neon-rally/index.js");
+      return mod.mountNeonRally;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
