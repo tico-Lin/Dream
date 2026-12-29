@@ -261,6 +261,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "lumen-pipe",
+    title: "光路旋轉",
+    enTitle: "LUMEN PIPE",
+    category: "經典益智",
+    tagline: "零時間壓力單擊旋轉 90° 通電，生成樹保證必解、即時光流擴散與五聲律動",
+    accent: "#22d3ee",
+    secondary: "#34d399",
+    icon: "╬",
+    status: "playable",
+    badge: "經典光路",
+    load: async () => {
+      const mod = await import("./lumen-pipe/index.js");
+      return mod.mountLumenPipe;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

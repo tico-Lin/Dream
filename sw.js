@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.41.0";
+const CACHE_NAME = "dream-arcade-v2.42.0";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -46,6 +46,8 @@ const PRECACHE_ASSETS = [
   "./src/games/chroma-flood/index.js",
   "./src/games/prism-breaker/engine.js",
   "./src/games/prism-breaker/index.js",
+  "./src/games/lumen-pipe/engine.js",
+  "./src/games/lumen-pipe/index.js",
 ];
 
 self.addEventListener("install", (event) => {
