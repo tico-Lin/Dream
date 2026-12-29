@@ -26,6 +26,15 @@ npm run build:web   # 同步靜態資產至 dist/（供 Tauri v2 打包）
 ```
 
 ## 版本紀錄
+### v2.29.0
+- **《節拍重擊》選曲和弦試聽、小節首拍線層級、失焦暫停與零 GC 渲染打磨（`src/games/beat-drop/index.js`）**：
+  - **選曲卡片和弦試聽**：點選任一曲目卡片即以該曲代表和弦（`track.chords[0]`）播放 0.28s 柔和預覽音色，搭配 `140ms` 防連點節流與 `comfortMode` 音量縮放（0.11 vs 0.16），零新按鈕、3 秒聽出每首歌的節奏氛圍。
+  - **小節首拍強拍線視覺層級**：將跑道節拍線區分為弱拍細線（`lineWidth = 1`）與小節第 1 拍強拍線（`b % 4 === 0`、`lineWidth = 2`、低不透明度護眼主題色），兼具色覺友善線寬差異且絕不搶音符焦點。
+  - **`window blur` 冪等自動暫停與恢復時鐘校準**：遊玩中切換視窗或拉下通知列立即觸發與 `visibilitychange` 相同的冪等暫停（切回不自動開打，守住 `resumeGuardUntilMs` 防誤觸），並修正 `setPaused(false)` 先 `audio.unlock()` 再讀取 `audio.currentTime` 的時鐘順序，於 `destroy()` 成對卸載監聽器。
+  - **零 GC 座標與色碼快取**：以預配置 `hitPt` 與 `HEX_RGB_CACHE` 消除每幀物件與正規表達式配置。
+- **自動化驗證升級至 143 套（`scripts/verify-dream2.mjs`）**：新增 Tests 142–143 無頭實機掛載行為測試（實測 `beat-drop` 選曲和弦試聽與 140ms 防連點節流、`comfortMode` 音量縮放、`window blur` 冪等暫停與 `resumeGuardUntilMs` 防誤觸、強拍線雙線寬繪製、`destroy()` 清理與 v2.29.0 版本同步）。
+- **離線快取更新**：`package.json` 升級至 `2.29.0`，`sw.js` 快取命名空間更新為 `dream-arcade-v2.29.0`。
+
 ### v2.28.0
 - **《星軌彈射》單手瞄準防多指搶奪、失焦靜默歸位與零 GC 座標防護（`src/games/star-ricochet/index.js`）**：
   - 補齊多指 `pointerdown` 防搶奪守衛（`if (... || isDragging) return`）與 `canvas.setPointerCapture`，杜絕單手握持時掌緣或第二指覆蓋 `activePointerId` 導致瞄準瞬移或提前誤射。

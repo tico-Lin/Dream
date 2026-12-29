@@ -148,7 +148,7 @@ function advanceEchoToState(ep, targetState, maxSteps = 2000) {
   assert.equal(ep.state, targetState, `Expected ECHO PULSE state ${targetState}, got ${ep.state}`);
 }
 
-console.log("[verify-dream2] Running Dream 2.0 v2.28.0 automated verification...");
+console.log("[verify-dream2] Running Dream 2.0 v2.29.0 automated verification...");
 
 test("1. AudioEngine MIDI-to-frequency accuracy", () => {
   assert.ok(Math.abs(midiToFreq(69) - 440) < 1e-6);
@@ -259,8 +259,8 @@ test("6. Cartridge registry (6 quadrants) & isolated Legacy Vault integrity", ()
 test("7. Version sync & Service Worker PRECACHE_ASSETS zero-404 integrity (2.16.0)", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const sw = readFileSync(resolve(root, "sw.js"), "utf8");
-  assert.equal(pkg.version, "2.28.0");
-  assert.ok(sw.includes("dream-arcade-v2.28.0"));
+  assert.equal(pkg.version, "2.29.0");
+  assert.ok(sw.includes("dream-arcade-v2.29.0"));
 
   const match = sw.match(/const PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, "PRECACHE_ASSETS array must exist in sw.js");
@@ -3843,18 +3843,140 @@ await (async () => {
   }
 })();
 
-// 141. v2.28.0 release version, SW cache, README changelog & star-ricochet narrow-screen clearance sync
-test("141. v2.28.0 release files (package.json, sw.js, README.md) and star-ricochet guards align", () => {
+// 141. v2.28.0 historical changelog & star-ricochet narrow-screen clearance guard sync
+test("141. v2.28.0 README changelog and star-ricochet guards remain intact", () => {
   const srSrc = readFileSync(resolve(root, "src/games/star-ricochet/index.js"), "utf8");
   assert.ok(srSrc.includes("const topPad = viewW < 500 ? 138 : 78;"), "star-ricochet narrow topPad must be 138px");
   assert.ok(srSrc.includes("function updatePointerWorld("), "star-ricochet must use zero-GC updatePointerWorld");
   assert.ok(srSrc.includes("engine.state !== STATE_AIM || resultShown || isDragging"), "star-ricochet must guard multi-touch re-entry");
+  const readme = readFileSync(resolve(root, "README.md"), "utf8");
+  assert.ok(readme.includes("### v2.28.0"));
+});
+
+// 142. v2.29.0 Behavioral headless mount test: beat-drop chord preview throttle, comfortMode gain, downbeat grid, window blur pause & destroy cleanup
+await (async () => {
+  const name = "142. Behavioral mount: beat-drop track chord preview throttle, comfortMode scaling, downbeat lineWidth=2, window blur idempotent pause & destroy cleanup";
+  try {
+    const prevWindow = globalThis.window, prevDoc = globalThis.document, prevRaf = globalThis.requestAnimationFrame, prevCaf = globalThis.cancelAnimationFrame;
+    const winListeners = new Map(), docListeners = new Map(), strokeWidths = [], createdEls = [], chordCalls = [];
+    const addL = (m, t, fn) => { if (!m.has(t)) m.set(t, new Set()); m.get(t).add(fn); };
+    const remL = (m, t, fn) => { if (m.has(t)) m.get(t).delete(fn); };
+    const fire = (m, t, ev = {}) => { for (const fn of [...(m.get(t) || [])]) fn(ev); };
+    const mockCtx = {
+      setTransform() {}, save() {}, restore() {}, translate() {}, scale() {}, fillRect() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, roundRect() {}, fill() {}, fillText() {},
+      stroke() { strokeWidths.push(this.lineWidth); },
+      createLinearGradient() { return { addColorStop() {} }; },
+      createRadialGradient() { return { addColorStop() {} }; },
+      lineWidth: 1, strokeStyle: "", fillStyle: "", globalAlpha: 1, font: "", textAlign: "", textBaseline: "",
+    };
+    const makeEl = (tag) => {
+      const ls = new Map(), cls = new Set();
+      let html = "", qMap = new Map(), tBtns = [];
+      return {
+        tagName: tag.toUpperCase(), className: "", dataset: {}, style: {}, textContent: "", width: 360, height: 640,
+        classList: { add(c) { cls.add(c); }, remove(c) { cls.delete(c); }, contains(c) { return cls.has(c); }, toggle(c, f) { if (f) cls.add(c); else cls.delete(c); } },
+        setAttribute() {}, getBoundingClientRect() { return { left: 0, top: 0, width: 360, height: 640 }; },
+        getContext() { return mockCtx; }, appendChild(ch) { return ch; },
+        addEventListener(t, fn) { addL(ls, t, fn); }, removeEventListener(t, fn) { remL(ls, t, fn); },
+        dispatch(t, ev = {}) { fire(ls, t, ev); }, blur() {}, focus() {}, closest() { return null; },
+        querySelector(s) { return qMap.get(s) || null; },
+        querySelectorAll(s) { return s === "[data-track]" ? tBtns : s === "#bdStems span" ? [makeEl("span"), makeEl("span"), makeEl("span"), makeEl("span")] : []; },
+        get innerHTML() { return html; },
+        set innerHTML(v) {
+          html = String(v); qMap = new Map(); tBtns = [];
+          if (html.includes("bdBackBtn")) { qMap.set("#bdScore", makeEl("div")); qMap.set("#bdBackBtn", makeEl("button")); qMap.set("#bdRestartBtn", makeEl("button")); }
+          if (html.includes("bdStartBtn")) {
+            for (const tid of ["sunday-breeze", "neon-pulse", "midnight-groove", "hyper-nova"]) {
+              const tb = makeEl("button"); tb.dataset.track = tid; tBtns.push(tb); qMap.set(`[data-track="${tid}"]`, tb);
+            }
+            qMap.set("#bdStartBtn", makeEl("button"));
+          }
+          if (html.includes("bdResumeBtn")) { qMap.set("#bdResumeBtn", makeEl("button")); qMap.set("#bdPauseRestartBtn", makeEl("button")); qMap.set("#bdPauseExitBtn", makeEl("button")); }
+          if (html.includes("bdPlayAgain")) { qMap.set("#bdPlayAgain", makeEl("button")); qMap.set("#bdChangeTrack", makeEl("button")); }
+        },
+      };
+    };
+    let rafCb = null, unlockCalls = 0, fakeAudioTime = 1.0, comfortFlag = false, destroy = null;
+    globalThis.window = { innerWidth: 360, innerHeight: 640, devicePixelRatio: 1, addEventListener: (t, fn) => addL(winListeners, t, fn), removeEventListener: (t, fn) => remL(winListeners, t, fn) };
+    globalThis.document = { hidden: false, createElement: (tag) => { const e = makeEl(tag); createdEls.push(e); return e; }, addEventListener: (t, fn) => addL(docListeners, t, fn), removeEventListener: (t, fn) => remL(docListeners, t, fn) };
+    globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+    globalThis.cancelAnimationFrame = () => {};
+    const mockAudio = {
+      ctx: {}, get currentTime() { return fakeAudioTime; }, unlock() { unlockCalls++; },
+      playUiClick() {}, playChord(time, notes, dur, gain) { chordCalls.push({ time, notes, dur, gain }); },
+      playKick() {}, playSnare() {}, playHat() {}, playBass() {}, playLead() {}, playHitFeedback() {}, playNewBestFanfare() {},
+    };
+    try {
+      const { mountBeatDrop } = await import("../src/games/beat-drop/index.js");
+      destroy = mountBeatDrop(makeEl("div"), { audio: mockAudio, getSettings: () => ({ comfortMode: comfortFlag, audioOffsetMs: 0 }), onExit: () => {}, onScoreSaved: () => {} });
+      assert.equal(winListeners.get("blur")?.size || 0, 2, "beat-drop + InputRouter must attach window blur listeners");
+      assert.equal(docListeners.get("visibilitychange")?.size || 0, 2, "beat-drop + InputRouter must keep Test 58 visibilitychange listeners");
+      const overlayEl = createdEls.find((el) => el.className === "bd-overlay");
+      assert.ok(overlayEl, "bd-overlay must be created");
+
+      overlayEl.querySelector('[data-track="neon-pulse"]').dispatch("click", { detail: 1 });
+      assert.equal(chordCalls.length, 1, "first track card click must play chord preview");
+      const normalGain = chordCalls[0].gain;
+      assert.ok(normalGain > 0.14 && normalGain <= 0.17, "normal chord preview gain should be ~0.16");
+      assert.equal(chordCalls[0].dur, 0.28, "chord preview duration must be 0.28s");
+
+      overlayEl.querySelector('[data-track="midnight-groove"]').dispatch("click", { detail: 1 });
+      assert.equal(chordCalls.length, 1, "rapid track card click within 140ms must be throttled");
+
+      await new Promise((r) => setTimeout(r, 155));
+      comfortFlag = true;
+      overlayEl.querySelector('[data-track="sunday-breeze"]').dispatch("click", { detail: 1 });
+      assert.equal(chordCalls.length, 2, "click after cooldown must play preview chord");
+      assert.ok(chordCalls[1].gain < normalGain, "comfortMode preview gain must be strictly softer than normal mode");
+
+      overlayEl.querySelector("#bdStartBtn").dispatch("click", { detail: 1 });
+      assert.ok(overlayEl.classList.contains("hidden"), "overlay must hide when playing starts");
+      fakeAudioTime = 2.0; strokeWidths.length = 0;
+      if (rafCb) rafCb(1000);
+      assert.ok(strokeWidths.includes(2), "beat-drop playing frame must draw strong bar downbeat lines (lineWidth=2)");
+      assert.ok(strokeWidths.includes(1), "beat-drop playing frame must draw weak beat lines (lineWidth=1)");
+
+      fire(winListeners, "blur");
+      assert.ok(!overlayEl.classList.contains("hidden") && overlayEl.innerHTML.includes("bdResumeBtn"), "window blur while playing must pause");
+      globalThis.document.hidden = true;
+      fire(docListeners, "visibilitychange");
+      assert.ok(!overlayEl.classList.contains("hidden"), "visibilitychange after blur pause must remain idempotently paused");
+
+      const unlockBefore = unlockCalls;
+      overlayEl.querySelector("#bdResumeBtn").dispatch("click", { detail: 1 });
+      assert.ok(unlockCalls > unlockBefore, "resuming from pause must call audio.unlock()");
+      assert.ok(overlayEl.classList.contains("hidden"), "resuming must hide pause overlay");
+    } finally {
+      if (destroy) destroy();
+      assert.equal(winListeners.get("blur")?.size || 0, 0, "destroy() must remove window blur listeners");
+      assert.equal(docListeners.get("visibilitychange")?.size || 0, 0, "destroy() must remove visibilitychange listeners");
+      globalThis.window = prevWindow; globalThis.document = prevDoc; globalThis.requestAnimationFrame = prevRaf; globalThis.cancelAnimationFrame = prevCaf;
+    }
+    passed++;
+  } catch (err) {
+    console.error(`FAIL: ${name}`);
+    throw err;
+  }
+})();
+
+// 143. v2.29.0 release version, SW cache, README changelog & beat-drop source guards sync
+test("143. v2.29.0 release files (package.json, sw.js, README.md) and beat-drop guards align", () => {
+  const bdSrc = readFileSync(resolve(root, "src/games/beat-drop/index.js"), "utf8");
+  assert.ok(bdSrc.includes("const PREVIEW_COOLDOWN_MS = 140;"), "beat-drop must define 140ms preview cooldown");
+  assert.ok(bdSrc.includes("const HEX_RGB_CACHE = Object.create(null);"), "beat-drop must cache parsed hex RGB");
+  assert.ok(bdSrc.includes("function onWindowBlur()"), "beat-drop must define window blur auto-pause");
+  assert.ok(bdSrc.includes('window.removeEventListener("blur", onWindowBlur)'), "beat-drop destroy() must remove blur listener");
+  assert.ok(bdSrc.includes("if (b % 4 !== 0) continue;"), "beat-drop must draw separate strong bar downbeat lines");
+  const unlockIdx = bdSrc.indexOf("audio.unlock();", bdSrc.indexOf("function setPaused("));
+  const deltaIdx = bdSrc.indexOf("const pauseDelta =", bdSrc.indexOf("function setPaused("));
+  assert.ok(unlockIdx > 0 && deltaIdx > unlockIdx, "setPaused(false) must call audio.unlock() before computing pauseDelta");
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const swSrc = readFileSync(resolve(root, "sw.js"), "utf8");
   const readme = readFileSync(resolve(root, "README.md"), "utf8");
-  assert.equal(pkg.version, "2.28.0");
-  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.28.0";'));
-  assert.ok(readme.includes("### v2.28.0"));
+  assert.equal(pkg.version, "2.29.0");
+  assert.ok(swSrc.includes('const CACHE_NAME = "dream-arcade-v2.29.0";'));
+  assert.ok(readme.includes("### v2.29.0"));
 });
 
 console.log(`[verify-dream2] ALL ${passed}/${passed} SUITES PASSED!`);

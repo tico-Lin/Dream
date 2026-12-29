@@ -13,6 +13,8 @@ import { BeatDropEngine } from "./engine.js";
 const APPROACH_SEC = 1.45; // Note travel time from top to hit ring
 const LOOKAHEAD_SEC = 0.14; // Audio scheduler lookahead window
 const DEFAULT_MIX = Object.freeze({ kick: 1, snare: 1, hat: 1, chord: 1, bass: 1, lead: 1 });
+const PREVIEW_COOLDOWN_MS = 140;
+const HEX_RGB_CACHE = Object.create(null);
 
 export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -65,6 +67,8 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let holdGlow = 0;
   let pausedAtAudioTime = 0;
   let resumeGuardUntilMs = 0;
+  let lastPreviewMs = 0;
+  const hitPt = { x: 180, y: 499.2, radius: 34.2 };
   let bgGrad = null;
   let bgGradComfort = null;
   let bgGradH = 0;
@@ -90,11 +94,10 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function getHitPoint() {
-    return {
-      x: width * 0.5,
-      y: height * 0.78,
-      radius: Math.max(30, Math.min(44, width * 0.095)),
-    };
+    hitPt.x = width * 0.5;
+    hitPt.y = height * 0.78;
+    hitPt.radius = Math.max(30, Math.min(44, width * 0.095));
+    return hitPt;
   }
 
   function renderReadyOverlay(focusTrackId = null) {
@@ -135,6 +138,15 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         audio.playUiClick(720);
         selectedTrackId = btn.dataset.track;
         engine.loadTrack(selectedTrackId);
+        const nowMs = performance.now();
+        const previewChord = engine.track.chords && engine.track.chords[0];
+        if (audio.ctx && previewChord && previewChord.length > 0 && nowMs - lastPreviewMs >= PREVIEW_COOLDOWN_MS) {
+          lastPreviewMs = nowMs;
+          const comfort = Boolean(getSettings().comfortMode);
+          const mix = engine.track.mix || DEFAULT_MIX;
+          const previewGain = (comfort ? 0.11 : 0.16) * (mix.chord ?? 1);
+          audio.playChord(audio.currentTime + 0.01, previewChord, 0.28, previewGain);
+        }
         renderReadyOverlay(viaKeyboard ? selectedTrackId : null);
       });
     });
@@ -233,13 +245,13 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       pausedAtAudioTime = audio.currentTime;
       renderPauseOverlay();
     } else {
+      audio.unlock();
       const pauseDelta = Math.max(0, audio.currentTime - pausedAtAudioTime);
       audioStartTime += pauseDelta;
       lastFrameMs = 0;
       resumeGuardUntilMs = performance.now() + 180;
       engine.setPaused(false);
       overlay.classList.add("hidden");
-      audio.unlock();
       audio.playUiClick(720);
     }
     return engine.paused;
@@ -462,19 +474,36 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     ctx.lineTo(hit.x + laneW * 0.5, height);
     ctx.stroke();
 
-    // 3. Beat grid lines scrolling smoothly
+    // 3. Beat grid lines scrolling smoothly (strong bar downbeat b % 4 === 0 vs weak beats)
     if (state === "playing") {
       const startBeat = Math.max(0, Math.floor((songTime - 0.2) / engine.secPerBeat));
       const endBeat = Math.ceil((songTime + APPROACH_SEC) / engine.secPerBeat);
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      const laneLeft = hit.x - laneW * 0.5;
+      const laneRight = hit.x + laneW * 0.5;
+
+      ctx.strokeStyle = "rgba(255,255,255,0.075)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let b = startBeat; b <= endBeat; b++) {
+        if (b % 4 === 0) continue;
         const dt = b * engine.secPerBeat - songTime;
         const y = hit.y - dt * pxPerSec;
         if (y < 0 || y > height) continue;
-        ctx.moveTo(hit.x - laneW * 0.5, y);
-        ctx.lineTo(hit.x + laneW * 0.5, y);
+        ctx.moveTo(laneLeft, y);
+        ctx.lineTo(laneRight, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = hexAlpha(track.accent, comfort ? 0.18 : 0.28);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let b = startBeat; b <= endBeat; b++) {
+        if (b % 4 !== 0) continue;
+        const dt = b * engine.secPerBeat - songTime;
+        const y = hit.y - dt * pxPerSec;
+        if (y < 0 || y > height) continue;
+        ctx.moveTo(laneLeft, y);
+        ctx.lineTo(laneRight, y);
       }
       ctx.stroke();
     }
@@ -664,6 +693,12 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     }
   }
 
+  function onWindowBlur() {
+    if (state === "playing" && !engine.paused) {
+      setPaused(true);
+    }
+  }
+
   function onPauseKeyDown(e) {
     if (state !== "playing" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
@@ -676,6 +711,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
 
   resize();
   window.addEventListener("resize", resize);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("keydown", onPauseKeyDown);
   renderReadyOverlay();
@@ -685,6 +721,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     destroyed = true;
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
+    window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("keydown", onPauseKeyDown);
     bgGrad = null;
@@ -695,9 +732,12 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
 }
 
 function hexAlpha(hex, alpha) {
-  const clean = hex.replace("#", "");
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+  let rgb = HEX_RGB_CACHE[hex];
+  if (!rgb) {
+    const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
+    const n = parseInt(clean, 16);
+    rgb = `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+    HEX_RGB_CACHE[hex] = rgb;
+  }
+  return `rgba(${rgb},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
 }
