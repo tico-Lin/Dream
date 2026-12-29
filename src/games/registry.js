@@ -165,6 +165,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "pulse-catch",
+    title: "星雨接接樂",
+    enTitle: "PULSE CATCH",
+    category: "經典街機",
+    tagline: "底部滑軌無遮擋單指接星，核心完美連擊疊加五聲律動",
+    accent: "#38bdf8",
+    secondary: "#fbbf24",
+    icon: "★",
+    status: "playable",
+    badge: "星雨接接",
+    load: async () => {
+      const mod = await import("./pulse-catch/index.js");
+      return mod.mountPulseCatch;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
