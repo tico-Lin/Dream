@@ -101,6 +101,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "grid-2048",
+    title: "霓虹 2048",
+    enTitle: "GRID 2048",
+    category: "經典益智",
+    tagline: "滑動合併相同數字，110ms 絲滑補間與五聲音階連鎖合成",
+    accent: "#00f5d4",
+    secondary: "#ffd166",
+    icon: "⊞",
+    status: "playable",
+    badge: "經典2048",
+    load: async () => {
+      const mod = await import("./grid-2048/index.js");
+      return mod.mountGrid2048;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
