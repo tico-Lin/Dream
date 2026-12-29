@@ -229,6 +229,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "chroma-flood",
+    title: "光域擴散",
+    enTitle: "CHROMA FLOOD",
+    category: "經典益智",
+    tagline: "零時間壓力 10×10 染域擴張，五色幾何雙編碼與波紋連吞五聲律動",
+    accent: "#22d3ee",
+    secondary: "#f472b6",
+    icon: "◈",
+    status: "playable",
+    badge: "經典染域",
+    load: async () => {
+      const mod = await import("./chroma-flood/index.js");
+      return mod.mountChromaFlood;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
