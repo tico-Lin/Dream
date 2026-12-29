@@ -389,6 +389,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-putt",
+    title: "光稜推桿",
+    enTitle: "PRISM PUTT",
+    category: "經典益智",
+    tagline: "單指任意處拉弓瞄準與牆面光學折射，輕鬆／標準／挑戰三段節奏一桿進洞",
+    accent: "#34d399",
+    secondary: "#38bdf8",
+    icon: "⛳",
+    status: "playable",
+    badge: "迷你高爾夫",
+    load: async () => {
+      const mod = await import("./prism-putt/index.js");
+      return mod.mountPrismPutt;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
