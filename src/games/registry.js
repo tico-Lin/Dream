@@ -373,6 +373,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-bubble",
+    title: "光稜泡泡龍",
+    enTitle: "PRISM BUBBLE",
+    category: "經典街機",
+    tagline: "拖曳瞄準單折射牆壁反彈，同色三顆爆裂與懸空群組雪崩墜落超解壓",
+    accent: "#22d3ee",
+    secondary: "#f472b6",
+    icon: "◌",
+    status: "playable",
+    badge: "經典泡泡",
+    load: async () => {
+      const mod = await import("./prism-bubble/index.js");
+      return mod.mountPrismBubble;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
