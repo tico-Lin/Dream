@@ -1,12 +1,20 @@
 /**
- * Dream 2.0 — Unified Local Persistence & Cross-Device Save Code
+ * Dream 2.0 — Unified Local Persistence, Daily Seed Challenge, Star Progress & Cross-Device Save Code
  * Zero external dependencies; safe in both Browser and headless Node tests.
  */
 
 const STORAGE_KEY = "dream_arcade_v2";
 const SAVE_PREFIX = "DRM2-";
 const VALID_GAME_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const VALID_DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_FAVORITES = 48;
+
+const DEFAULT_DAILY = Object.freeze({
+  lastDate: null,
+  streak: 0,
+  bestStreak: 0,
+  totalCompleted: 0,
+});
 
 const DEFAULT_STATE = Object.freeze({
   version: 2,
@@ -18,6 +26,7 @@ const DEFAULT_STATE = Object.freeze({
     lastPlayedId: null,
   },
   favorites: [],
+  daily: DEFAULT_DAILY,
   records: {},
 });
 
@@ -27,6 +36,82 @@ function sanitizeGameId(val) {
   if (!VALID_GAME_ID_RE.test(trimmed)) return null;
   if (trimmed === "__proto__" || trimmed === "constructor" || trimmed === "prototype") return null;
   return trimmed;
+}
+
+export function sanitizeDateKey(val) {
+  if (typeof val !== "string") return null;
+  const m = VALID_DATE_KEY_RE.exec(val.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 2000 || y > 2199 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+export function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function dayDiffBetweenKeys(prevKey, nextKey) {
+  const a = sanitizeDateKey(prevKey);
+  const b = sanitizeDateKey(nextKey);
+  if (!a || !b) return null;
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  const aDays = Math.floor(Date.UTC(ay, am - 1, ad) / 86400000);
+  const bDays = Math.floor(Date.UTC(by, bm - 1, bd) / 86400000);
+  return bDays - aDays;
+}
+
+export function computeDailyChallenge(dateKey, playableGames) {
+  const cleanKey = sanitizeDateKey(dateKey) || getLocalDateKey();
+  const list = Array.isArray(playableGames)
+    ? playableGames.filter((g) => g && g.id && g.status === "playable")
+    : [];
+  const str = `dream2:${cleanKey}`;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const seed = h >>> 0;
+  const sorted = [...list].sort((a, b) => a.id.localeCompare(b.id));
+  const game = sorted.length > 0 ? sorted[seed % sorted.length] : null;
+  return {
+    dateKey: cleanKey,
+    seedCode: `#${cleanKey.replace(/-/g, "")}`,
+    seed,
+    game,
+  };
+}
+
+export function computeCartridgeStars(rec) {
+  if (!rec || typeof rec !== "object") return 0;
+  const plays = Math.max(0, Math.floor(Number(rec.plays) || 0));
+  if (plays < 1) return 0;
+  const score = Math.max(0, Math.floor(Number(rec.bestScore) || 0));
+  const rank = sanitizeRank(rec.bestRank);
+  if (rank === "A" || rank === "S" || (plays >= 5 && score >= 500)) return 3;
+  if (rank === "B" || (plays >= 3 && score > 0)) return 2;
+  return 1;
+}
+
+export function computeHubStarSummary(records, playableIds) {
+  const ids = Array.isArray(playableIds) ? playableIds : [];
+  let earned = 0;
+  const max = ids.length * 3;
+  for (const id of ids) {
+    earned += computeCartridgeStars(records && records[id]);
+  }
+  return { earned, max };
 }
 
 export function sanitizeFavorites(list) {
@@ -43,6 +128,18 @@ export function sanitizeFavorites(list) {
   return out;
 }
 
+export function sanitizeDaily(raw) {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_DAILY };
+  const lastDate = sanitizeDateKey(raw.lastDate);
+  const streak = lastDate ? Math.max(0, Math.min(99999, Math.floor(Number(raw.streak) || 0))) : 0;
+  const bestStreak = Math.max(streak, Math.min(99999, Math.floor(Number(raw.bestStreak) || 0)));
+  const totalCompleted = Math.max(
+    streak > 0 ? 1 : 0,
+    Math.min(99999, Math.floor(Number(raw.totalCompleted) || 0))
+  );
+  return { lastDate, streak, bestStreak, totalCompleted };
+}
+
 export function resolveInitialComfortMode(settings, prefersReducedMotion) {
   if (!settings || typeof settings !== "object") return Boolean(prefersReducedMotion);
   if (settings.comfortInitialized) return Boolean(settings.comfortMode);
@@ -54,6 +151,7 @@ function cloneDefault() {
     version: 2,
     settings: { ...DEFAULT_STATE.settings },
     favorites: [],
+    daily: { ...DEFAULT_DAILY },
     records: {},
   };
 }
@@ -112,6 +210,7 @@ export function normalizeState(raw) {
     base.settings.lastPlayedId = sanitizeGameId(raw.settings.lastPlayedId);
   }
   base.favorites = sanitizeFavorites(raw.favorites);
+  base.daily = sanitizeDaily(raw.daily);
   if (raw.records && typeof raw.records === "object") {
     for (const [gameId, rec] of Object.entries(raw.records)) {
       const safeId = sanitizeGameId(gameId);
@@ -206,6 +305,29 @@ export function recordGameResult(gameId, { score = 0, combo = 0, rank = "C", acc
   return { state: saved, isNewBest, isTrackBest, record: saved.records[safeId] };
 }
 
+export function recordDailyCompletion(dateKey = getLocalDateKey()) {
+  const cleanKey = sanitizeDateKey(dateKey);
+  const state = loadState();
+  if (!cleanKey) return { state, updated: false };
+
+  const cur = sanitizeDaily(state.daily);
+  if (cur.lastDate) {
+    const diff = dayDiffBetweenKeys(cur.lastDate, cleanKey);
+    if (diff === 0 || diff === null || diff < 0) {
+      return { state, updated: false };
+    }
+    cur.streak = diff === 1 ? cur.streak + 1 : 1;
+  } else {
+    cur.streak = 1;
+  }
+  cur.lastDate = cleanKey;
+  cur.bestStreak = Math.max(cur.bestStreak, cur.streak);
+  cur.totalCompleted += 1;
+  state.daily = cur;
+  const saved = saveState(state);
+  return { state: saved, updated: true };
+}
+
 export function updateSettings(patch) {
   const state = loadState();
   state.settings = { ...state.settings, ...patch };
@@ -269,6 +391,35 @@ function pickHigherRank(a, b) {
   return (RANK_ORDER[rb] || 0) > (RANK_ORDER[ra] || 0) ? rb : ra;
 }
 
+function mergeDaily(aRaw, bRaw) {
+  const a = sanitizeDaily(aRaw);
+  const b = sanitizeDaily(bRaw);
+  let lastDate = a.lastDate || b.lastDate;
+  let streak = Math.max(a.streak, b.streak);
+  if (a.lastDate && b.lastDate) {
+    const diff = dayDiffBetweenKeys(a.lastDate, b.lastDate);
+    if (diff > 0) {
+      lastDate = b.lastDate;
+      streak = b.streak;
+    } else if (diff < 0) {
+      lastDate = a.lastDate;
+      streak = a.streak;
+    } else {
+      lastDate = a.lastDate;
+      streak = Math.max(a.streak, b.streak);
+    }
+  } else if (b.lastDate && !a.lastDate) {
+    lastDate = b.lastDate;
+    streak = b.streak;
+  } else if (a.lastDate && !b.lastDate) {
+    lastDate = a.lastDate;
+    streak = a.streak;
+  }
+  const bestStreak = Math.max(a.bestStreak, b.bestStreak, streak);
+  const totalCompleted = Math.max(a.totalCompleted, b.totalCompleted);
+  return sanitizeDaily({ lastDate, streak, bestStreak, totalCompleted });
+}
+
 export function mergeStates(localState, incomingState) {
   const local = normalizeState(localState);
   const incoming = normalizeState(incomingState);
@@ -280,6 +431,7 @@ export function mergeStates(localState, incomingState) {
     lastPlayedId: local.settings.lastPlayedId || incoming.settings.lastPlayedId,
   };
   merged.favorites = sanitizeFavorites([...local.favorites, ...incoming.favorites]);
+  merged.daily = mergeDaily(local.daily, incoming.daily);
 
   const gameIds = new Set([
     ...Object.keys(local.records),
