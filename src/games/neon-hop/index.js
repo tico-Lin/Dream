@@ -329,43 +329,29 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
           lastAudioMs = nowMs;
           const idx = Math.min(PENTATONIC.length - 1, engine.combo % PENTATONIC.length);
           const midi = a === DIR_UP ? PENTATONIC[idx] : 52;
-          audio?.playTone?.(midiToFreq(midi), {
-            duration: 0.06,
-            gain: 0.11,
-            type: "triangle",
-          });
+          audio?.playLead?.(0, midi, 0.06, 0.11);
         }
       } else if (type === EVT_MEDIAN) {
         for (let k = 0; k < CHORD_MEDIAN.length; k++) {
-          audio?.playTone?.(midiToFreq(CHORD_MEDIAN[k]), {
-            duration: 0.18,
-            gain: 0.11,
-            type: "triangle",
-            delay: k * 0.035,
-          });
+          audio?.playLead?.((audio?.currentTime || 0) + k * 0.035, CHORD_MEDIAN[k], 0.18, 0.11);
         }
         const pos = engine.getPlayerWorldPos();
-        feel.ring?.(pos.x, engine.rowToWorldY(pos.row), comfort ? "#68b596" : "#34d399", comfort ? 0.5 : 0.9);
+        feel.spawnRing(pos.x, engine.rowToWorldY(pos.row), 10, comfort ? 44 : 74, comfort ? "#68b596" : "#34d399", 0.3, 3.5, comfort);
       } else if (type === EVT_CLOSE_CALL) {
-        audio?.playTone?.(midiToFreq(81), { duration: 0.09, gain: 0.13, type: "sine" });
+        audio?.playLead?.(0, 81, 0.09, 0.13);
         const pos = engine.getPlayerWorldPos();
-        feel.burst?.(pos.x, engine.rowToWorldY(pos.row), comfort ? "#cfb05c" : "#fbbf24", 6);
+        feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), 6, comfort ? "#cfb05c" : "#fbbf24", 70, 170, 3.5, comfort);
       } else if (type === EVT_HIT) {
         for (let k = 0; k < CHORD_OVER.length; k++) {
-          audio?.playTone?.(midiToFreq(CHORD_OVER[k]), {
-            duration: 0.22,
-            gain: 0.12,
-            type: "sawtooth",
-            delay: k * 0.03,
-          });
+          audio?.playLead?.((audio?.currentTime || 0) + k * 0.03, CHORD_OVER[k], 0.22, 0.12);
         }
         const pos = engine.getPlayerWorldPos();
-        feel.burst?.(pos.x, engine.rowToWorldY(pos.row), comfort ? "#c97482" : "#f43f5e", comfort ? 6 : 12);
+        feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), comfort ? 6 : 12, comfort ? "#c97482" : "#f43f5e", 80, 220, 4, comfort);
         const isNewBest = persistScore();
         showOverOverlay(true, isNewBest);
       } else if (type === EVT_ADVANCE && b >= 5) {
         const pos = engine.getPlayerWorldPos();
-        feel.burst?.(pos.x, engine.rowToWorldY(pos.row), comfort ? "#62aec7" : "#22d3ee", 4);
+        feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), 4, comfort ? "#62aec7" : "#22d3ee", 60, 140, 3, comfort);
       }
     }
 
@@ -646,7 +632,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
     engine.step(dt);
     playEvents();
-    feel.update?.(dt);
+    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
     syncHud();
     render();
     rafId = requestAnimationFrame(frame);

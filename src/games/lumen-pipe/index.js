@@ -284,51 +284,37 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
           const ratio = engine.litCount / Math.max(1, engine.totalCells);
           const noteIdx = Math.min(PENTATONIC.length - 1, Math.floor(ratio * PENTATONIC.length));
           if (b > 0) {
-            audio?.playTone?.(midiToFreq(PENTATONIC[noteIdx]), {
-              duration: 0.085,
-              gain: 0.14,
-              type: "triangle",
-            });
+            audio?.playLead?.(0, PENTATONIC[noteIdx], 0.085, 0.14);
           } else {
-            audio?.playTone?.(midiToFreq(48 + (noteIdx % 5) * 2), {
-              duration: 0.045,
-              gain: 0.09,
-              type: "triangle",
-            });
+            audio?.playLead?.(0, 48 + (noteIdx % 5) * 2, 0.045, 0.09);
           }
         }
         const rect = engine.getCellRect(a);
         if (b > 0) {
-          feel.burst?.(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, comfort ? "#62aec7" : "#22d3ee", 5);
+          feel.spawnBurst(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, 5, comfort ? "#62aec7" : "#22d3ee", 60, 150, 3.5, comfort);
         }
       } else if (type === EVT_TERMINAL) {
         const noteIdx = Math.min(PENTATONIC.length - 1, 3 + (a % 6));
-        audio?.playTone?.(midiToFreq(PENTATONIC[noteIdx]), {
-          duration: 0.13,
-          gain: 0.14,
-          type: "sine",
-          delay: 0.02,
-        });
+        audio?.playLead?.((audio?.currentTime || 0) + 0.02, PENTATONIC[noteIdx], 0.13, 0.14);
       } else if (type === EVT_CLEAR) {
         for (let k = 0; k < CHORD_CLEAR.length; k++) {
-          audio?.playTone?.(midiToFreq(CHORD_CLEAR[k]), {
-            duration: 0.24,
-            gain: 0.14,
-            type: "triangle",
-            delay: k * 0.045,
-          });
+          audio?.playLead?.((audio?.currentTime || 0) + k * 0.045, CHORD_CLEAR[k], 0.24, 0.14);
         }
-        feel.ring?.(
+        feel.spawnRing(
           engine.boardX + engine.boardPx * 0.5,
           engine.boardY + engine.boardPx * 0.5,
+          16,
+          comfort ? 72 : 120,
           comfort ? "#62aec7" : "#22d3ee",
-          comfort ? 0.5 : 1.0
+          0.34,
+          4,
+          comfort
         );
         persistProgress();
       } else if (type === EVT_HINT || type === EVT_RESET) {
         audio?.playUiClick?.();
       } else if (type === EVT_NOOP) {
-        audio?.playTone?.(180, { duration: 0.035, gain: 0.05, type: "sine" });
+        audio?.playUiClick?.(180);
       }
     }
 
@@ -732,7 +718,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
 
     const prevStage = engine.stage;
     engine.step(dt);
-    feel.update?.(dt);
+    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
 
     if (engine.stage !== prevStage) {
       cursorIdx = engine.sourceIdx;
