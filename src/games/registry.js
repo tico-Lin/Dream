@@ -437,6 +437,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-climb",
+    title: "星梯躍升",
+    enTitle: "NEON CLIMB",
+    category: "經典街機",
+    tagline: "120Hz 垂直穿牆無盡彈跳，單指零遮擋拖曳、三種雙編碼平台與五聲音階躍升",
+    accent: "#22d3ee",
+    secondary: "#34d399",
+    icon: "⇪",
+    status: "playable",
+    badge: "無盡躍升",
+    load: async () => {
+      const mod = await import("./neon-climb/index.js");
+      return mod.mountNeonClimb;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
