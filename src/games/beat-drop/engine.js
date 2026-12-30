@@ -306,3 +306,22 @@ export class BeatDropEngine {
     };
   }
 }
+
+export function clampAudioOffsetMs(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-150, Math.min(150, Math.round(n)));
+}
+
+export function computeTapCalibrationOffsetMs(deltasMs, fallbackMs = 0) {
+  const safeFallback = clampAudioOffsetMs(fallbackMs);
+  if (!Array.isArray(deltasMs)) return safeFallback;
+  const valid = deltasMs
+    .map(Number)
+    .filter((d) => Number.isFinite(d) && Math.abs(d) <= 250)
+    .sort((a, b) => a - b);
+  if (valid.length < 3) return safeFallback;
+  const mid = valid.length >> 1;
+  const median = valid.length % 2 === 1 ? valid[mid] : (valid[mid - 1] + valid[mid]) * 0.5;
+  return clampAudioOffsetMs(Math.round(median / 5) * 5);
+}

@@ -496,7 +496,12 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 14px;
+  max-height: 224px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+  margin-bottom: 10px;
 }
 
 .bd-track-card {
@@ -1034,5 +1039,62 @@ body.comfort .cart-fav-btn {
 
 body.comfort .daily-play-btn,
 body.comfort .daily-progress-fill {
+  transition: none;
+}
+
+/* Phase D — BEAT DROP Inline Audio Offset Calibration */
+.bd-calib-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.bd-calib-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.bd-calib-val {
+  min-width: 52px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.bd-calib-btn,
+.bd-calib-tap {
+  appearance: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-0);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.bd-calib-tap.is-active {
+  border-color: var(--accent);
+  background: rgba(0, 245, 212, 0.18);
+  color: var(--accent);
+}
+
+body.comfort .bd-calib-btn,
+body.comfort .bd-calib-tap {
   transition: none;
 }

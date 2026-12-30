@@ -6,9 +6,9 @@
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, loadState } from "../../core/storage.js";
+import { recordGameResult, loadState, updateSettings } from "../../core/storage.js";
 import { BEAT_DROP_TRACKS, VALID_LANE_COUNTS, getTrackRecordKey, normalizeLaneCount } from "./tracks.js";
-import { BeatDropEngine } from "./engine.js";
+import { BeatDropEngine, clampAudioOffsetMs, computeTapCalibrationOffsetMs } from "./engine.js";
 
 const APPROACH_SEC = 1.45; // Note travel time from top to hit ring
 const LOOKAHEAD_SEC = 0.14; // Audio scheduler lookahead window
@@ -114,6 +114,31 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   let pausedAtAudioTime = 0;
   let resumeGuardUntilMs = 0;
   let lastPreviewMs = 0;
+  let audioOffsetMs = clampAudioOffsetMs(loadState().settings?.audioOffsetMs ?? getSettings().audioOffsetMs ?? 0);
+  let calibActive = false;
+  let calibStartTime = 0;
+  let calibNextBeat = 0;
+  let calibSamples = [];
+  const CALIB_BEAT_SEC = 0.5; // 120 BPM metronome driven by existing rAF loop (zero extra timers)
+  const CALIB_REQUIRED_TAPS = 4;
+  const CALIB_MAX_BEATS = 16;
+
+  function formatOffsetLabel(ms) {
+    return `${ms >= 0 ? "+" : ""}${ms}ms`;
+  }
+
+  function setAudioOffsetMs(nextMs) {
+    audioOffsetMs = clampAudioOffsetMs(nextMs);
+    updateSettings({ audioOffsetMs });
+  }
+
+  function stopCalibration() {
+    if (!calibActive) return;
+    calibActive = false;
+    calibStartTime = 0;
+    calibNextBeat = 0;
+    calibSamples = [];
+  }
 
   // Zero-GC preallocated multi-lane layout & per-lane visual/input buffers
   const hitPt = { x: 180, y: 499.2, radius: 34.2 };
@@ -233,6 +258,13 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
         <p class="bd-subtitle">${LANE_SUBTITLES[selectedLanes]}</p>
         <div class="bd-lane-switch" role="group" aria-label="軌道數選擇">${laneBtns}</div>
         <div class="bd-track-list">${trackCards}</div>
+        <div class="bd-calib-bar" role="group" aria-label="音畫延遲校準">
+          <span class="bd-calib-label">🎧 延遲</span>
+          <button class="bd-calib-btn" type="button" data-ui-control="1" id="bdOffsetDec" aria-label="減少延遲 5 毫秒">−5</button>
+          <span class="bd-calib-val" id="bdOffsetVal" aria-live="polite">${formatOffsetLabel(audioOffsetMs)}</span>
+          <button class="bd-calib-btn" type="button" data-ui-control="1" id="bdOffsetInc" aria-label="增加延遲 5 毫秒">+5</button>
+          <button class="bd-calib-tap${calibActive ? " is-active" : ""}" type="button" data-ui-control="1" id="bdCalibTapBtn" aria-pressed="${calibActive ? "true" : "false"}">${calibActive ? `跟拍點 ${calibSamples.length}/${CALIB_REQUIRED_TAPS}` : "點測"}</button>
+        </div>
         <button class="primary-cta" type="button" data-ui-control="1" id="bdStartBtn">開始打拍子</button>
       </div>
     `;
@@ -270,9 +302,70 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
       });
     });
 
+    const decBtn = overlay.querySelector("#bdOffsetDec");
+    const incBtn = overlay.querySelector("#bdOffsetInc");
+    const tapBtn = overlay.querySelector("#bdCalibTapBtn");
+    const valEl = overlay.querySelector("#bdOffsetVal");
+
+    if (decBtn) {
+      decBtn.addEventListener("click", (e) => {
+        if (e.detail > 0) decBtn.blur();
+        stopCalibration();
+        audio.unlock();
+        audio.playUiClick(620);
+        setAudioOffsetMs(audioOffsetMs - 5);
+        renderReadyOverlay(e.detail === 0 ? "#bdOffsetDec" : null);
+      });
+    }
+    if (incBtn) {
+      incBtn.addEventListener("click", (e) => {
+        if (e.detail > 0) incBtn.blur();
+        stopCalibration();
+        audio.unlock();
+        audio.playUiClick(760);
+        setAudioOffsetMs(audioOffsetMs + 5);
+        renderReadyOverlay(e.detail === 0 ? "#bdOffsetInc" : null);
+      });
+    }
+    if (tapBtn) {
+      tapBtn.addEventListener("click", (e) => {
+        const viaKeyboard = e.detail === 0;
+        if (!viaKeyboard) tapBtn.blur();
+        audio.unlock();
+        if (!calibActive) {
+          calibActive = true;
+          calibStartTime = audio.currentTime + 0.15;
+          calibNextBeat = 0;
+          calibSamples = [];
+          renderReadyOverlay(viaKeyboard ? "#bdCalibTapBtn" : null);
+          return;
+        }
+        const now = audio.currentTime;
+        const beatPos = (now - calibStartTime) / CALIB_BEAT_SEC;
+        if (beatPos >= -0.45) {
+          const nearestBeat = Math.max(0, Math.round(beatPos));
+          const deltaMs = (now - (calibStartTime + nearestBeat * CALIB_BEAT_SEC)) * 1000;
+          if (Math.abs(deltaMs) <= 250) {
+            calibSamples.push(deltaMs);
+          }
+        }
+        if (calibSamples.length >= CALIB_REQUIRED_TAPS) {
+          const calibrated = computeTapCalibrationOffsetMs(calibSamples, audioOffsetMs);
+          setAudioOffsetMs(calibrated);
+          stopCalibration();
+          audio.playUiClick(980);
+          renderReadyOverlay(viaKeyboard ? "#bdCalibTapBtn" : null);
+        } else {
+          tapBtn.textContent = `跟拍點 ${calibSamples.length}/${CALIB_REQUIRED_TAPS}`;
+          if (valEl) valEl.textContent = formatOffsetLabel(audioOffsetMs);
+        }
+      });
+    }
+
     const startBtn = overlay.querySelector("#bdStartBtn");
     startBtn.addEventListener("click", (e) => {
       if (e.detail > 0) startBtn.blur();
+      stopCalibration();
       startTrack(selectedTrackId, selectedLanes);
     });
     if (focusSelector) {
@@ -378,6 +471,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function startTrack(trackId, laneCount = selectedLanes) {
+    stopCalibration();
     audio.unlock();
     selectedTrackId = trackId;
     selectedLanes = normalizeLaneCount(laneCount);
@@ -400,7 +494,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   function getSongTimeSec() {
     if (state !== "playing") return 0;
     if (engine.paused) return engine.songTimeSec;
-    const offsetSec = (getSettings().audioOffsetMs || 0) / 1000;
+    const offsetSec = clampAudioOffsetMs(audioOffsetMs) / 1000;
     return audio.currentTime - audioStartTime - offsetSec;
   }
 
@@ -899,6 +993,17 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
     }
     feel.step(dt, comfort);
 
+    if (state === "ready" && calibActive) {
+      const now = audio.currentTime;
+      if (calibNextBeat >= CALIB_MAX_BEATS && now > calibStartTime + CALIB_MAX_BEATS * CALIB_BEAT_SEC) {
+        stopCalibration();
+        renderReadyOverlay();
+      } else if (now >= calibStartTime + calibNextBeat * CALIB_BEAT_SEC - 0.02 && calibNextBeat < CALIB_MAX_BEATS) {
+        audio.playUiClick(calibNextBeat % 4 === 0 ? 960 : 720);
+        calibNextBeat += 1;
+      }
+    }
+
     const songTime = getSongTimeSec();
     if (state === "playing" && !engine.paused) {
       scheduleMusic();
@@ -941,6 +1046,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function onVisibilityChange() {
+    if (document.hidden) stopCalibration();
     if (document.hidden && state === "playing" && !engine.paused) {
       setPaused(true);
     }
@@ -969,6 +1075,7 @@ export function mountBeatDrop(container, { audio, getSettings, onExit, onScoreSa
 
   return function destroy() {
     destroyed = true;
+    stopCalibration();
     cancelAnimationFrame(rafId);
     container.removeEventListener("pointerdown", onPointerDown);
     container.removeEventListener("lostpointercapture", onPointerUp);
