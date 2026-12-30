@@ -453,6 +453,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-orbit",
+    title: "星環躍遷",
+    enTitle: "NEON ORBIT",
+    category: "經典街機",
+    tagline: "120Hz 單鍵雙軌星環閃避，全螢幕零遮擋切換、尖刺障礙弧與節拍五聲連擊",
+    accent: "#a78bfa",
+    secondary: "#22d3ee",
+    icon: "◎",
+    status: "playable",
+    badge: "星環閃避",
+    load: async () => {
+      const mod = await import("./neon-orbit/index.js");
+      return mod.mountNeonOrbit;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
