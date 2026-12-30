@@ -469,6 +469,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-slide",
+    title: "光稜滑盤",
+    enTitle: "PRISM SLIDE",
+    category: "經典益智",
+    tagline: "零時間壓力 3×3／4×4 數字滑塊，單點整排連推、90ms 絲滑補間與歸位五聲律動",
+    accent: "#22d3ee",
+    secondary: "#34d399",
+    icon: "⊟",
+    status: "playable",
+    badge: "經典滑盤",
+    load: async () => {
+      const mod = await import("./prism-slide/index.js");
+      return mod.mountPrismSlide;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
