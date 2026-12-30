@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.69.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.70.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -56,6 +56,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.70.0**：主軸 A.2 結案 — 修復 `neon-slice`、`prism-reversi`、`neon-bastion`、`prism-sudoku`、`neon-whack` 5 款卡帶每幀未快取背景漸層 GC 壓力（實例級依 `comfortMode`/高度快取與 `destroy` 釋放），並將 `verify-all-cartridges.mjs` 升級為全館 42/42 零未快取漸層硬斷言。
 - **v2.69.0**：主軸 A.3 — 建立全館 42 卡帶統一合約驗證腳本 `scripts/verify-all-cartridges.mjs`（`npm run verify:all`），並將 `README.md` 從 101.5 KB 瘦身至 16 KB 以內以恢復單一原子同步。
 - **v2.68.0**：主軸 A.1 — `sw.js` 預快取從 96 檔瘦身為 11 檔核心大廳骨架 + 卡帶按需 Runtime Cache，並補上未快取卡帶離線提示。
 - **v2.67.0**：上架第 42 款卡帶《光陣打擊 / NEON WHACK》（45 秒 3×3 九宮格快打街機）。
