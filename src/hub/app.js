@@ -147,29 +147,39 @@ function renderHub() {
   featuredGrid.innerHTML = mainGames.map(renderCartridgeCard).join("");
   legacyGrid.innerHTML = legacyGames.map(renderCartridgeCard).join("");
 
-  document.querySelectorAll("[data-launch]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      launchGame(btn.dataset.launch);
+  [featuredGrid, legacyGrid].forEach((grid) => {
+    if (!grid) return;
+    grid.querySelectorAll("[data-launch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        launchGame(btn.dataset.launch);
+      });
     });
-  });
-
-  // Whole-card tap target (single trigger, ignoring inner button click)
-  document.querySelectorAll("[data-card-launch]").forEach((card) => {
-    card.addEventListener("click", (e) => {
-      if (e.target && e.target.closest && e.target.closest("button")) return;
-      launchGame(card.dataset.cardLaunch);
+    // Whole-card tap target (single trigger, ignoring inner button click)
+    grid.querySelectorAll("[data-card-launch]").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target && e.target.closest && e.target.closest("button")) return;
+        launchGame(card.dataset.cardLaunch);
+      });
     });
   });
 
   syncQuickResumeUI();
 }
 
+function teardownActiveGame() {
+  if (!activeDestroy) return;
+  const handle = activeDestroy;
+  activeDestroy = null;
+  if (typeof handle === "function") {
+    handle();
+  } else if (typeof handle.destroy === "function") {
+    handle.destroy();
+  }
+}
+
 function returnToHub() {
   launchSeq += 1;
-  if (activeDestroy) {
-    activeDestroy();
-    activeDestroy = null;
-  }
+  teardownActiveGame();
   stageView.innerHTML = "";
   stageView.className = "stage-view hidden";
   if (stageQuickControls) stageQuickControls.classList.add("hidden");
@@ -195,10 +205,7 @@ async function launchGame(gameId) {
   audio.unlock();
   audio.playUiClick(740);
 
-  if (activeDestroy) {
-    activeDestroy();
-    activeDestroy = null;
-  }
+  teardownActiveGame();
 
   hubView.classList.add("hidden");
   stageView.className = "stage-view";
@@ -236,11 +243,12 @@ async function launchGame(gameId) {
       activeDestroy = mountFn(stageView, {
         audio,
         getSettings: () => appState.settings,
-        onScoreSaved: (meta) => {
+        onScoreSaved: (firstArg, secondArg) => {
+          const meta = typeof firstArg === "string" ? secondArg : firstArg;
           const prevBest = appState.records[game.id]?.bestScore || 0;
           appState = loadState();
           const nextBest = appState.records[game.id]?.bestScore || 0;
-          const shouldFanfare = meta
+          const shouldFanfare = meta && typeof meta === "object"
             ? Boolean(meta.isNewBest || meta.isTrackBest)
             : nextBest > prevBest;
           if (shouldFanfare) {

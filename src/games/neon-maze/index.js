@@ -1,5 +1,5 @@
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, getGameRecord } from "../../core/storage.js";
+import { loadState, recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -45,7 +45,7 @@ const CHORD_OVER = [57, 60, 63];
 const GHOST_COLORS_VIVID = ["#fb7185", "#e879f9", "#fbbf24"];
 const GHOST_COLORS_COMFORT = ["#d68693", "#c48cc9", "#d6b576"];
 
-export function mountNeonMaze({ container, audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
@@ -62,7 +62,7 @@ export function mountNeonMaze({ container, audio, getSettings, onExit, onScoreSa
   const engine = new NeonMazeEngine(DIFFICULTY_STANDARD);
   const feel = new FeelKit();
 
-  let bestScore = getGameRecord("neon-maze")?.bestScore || 0;
+  let bestScore = loadState().records["neon-maze"]?.bestScore || 0;
 
   // Compact top HUD (<= 2 quick controls, y < 166 safe zone)
   const hud = document.createElement("div");
