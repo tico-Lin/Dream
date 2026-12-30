@@ -379,10 +379,10 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
     });
-    if (saved?.bestScore > bestScore) {
-      bestScore = saved.bestScore;
+    if (saved?.record?.bestScore > bestScore) {
+      bestScore = saved.record.bestScore;
     }
-    onScoreSaved?.("prism-sweep", saved);
+    onScoreSaved?.(saved);
   }
 
   function showOverlay(won) {

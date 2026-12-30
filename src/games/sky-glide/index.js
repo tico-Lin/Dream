@@ -269,10 +269,10 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       combo: engine.maxPerfectStreak,
       rank: engine.getRank(),
     });
-    if (res?.bestScore > bestScore) {
-      bestScore = res.bestScore;
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
     }
-    onScoreSaved?.("sky-glide", res);
+    onScoreSaved?.(res);
     if (engine.score > prevBest && prevBest > 0) {
       audio?.playNewBestFanfare?.();
     }
