@@ -275,13 +275,13 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   function saveFinalScore() {
     if (resultSaved) return;
     resultSaved = true;
-    recordGameResult("neon-slice", {
+    const saved = recordGameResult("neon-slice", {
         score: engine.score,
         combo: engine.bestCombo,
         rank: engine.score >= 80 ? "S" : engine.score >= 45 ? "A" : engine.score >= 20 ? "B" : "C",
         mode: getDifficultyLabel(engine.difficulty),
       });
-    onScoreSaved?.();
+    onScoreSaved?.(saved);
   }
 
   function pauseGame(nowMs = performance.now()) {

@@ -335,7 +335,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       bestScore = res.record.bestScore;
       engine.setBestScoreRef(bestScore);
     }
-    if (onScoreSaved) onScoreSaved("neon-orbit", res);
+    if (onScoreSaved) onScoreSaved(res);
   }
 
   function processEvents() {
