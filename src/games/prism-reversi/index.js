@@ -1,0 +1,541 @@
+/**
+ * Dream 2.0 — PRISM REVERSI Cartridge (Zero-Pressure 6×6 Strategic Othello)
+ * Zero external dependencies, 52px × 52px WCAG 2.2 AAA cells (BOARD_Y = 196 >= 166),
+ * live legal-move dots with flip-count preview, domino flip-wave animation,
+ * colorblind dual-coded discs (Cyan Circle vs Rose Diamond), ascending pentatonic chimes,
+ * keyboard Arrow/WASD + Enter/Space parity, comfortMode low-glare static theme,
+ * and strict Test 59 zero-pressure compliance (no visibilitychange/blur pause modals).
+ */
+
+import { FeelKit } from "../../core/feel-kit.js";
+import { recordGameResult, loadState } from "../../core/storage.js";
+import {
+  WORLD_W,
+  WORLD_H,
+  GRID_SIZE,
+  CELL_COUNT,
+  CELL_PX,
+  BOARD_PX,
+  BOARD_X,
+  BOARD_Y,
+  PLAYER,
+  AI,
+  STATE_PLAYING,
+  STATE_GAME_OVER,
+  DIFF_STANDARD,
+  EVT_PLAYER_MOVE,
+  EVT_AI_MOVE,
+  EVT_PASS,
+  EVT_WIN,
+  EVT_DRAW,
+  EVT_LOSE,
+  getDifficultyLabel,
+  PrismReversiEngine,
+} from "./engine.js";
+
+const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79];
+const CHORD_WIN = [60, 64, 67, 72, 76];
+const CHORD_DRAW = [60, 64, 67];
+const CHORD_LOSE = [57, 60, 64];
+
+const VIVID_THEME = {
+  bgTop: "#060b18",
+  bgBottom: "#0f1b35",
+  boardBg: "rgba(11, 19, 38, 0.92)",
+  boardBorder: "rgba(56, 189, 248, 0.34)",
+  gridLine: "rgba(56, 189, 248, 0.16)",
+  cursorBorder: "#fbbf24",
+  lastMoveBg: "rgba(251, 191, 36, 0.14)",
+  legalDot: "rgba(34, 211, 238, 0.62)",
+  legalHoverBg: "rgba(34, 211, 238, 0.16)",
+  pFill: "#22d3ee",
+  pEmblem: "#06202a",
+  pGlow: "rgba(34, 211, 238, 0.32)",
+  aiFill: "#fb7185",
+  aiEmblem: "#2d0710",
+  aiGlow: "rgba(251, 113, 133, 0.32)",
+  barBg: "rgba(15, 23, 42, 0.72)",
+  textMain: "#f8fafc",
+  textSub: "rgba(203, 213, 225, 0.76)",
+};
+
+const COMFORT_THEME = {
+  bgTop: "#131824",
+  bgBottom: "#1a2232",
+  boardBg: "rgba(21, 28, 43, 0.94)",
+  boardBorder: "rgba(148, 163, 184, 0.28)",
+  gridLine: "rgba(148, 163, 184, 0.16)",
+  cursorBorder: "#d9b35f",
+  lastMoveBg: "rgba(217, 179, 95, 0.12)",
+  legalDot: "rgba(95, 179, 204, 0.52)",
+  legalHoverBg: "rgba(95, 179, 204, 0.14)",
+  pFill: "#5fb3cc",
+  pEmblem: "#0f1e26",
+  pGlow: "rgba(95, 179, 204, 0.14)",
+  aiFill: "#d97b8a",
+  aiEmblem: "#261015",
+  aiGlow: "rgba(217, 123, 138, 0.14)",
+  barBg: "rgba(24, 32, 48, 0.76)",
+  textMain: "#e2e8f0",
+  textSub: "rgba(203, 213, 225, 0.68)",
+};
+
+export function mountPrismReversi(container, { audio, getSettings, onExit, onScoreSaved }) {
+  container.innerHTML = "";
+  container.className = "bd-stage";
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "bd-canvas";
+  canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "星弈翻盤 PRISM REVERSI 6×6 黑白棋舞台");
+  container.appendChild(canvas);
+
+  const hud = document.createElement("div");
+  hud.className = "bd-hud";
+  hud.innerHTML = `
+    <div class="bd-hud-left">
+      <button type="button" class="bd-btn-icon" data-action="exit" data-ui-control="1" aria-label="返回大廳">←</button>
+      <div class="bd-stat">
+        <span class="bd-label">比數</span>
+        <strong class="bd-val" data-field="score">2 : 2</strong>
+      </div>
+    </div>
+    <div class="bd-hud-right">
+      <div class="bd-stat">
+        <span class="bd-label">最高</span>
+        <strong class="bd-val" data-field="best">0</strong>
+      </div>
+      <button type="button" class="bd-btn-icon" data-action="diff" data-ui-control="1" aria-label="切換難度">標準</button>
+      <button type="button" class="bd-btn-icon" data-action="restart" data-ui-control="1" aria-label="重新開局">↻</button>
+    </div>
+  `;
+  container.appendChild(hud);
+
+  const overlay = document.createElement("div");
+  overlay.className = "bd-overlay";
+  overlay.hidden = true;
+  container.appendChild(overlay);
+
+  const scoreEl = hud.querySelector('[data-field="score"]');
+  const bestEl = hud.querySelector('[data-field="best"]');
+  const diffBtn = hud.querySelector('[data-action="diff"]');
+
+  const saved = loadState();
+  const initialBest = saved.records?.["prism-reversi"]?.bestScore || 0;
+  const engine = new PrismReversiEngine(initialBest, DIFF_STANDARD);
+  const feel = new FeelKit();
+
+  const ctx = canvas.getContext("2d");
+  let dpr = Math.min(2, window.devicePixelRatio || 1);
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let rafId = 0;
+  let lastFrameMs = 0;
+  let destroyed = false;
+  let resultSaved = false;
+
+  // Hover & keyboard cursor cell index
+  let hoverIdx = -1;
+  let cursorIdx = 2 * GRID_SIZE + 1;
+  let keyboardActive = false;
+
+  function isComfort() {
+    return Boolean(getSettings?.().comfortMode);
+  }
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(320, rect.width || window.innerWidth || WORLD_W);
+    const h = Math.max(480, rect.height || window.innerHeight || WORLD_H);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+
+    scale = Math.min(w / WORLD_W, h / WORLD_H);
+    offsetX = (w - WORLD_W * scale) * 0.5;
+    offsetY = (h - WORLD_H * scale) * 0.5;
+  }
+
+  function clientToCell(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const wx = (clientX - rect.left - offsetX) / scale;
+    const wy = (clientY - rect.top - offsetY) / scale;
+    const col = Math.floor((wx - BOARD_X) / CELL_PX);
+    const row = Math.floor((wy - BOARD_Y) / CELL_PX);
+    if (col < 0 || col >= GRID_SIZE || row < 0 || row >= GRID_SIZE) return -1;
+    return row * GRID_SIZE + col;
+  }
+
+  function syncHud() {
+    scoreEl.textContent = `${engine.playerCount} : ${engine.aiCount}`;
+    bestEl.textContent = String(engine.bestScore);
+    diffBtn.textContent = getDifficultyLabel(engine.difficulty);
+  }
+
+  function showGameOverOverlay() {
+    const diff = engine.playerCount - engine.aiCount;
+    const title = diff > 0 ? "星弈獲勝！" : diff === 0 ? "勢均力敵（平手）" : "對手勝出";
+    overlay.hidden = false;
+    overlay.innerHTML = `
+      <div class="bd-modal">
+        <div class="bd-modal-title">${title}</div>
+        <div class="bd-modal-sub">${getDifficultyLabel(engine.difficulty)}模式 ・ 你 ${engine.playerCount} 子 vs 對手 ${engine.aiCount} 子 ・ 最大連翻 ${engine.maxFlipChain} 子</div>
+        <div class="bd-modal-score">${engine.score}</div>
+        <div class="bd-modal-actions">
+          <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再弈一局</button>
+          <button type="button" class="bd-btn-secondary" data-action="exit" data-ui-control="1">返回大廳</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function saveFinalScore() {
+    if (resultSaved) return;
+    resultSaved = true;
+    recordGameResult("prism-reversi", {
+      score: engine.score,
+      combo: engine.maxFlipChain,
+      mode: getDifficultyLabel(engine.difficulty),
+    });
+    onScoreSaved?.();
+  }
+
+  function restartGame() {
+    resultSaved = false;
+    engine.reset(engine.difficulty);
+    overlay.hidden = true;
+    audio?.playUiClick?.(1.08);
+    syncHud();
+  }
+
+  function cycleDifficulty() {
+    const nextDiff = (engine.difficulty + 1) % 3;
+    resultSaved = false;
+    engine.setDifficulty(nextDiff);
+    overlay.hidden = true;
+    audio?.playUiClick?.(1.0 + nextDiff * 0.12);
+    syncHud();
+  }
+
+  function flushEvents() {
+    const count = engine.consumeEvents();
+    const comfort = isComfort();
+    for (let i = 0; i < count; i++) {
+      const type = engine.eventTypes[i];
+      const val = engine.eventValues[i];
+      if (type === EVT_PLAYER_MOVE) {
+        const idx = Math.min(PENTATONIC.length - 1, Math.max(0, val));
+        audio?.playLead?.(0, PENTATONIC[idx], 0.14, 0.24);
+        if (val >= 3) {
+          feel.addShake(0.28, comfort);
+        }
+      } else if (type === EVT_AI_MOVE) {
+        const idx = Math.min(PENTATONIC.length - 1, Math.max(0, val));
+        audio?.playLead?.(0, PENTATONIC[idx] - 12, 0.12, 0.18);
+      } else if (type === EVT_PASS) {
+        audio?.playUiClick?.(0.85);
+      } else if (type === EVT_WIN) {
+        audio?.playChord?.(0, CHORD_WIN, 0.42, 0.26, true);
+        feel.addShake(0.35, comfort);
+        saveFinalScore();
+        showGameOverOverlay();
+      } else if (type === EVT_DRAW) {
+        audio?.playChord?.(0, CHORD_DRAW, 0.32, 0.22, true);
+        saveFinalScore();
+        showGameOverOverlay();
+      } else if (type === EVT_LOSE) {
+        audio?.playChord?.(0, CHORD_LOSE, 0.35, 0.22, true);
+        saveFinalScore();
+        showGameOverOverlay();
+      }
+    }
+  }
+
+  function handlePointerDown(e) {
+    if (e.target?.closest?.('[data-ui-control="1"]')) return;
+    if (engine.state !== STATE_PLAYING) return;
+    audio?.unlock?.();
+    keyboardActive = false;
+    const cell = clientToCell(e.clientX, e.clientY);
+    if (cell >= 0) {
+      engine.playAt(cell);
+    }
+  }
+
+  function handlePointerMove(e) {
+    if (engine.state !== STATE_PLAYING) {
+      hoverIdx = -1;
+      return;
+    }
+    hoverIdx = clientToCell(e.clientX, e.clientY);
+  }
+
+  function handlePointerLeave() {
+    hoverIdx = -1;
+  }
+
+  function handleKeyDown(e) {
+    if (engine.state === STATE_GAME_OVER) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        restartGame();
+      }
+      return;
+    }
+
+    const r = Math.floor(cursorIdx / GRID_SIZE);
+    const c = cursorIdx % GRID_SIZE;
+    if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
+      e.preventDefault();
+      keyboardActive = true;
+      cursorIdx = ((r + GRID_SIZE - 1) % GRID_SIZE) * GRID_SIZE + c;
+    } else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") {
+      e.preventDefault();
+      keyboardActive = true;
+      cursorIdx = ((r + 1) % GRID_SIZE) * GRID_SIZE + c;
+    } else if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+      e.preventDefault();
+      keyboardActive = true;
+      cursorIdx = r * GRID_SIZE + ((c + GRID_SIZE - 1) % GRID_SIZE);
+    } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+      e.preventDefault();
+      keyboardActive = true;
+      cursorIdx = r * GRID_SIZE + ((c + 1) % GRID_SIZE);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      audio?.unlock?.();
+      engine.playAt(cursorIdx);
+    }
+  }
+
+  function handleHudClick(e) {
+    const btn = e.target?.closest?.("button[data-action]");
+    if (!btn) return;
+    btn.blur();
+    const action = btn.dataset.action;
+    if (action === "exit") {
+      onExit?.();
+    } else if (action === "diff") {
+      cycleDifficulty();
+    } else if (action === "restart") {
+      restartGame();
+    }
+  }
+
+  function handleOverlayClick(e) {
+    const btn = e.target?.closest?.("button[data-action]");
+    if (!btn) return;
+    btn.blur();
+    const action = btn.dataset.action;
+    if (action === "restart") restartGame();
+    else if (action === "exit") onExit?.();
+  }
+
+  function drawDisc(cx, cy, side, anim, theme, comfort) {
+    const r = CELL_PX * 0.37;
+    // Flip-wave scaleX squash
+    const phase = Math.max(0, Math.min(1, anim));
+    const scaleX = Math.max(0.14, Math.abs(Math.cos(phase * Math.PI)));
+    const isPlayer = side === PLAYER;
+    const fill = isPlayer ? theme.pFill : theme.aiFill;
+    const emblem = isPlayer ? theme.pEmblem : theme.aiEmblem;
+    const glow = isPlayer ? theme.pGlow : theme.aiGlow;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scaleX, 1);
+
+    if (!comfort) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    // Colorblind dual-coding emblem: Player = hollow circle, AI = diamond
+    ctx.strokeStyle = emblem;
+    ctx.fillStyle = emblem;
+    ctx.lineWidth = 2.2;
+    const s = r * 0.42;
+    ctx.beginPath();
+    if (isPlayer) {
+      ctx.arc(0, 0, s, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.moveTo(0, -s);
+      ctx.lineTo(s, 0);
+      ctx.lineTo(0, s);
+      ctx.lineTo(-s, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    const comfort = isComfort();
+    const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cw = canvas.width / dpr;
+    const ch = canvas.height / dpr;
+    const grad = ctx.createLinearGradient(0, 0, 0, ch);
+    grad.addColorStop(0, theme.bgTop);
+    grad.addColorStop(1, theme.bgBottom);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
+    ctx.scale(scale, scale);
+
+    // 6×6 Board container (strictly below SAFE_TOP = 166)
+    ctx.fillStyle = theme.boardBg;
+    ctx.strokeStyle = theme.boardBorder;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(BOARD_X - 4, BOARD_Y - 4, BOARD_PX + 8, BOARD_PX + 8, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cells & grid lines
+    const focusIdx = keyboardActive ? cursorIdx : hoverIdx;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const r = Math.floor(i / GRID_SIZE);
+      const c = i % GRID_SIZE;
+      const x = BOARD_X + c * CELL_PX;
+      const y = BOARD_Y + r * CELL_PX;
+
+      if (i === engine.lastMoveIdx) {
+        ctx.fillStyle = theme.lastMoveBg;
+        ctx.fillRect(x + 1, y + 1, CELL_PX - 2, CELL_PX - 2);
+      }
+
+      if (i === focusIdx && engine.turn === PLAYER && engine.legalFlips[i] > 0) {
+        ctx.fillStyle = theme.legalHoverBg;
+        ctx.fillRect(x + 1, y + 1, CELL_PX - 2, CELL_PX - 2);
+      }
+
+      ctx.strokeStyle = theme.gridLine;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, CELL_PX, CELL_PX);
+
+      const v = engine.board[i];
+      const cx = x + CELL_PX * 0.5;
+      const cy = y + CELL_PX * 0.5;
+
+      if (v !== 0) {
+        drawDisc(cx, cy, v, engine.flipDelay[i] > 0 ? 0 : engine.flipAnim[i], theme, comfort);
+      } else if (engine.state === STATE_PLAYING && engine.turn === PLAYER && engine.legalFlips[i] > 0) {
+        // Legal move dot + flip count preview on hover/focus
+        ctx.beginPath();
+        ctx.arc(cx, cy, i === focusIdx ? 7 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = theme.legalDot;
+        ctx.fill();
+
+        if (i === focusIdx) {
+          ctx.fillStyle = theme.textMain;
+          ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`+${engine.legalFlips[i]}`, cx, cy - 15);
+        }
+      }
+
+      if (keyboardActive && i === cursorIdx) {
+        ctx.strokeStyle = theme.cursorBorder;
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(x + 2, y + 2, CELL_PX - 4, CELL_PX - 4);
+      }
+    }
+
+    // Bottom status panel (y = 524..608)
+    const barY = 526;
+    const barH = 78;
+    ctx.fillStyle = theme.barBg;
+    ctx.strokeStyle = theme.boardBorder;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(BOARD_X, barY, BOARD_PX, barH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Territory ratio bar
+    const total = Math.max(1, engine.playerCount + engine.aiCount);
+    const pFrac = engine.playerCount / total;
+    const meterX = BOARD_X + 18;
+    const meterW = BOARD_PX - 36;
+    const meterY = barY + 20;
+    ctx.fillStyle = theme.aiFill;
+    ctx.beginPath();
+    ctx.roundRect(meterX, meterY, meterW, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = theme.pFill;
+    ctx.beginPath();
+    ctx.roundRect(meterX, meterY, Math.max(10, meterW * pFrac), 10, 5);
+    ctx.fill();
+
+    // Turn / pass status text (zero age stereotypes)
+    ctx.fillStyle = theme.textSub;
+    ctx.font = "600 13px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    let statusText = engine.turn === PLAYER ? "輪到你落子（點擊光點夾擊翻轉）" : "對手思考中…";
+    if (engine.passBannerTimer > 0) {
+      statusText = engine.passBannerSide === PLAYER ? "無合法落點 ・ 自動跳過回合" : "對手無子可下 ・ 輪到你連下";
+    }
+    ctx.fillText(statusText, WORLD_W * 0.5, barY + 54);
+
+    ctx.restore();
+  }
+
+  function frame(nowMs) {
+    if (destroyed) return;
+    const dt = lastFrameMs ? (nowMs - lastFrameMs) / 1000 : 0.016;
+    lastFrameMs = nowMs;
+
+    const comfort = isComfort();
+    feel.step(dt, comfort);
+    engine.step(dt);
+    flushEvents();
+    syncHud();
+    render();
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  resize();
+  syncHud();
+
+  window.addEventListener("resize", resize);
+  window.addEventListener("keydown", handleKeyDown);
+  canvas.addEventListener("pointerdown", handlePointerDown);
+  canvas.addEventListener("pointermove", handlePointerMove);
+  canvas.addEventListener("pointerleave", handlePointerLeave);
+  hud.addEventListener("click", handleHudClick);
+  overlay.addEventListener("click", handleOverlayClick);
+
+  rafId = requestAnimationFrame(frame);
+
+  return function destroy() {
+    destroyed = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    window.removeEventListener("resize", resize);
+    window.removeEventListener("keydown", handleKeyDown);
+    canvas.removeEventListener("pointerdown", handlePointerDown);
+    canvas.removeEventListener("pointermove", handlePointerMove);
+    canvas.removeEventListener("pointerleave", handlePointerLeave);
+    hud.removeEventListener("click", handleHudClick);
+    overlay.removeEventListener("click", handleOverlayClick);
+    container.innerHTML = "";
+  };
+}

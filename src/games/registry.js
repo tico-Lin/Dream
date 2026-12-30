@@ -533,6 +533,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-reversi",
+    title: "星弈翻盤",
+    enTitle: "PRISM REVERSI",
+    category: "策略對弈",
+    tagline: "零時間壓力 6×6 大格黑白棋對決，合法落點翻轉預覽、骨牌翻轉波浪、五聲律動與三檔 AI",
+    accent: "#22d3ee",
+    secondary: "#fb7185",
+    icon: "◐",
+    status: "playable",
+    badge: "經典黑白棋",
+    load: async () => {
+      const mod = await import("./prism-reversi/index.js");
+      return mod.mountPrismReversi;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
