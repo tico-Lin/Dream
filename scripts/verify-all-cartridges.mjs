@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.74.0 / Phase D Wave 2)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.75.0 / Phase D Wave 3)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -520,6 +520,80 @@ test("9. Phase D Wave 2: PRISM BREAKER 3-tier difficulty, kinetic feel/audio & D
   for (const m of pbSrc.matchAll(/feel\.addShake\(\s*([0-9.]+)/g)) {
     assert.ok(Number(m[1]) <= 1.0, `prism-breaker/index.js addShake(${m[1]}) exceeds 1.0 trauma bound`);
   }
+});
+
+// ─── Test 10: Phase D Wave 3 — 42/42 FeelKit Trauma <= 1.0, Comfort Pass-Through & Zero Step-Freeze ───
+test("Phase D Wave 3: 42/42 FeelKit addShake <= 1.0, comfortMode pass-through & zero feel.step() freeze", () => {
+  function splitTopLevelArgs(raw) {
+    const args = [];
+    let depth = 0;
+    let cur = "";
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === "(" || ch === "[" || ch === "{") depth++;
+      else if (ch === ")" || ch === "]" || ch === "}") depth--;
+      else if (ch === "," && depth === 0) {
+        args.push(cur.trim());
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) args.push(cur.trim());
+    return args;
+  }
+
+  function scanMethodCalls(src, method) {
+    const re = new RegExp(`feel\\.${method}(?:\\?\\.)?\\(`, "g");
+    const calls = [];
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      let i = m.index + m[0].length;
+      let depth = 1;
+      while (i < src.length && depth > 0) {
+        if (src[i] === "(") depth++;
+        else if (src[i] === ")") depth--;
+        i++;
+      }
+      const rawArgs = src.slice(m.index + m[0].length, i - 1);
+      const line = src.slice(0, m.index).split("\n").length;
+      const lineText = src.split("\n")[line - 1].trim();
+      calls.push({ line, args: splitTopLevelArgs(rawArgs), lineText });
+    }
+    return calls;
+  }
+
+  const violations = [];
+  for (const c of playable) {
+    const idxPath = path.join("src/games", c.id, "index.js");
+    const src = fs.readFileSync(idxPath, "utf8");
+
+    for (const method of ["addShake", "step", "triggerHitStop", "vibrate"]) {
+      for (const call of scanMethodCalls(src, method)) {
+        if (call.args.length < 2) {
+          violations.push(`${c.id}:L${call.line} feel.${method}() missing 2nd comfort arg: ${call.lineText}`);
+        }
+        if (method === "step" && /=\s*feel\.step\s*\(/.test(call.lineText)) {
+          violations.push(`${c.id}:L${call.line} assigns void feel.step() return value (P0 freeze risk): ${call.lineText}`);
+        }
+        if (method === "addShake") {
+          const cleaned = call.args[0]
+            .replace(/(?:===|!==|==|!=|>=|<=|>|<)\s*\d+(?:\.\d+)?/g, "")
+            .replace(/\/\s*\d+(?:\.\d+)?/g, "");
+          const nums = [...cleaned.matchAll(/\b(\d+(?:\.\d+)?)\b/g)].map((x) => Number(x[1]));
+          if (nums.some((n) => n > 1.0)) {
+            violations.push(`${c.id}:L${call.line} feel.addShake() exceeds 1.0 trauma bound: ${call.lineText}`);
+          }
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(violations, [], `FeelKit contract violations:\n${violations.join("\n")}`);
+
+  // Verify neon-tris cachedBgGrad fix (no per-frame const bgGrad = ctx.createLinearGradient)
+  const trisSrc = fs.readFileSync("src/games/neon-tris/index.js", "utf8");
+  assert.ok(!/const\s+bgGrad\s*=\s*ctx\.createLinearGradient/.test(trisSrc), "neon-tris must cache bgGrad across frames");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
