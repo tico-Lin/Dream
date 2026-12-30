@@ -581,6 +581,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-billiards",
+    title: "霓虹一桿清台",
+    enTitle: "NEON BILLIARDS",
+    category: "物理桌球",
+    tagline: "直屏單指拉弓瞄準與切球虛影預測，多球剛體碰撞連進清台，零規則門檻一桿帶走",
+    accent: "#00f5d4",
+    secondary: "#fbbf24",
+    icon: "◎",
+    status: "playable",
+    badge: "物理清台",
+    load: async () => {
+      const mod = await import("./neon-billiards/index.js");
+      return mod.mountNeonBilliards;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
