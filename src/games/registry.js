@@ -613,6 +613,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-sort",
+    title: "光稜分流",
+    enTitle: "PRISM SORT",
+    category: "邏輯益智",
+    tagline: "零時間壓力經典試管分球歸類，8 種幾何雙編碼光球、單點拋物線轉移、無限撤銷與輕鬆／標準／挑戰三檔",
+    accent: "#00f5d4",
+    secondary: "#a78bfa",
+    icon: "⚗",
+    status: "playable",
+    badge: "試管分球",
+    load: async () => {
+      const mod = await import("./prism-sort/index.js");
+      return mod.mountPrismSort;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

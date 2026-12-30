@@ -576,7 +576,7 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
     const comfort = Boolean(getSettings().comfortMode);
 
     if (!engine.paused && !engine.gameOver) {
-      const stepDt = feel.hitStop > 0 ? 0 : rawDt;
+      const stepDt = feel.hitStopSec > 0 ? 0 : rawDt;
       engine.step(stepDt);
       processEvents();
     }
