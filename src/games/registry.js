@@ -501,6 +501,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-volley",
+    title: "星弧排球",
+    enTitle: "NEON VOLLEY",
+    category: "經典街機",
+    tagline: "120Hz 直屏側視 1v1 物理排球，底部零遮擋滑軌走位、輕點上滑跳躍扣殺與五聲來回律動",
+    accent: "#22d3ee",
+    secondary: "#fbbf24",
+    icon: "◠",
+    status: "playable",
+    badge: "1v1 排球",
+    load: async () => {
+      const mod = await import("./neon-volley/index.js");
+      return mod.mountNeonVolley;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
