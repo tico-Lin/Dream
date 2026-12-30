@@ -131,6 +131,9 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
   let offsetX = 0;
   let offsetY = 0;
   let rafId = 0;
+  let bgGrad = null;
+  let bgGradH = -1;
+  let bgGradComfort = null;
   let lastFrameMs = 0;
   let destroyed = false;
   let resultSaved = false;
@@ -208,7 +211,7 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
     resultSaved = false;
     engine.reset(engine.difficulty);
     overlay.hidden = true;
-    audio?.playUiClick?.(1.08);
+    audio?.playUiClick?.(734);
     syncHud();
   }
 
@@ -237,7 +240,7 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
         const idx = Math.min(PENTATONIC.length - 1, Math.max(0, val));
         audio?.playLead?.(0, PENTATONIC[idx] - 12, 0.12, 0.18);
       } else if (type === EVT_PASS) {
-        audio?.playUiClick?.(0.85);
+        audio?.playUiClick?.(578);
       } else if (type === EVT_WIN) {
         audio?.playChord?.(0, CHORD_WIN, 0.42, 0.26, true);
         feel.addShake(0.35, comfort);
@@ -390,10 +393,14 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
 
     const cw = canvas.width / dpr;
     const ch = canvas.height / dpr;
-    const grad = ctx.createLinearGradient(0, 0, 0, ch);
-    grad.addColorStop(0, theme.bgTop);
-    grad.addColorStop(1, theme.bgBottom);
-    ctx.fillStyle = grad;
+    if (!bgGrad || bgGradH !== ch || bgGradComfort !== comfort) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
+      bgGrad.addColorStop(0, theme.bgTop);
+      bgGrad.addColorStop(1, theme.bgBottom);
+      bgGradH = ch;
+      bgGradComfort = comfort;
+    }
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, cw, ch);
 
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
@@ -530,6 +537,7 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
   return function destroy() {
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
+    bgGrad = null;
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", handleKeyDown);
     canvas.removeEventListener("pointerdown", handlePointerDown);

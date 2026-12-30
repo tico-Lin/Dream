@@ -196,6 +196,9 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   let offsetX = 0;
   let offsetY = 0;
   let rafId = 0;
+  let bgGrad = null;
+  let bgGradH = -1;
+  let bgGradComfort = null;
   let lastFrameMs = 0;
   let pausedAtMs = 0;
   let destroyed = false;
@@ -313,7 +316,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
     engine.reset(engine.difficulty);
     overlay.hidden = true;
     lastFrameMs = performance.now();
-    audio?.playUiClick?.(1.1);
+    audio?.playUiClick?.(748);
     syncHud();
   }
 
@@ -353,7 +356,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
         saveFinalScore();
         showGameOverOverlay();
       } else if (type === EVT_NEW_RECORD) {
-        audio?.playUiClick?.(1.35);
+        audio?.playUiClick?.(918);
       }
     }
   }
@@ -482,10 +485,14 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
     // Full canvas backdrop
     const cw = canvas.width / dpr;
     const ch = canvas.height / dpr;
-    const grad = ctx.createLinearGradient(0, 0, 0, ch);
-    grad.addColorStop(0, theme.bgTop);
-    grad.addColorStop(1, theme.bgBottom);
-    ctx.fillStyle = grad;
+    if (!bgGrad || bgGradH !== ch || bgGradComfort !== comfort) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
+      bgGrad.addColorStop(0, theme.bgTop);
+      bgGrad.addColorStop(1, theme.bgBottom);
+      bgGradH = ch;
+      bgGradComfort = comfort;
+    }
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, cw, ch);
 
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
@@ -695,6 +702,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   return function destroy() {
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
+    bgGrad = null;
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", handleKeyDown);
     window.removeEventListener("blur", onWindowBlur);
