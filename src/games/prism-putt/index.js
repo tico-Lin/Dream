@@ -232,7 +232,7 @@ export function mountPrismPutt(container, { audio, getSettings, onExit, onScoreS
         holeInOnes: engine.holeInOnes,
       });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved("prism-putt", res);
+      onScoreSaved(res);
     }
   }
 

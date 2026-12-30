@@ -248,7 +248,7 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       bestScore = res.record.bestScore;
       engine.setBestScoreRef(bestScore);
     }
-    if (onScoreSaved) onScoreSaved("prism-slide", res);
+    if (onScoreSaved) onScoreSaved(res);
   }
 
   function processEvents() {

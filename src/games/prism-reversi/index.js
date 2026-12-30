@@ -195,13 +195,13 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
   function saveFinalScore() {
     if (resultSaved) return;
     resultSaved = true;
-    recordGameResult("prism-reversi", {
+    const saved = recordGameResult("prism-reversi", {
         score: engine.score,
         combo: engine.maxFlipChain,
         rank: engine.score >= 5200 ? "S" : engine.score >= 4200 ? "A" : engine.score >= 3000 ? "B" : "C",
         mode: getDifficultyLabel(engine.difficulty),
       });
-    onScoreSaved?.();
+    onScoreSaved?.(saved);
   }
 
   function restartGame() {
