@@ -325,10 +325,10 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
       combo: engine.maxCascade,
       rank: engine.getRank(),
     });
-    if (res?.bestScore > bestScore) {
-      bestScore = res.bestScore;
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
     }
-    onScoreSaved?.("prism-match", res);
+    onScoreSaved?.(res);
     if (engine.score > prevBest && prevBest > 0) {
       audio?.playNewBestFanfare?.();
     }

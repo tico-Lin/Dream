@@ -203,10 +203,10 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       combo: engine.bestStreak,
       rank: engine.getRank(),
     });
-    if (res?.bestScore > bestScore) {
-      bestScore = res.bestScore;
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
     }
-    onScoreSaved?.("prism-lights", res);
+    onScoreSaved?.(res);
     if (engine.score > prevBest && prevBest > 0) {
       audio?.playNewBestFanfare?.();
     }

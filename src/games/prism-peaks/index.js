@@ -335,7 +335,7 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
         clears: engine.clears,
       });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved("prism-peaks", res);
+      onScoreSaved(res);
     }
   }
 
