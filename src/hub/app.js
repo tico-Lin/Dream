@@ -262,7 +262,11 @@ async function launchGame(gameId) {
     } catch {
       if (mySeq !== launchSeq) return;
       returnToHub();
-      showToast(`無法載入「${game.title}」，請確認網路或稍後再試。`);
+      showToast(
+        typeof navigator !== "undefined" && navigator.onLine === false
+          ? `「${game.title}」尚未離線快取，請連線開啟一次後即可離線遊玩。`
+          : `無法載入「${game.title}」，請確認網路或稍後再試。`
+      );
     }
   }
 }
