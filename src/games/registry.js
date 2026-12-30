@@ -405,6 +405,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-connect",
+    title: "霓虹四子棋",
+    enTitle: "NEON CONNECT",
+    category: "策略對弈",
+    tagline: "零時間壓力 7×6 重力落子四子連線，三段 AI 對決與雙編碼光碟對弈",
+    accent: "#22d3ee",
+    secondary: "#f472b6",
+    icon: "●",
+    status: "playable",
+    badge: "經典四子棋",
+    load: async () => {
+      const mod = await import("./neon-connect/index.js");
+      return mod.mountNeonConnect;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

@@ -1,0 +1,605 @@
+/**
+ * Dream 2.0 — NEON CONNECT Cartridge (Zero-Pressure 7x6 Connect Four vs 3-Tier AI)
+ * Zero external dependencies, portrait-optimized 360x640 logical arena (BOARD_TOP = 228 >= 166 safe zone),
+ * 48px-wide full-column tap zones (WCAG 2.2 AAA >= 44px), dual-coded discs (Cyan ring vs Magenta diamond),
+ * bottom >= 44px mode/rematch controls (輕鬆 / 標準 / 挑戰 + ↺ 新局), comfortMode low-glare palette,
+ * pentatonic column-mapped chimes, desktop Arrow/WASD/1-7/Space/R parity,
+ * and strict Test 59 zero-pressure turn-based compliance (NEVER pops pause modals on focus loss).
+ */
+
+import { FeelKit } from "../../core/feel-kit.js";
+import { recordGameResult, loadState } from "../../core/storage.js";
+import {
+  WORLD_W,
+  WORLD_H,
+  COLS,
+  ROWS,
+  CELL_SIZE,
+  BOARD_LEFT,
+  BOARD_TOP,
+  BOARD_W,
+  BOARD_H,
+  BOARD_RIGHT,
+  BOARD_BOTTOM,
+  PREVIEW_Y,
+  MODE_BTNS,
+  RESET_BTN,
+  EMPTY,
+  PLAYER,
+  AI,
+  MODE_RELAXED,
+  MODE_STANDARD,
+  MODE_CHALLENGE,
+  STATE_PLAYER_TURN,
+  STATE_DROPPING,
+  STATE_AI_THINK,
+  STATE_GAME_OVER,
+  EVT_DROP_START,
+  EVT_LAND,
+  EVT_PLAYER_WIN,
+  EVT_AI_WIN,
+  EVT_DRAW,
+  EVT_MODE_CHANGE,
+  EVT_NEW_GAME,
+  EVT_COL_INVALID,
+  MAX_PARTICLES,
+  NeonConnectEngine,
+} from "./engine.js";
+
+// Column-mapped pentatonic scale (7 columns)
+const COL_NOTES = [64, 67, 69, 72, 74, 76, 79];
+const CHORD_WIN = [64, 68, 71, 76];
+const CHORD_LOSE = [62, 65, 69];
+const CHORD_DRAW = [64, 69, 71];
+
+const VIVID_THEME = {
+  bgTop: "#060b18",
+  bgBottom: "#0e1a32",
+  boardBg: "rgba(15, 25, 48, 0.94)",
+  boardBorder: "rgba(56, 189, 248, 0.52)",
+  slotFill: "#070d1c",
+  slotStroke: "rgba(148, 163, 184, 0.2)",
+  colHover: "rgba(34, 211, 238, 0.09)",
+  playerFill: "#22d3ee",
+  playerCore: "#083344",
+  aiFill: "#f472b6",
+  aiCore: "#500724",
+  lastRing: "#fde047",
+  winBeam: "#fde047",
+  btnBg: "rgba(22, 33, 56, 0.92)",
+  btnActiveBg: "rgba(34, 211, 238, 0.24)",
+  btnBorder: "rgba(148, 163, 184, 0.34)",
+  btnActiveBorder: "#22d3ee",
+  textMain: "#f8fafc",
+  textSub: "rgba(203, 213, 225, 0.84)",
+  particles: ["#22d3ee", "#f472b6", "#fde047"],
+};
+
+const COMFORT_THEME = {
+  bgTop: "#131824",
+  bgBottom: "#1b2232",
+  boardBg: "rgba(24, 32, 50, 0.95)",
+  boardBorder: "rgba(148, 163, 184, 0.42)",
+  slotFill: "#111726",
+  slotStroke: "rgba(148, 163, 184, 0.2)",
+  colHover: "rgba(148, 163, 184, 0.08)",
+  playerFill: "#62aec7",
+  playerCore: "#152533",
+  aiFill: "#c27d9e",
+  aiCore: "#2e1a24",
+  lastRing: "#d6be6b",
+  winBeam: "#d6be6b",
+  btnBg: "rgba(30, 40, 58, 0.9)",
+  btnActiveBg: "rgba(98, 174, 199, 0.24)",
+  btnBorder: "rgba(148, 163, 184, 0.3)",
+  btnActiveBorder: "#62aec7",
+  textMain: "#e2e8f0",
+  textSub: "rgba(203, 213, 225, 0.74)",
+  particles: ["#62aec7", "#c27d9e", "#d6be6b"],
+};
+
+/**
+ * Dual-coded disc renderer:
+ *  - PLAYER (1): Solid circle + crisp inner ring
+ *  - AI (2): Solid circle + crisp inner diamond glyph
+ * Guarantees instant visual separation even without color vision.
+ */
+function drawDisc(ctx, piece, cx, cy, r, theme, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const fill = piece === PLAYER ? theme.playerFill : theme.aiFill;
+  const core = piece === PLAYER ? theme.playerCore : theme.aiCore;
+
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (piece === PLAYER) {
+    // Dual-code: concentric inner ring
+    ctx.strokeStyle = core;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // Dual-code: inner diamond glyph
+    const d = r * 0.56;
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - d);
+    ctx.lineTo(cx + d, cy);
+    ctx.lineTo(cx, cy + d);
+    ctx.lineTo(cx - d, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function mountNeonConnect(container, { audio, getSettings, onExit, onScoreSaved }) {
+  container.innerHTML = "";
+  container.className = "bd-stage";
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "bd-canvas";
+  canvas.style.touchAction = "none";
+  container.appendChild(canvas);
+
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const feel = new FeelKit();
+  const engine = new NeonConnectEngine(MODE_STANDARD);
+
+  // Top HUD overlay (strictly above y = 166 safe zone)
+  const hud = document.createElement("div");
+  hud.className = "bd-hud";
+  hud.innerHTML = `
+    <div class="bd-hud-left">
+      <div class="bd-pill"><span class="bd-label">勝場</span><span class="bd-val" data-k="wins">0</span></div>
+      <div class="bd-pill"><span class="bd-label">連勝</span><span class="bd-val" data-k="streak">0</span></div>
+    </div>
+    <div class="bd-hud-right">
+      <div class="bd-pill"><span class="bd-label">分數</span><span class="bd-val" data-k="score">0</span></div>
+    </div>
+  `;
+  container.appendChild(hud);
+
+  const hudWinsEl = hud.querySelector('[data-k="wins"]');
+  const hudStreakEl = hud.querySelector('[data-k="streak"]');
+  const hudScoreEl = hud.querySelector('[data-k="score"]');
+
+  const savedRec = loadState()?.records?.["neon-connect"] || null;
+  let bestScore = savedRec?.bestScore || 0;
+
+  let viewW = WORLD_W;
+  let viewH = WORLD_H;
+  let dpr = 1;
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let canvasRect = null;
+
+  let bgGrad = null;
+  let bgGradH = 0;
+  let bgGradComfort = -1;
+
+  let lastHudWins = -1;
+  let lastHudStreak = -1;
+  let lastHudScore = -1;
+
+  let lastFrameMs = 0;
+  let rafId = 0;
+  let destroyed = false;
+
+  const _pt = { x: 0, y: 0 };
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    viewW = Math.max(1, rect.width || WORLD_W);
+    viewH = Math.max(1, rect.height || WORLD_H);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+    offsetX = (viewW - WORLD_W * scale) * 0.5;
+    offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
+    bgGrad = null;
+  }
+
+  function clientToWorld(clientX, clientY, out) {
+    const rect = canvasRect || canvas.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      out.x = -999;
+      out.y = -999;
+      return out;
+    }
+    const lx = ((clientX - rect.left) / rect.width) * viewW;
+    const ly = ((clientY - rect.top) / rect.height) * viewH;
+    out.x = (lx - offsetX) / scale;
+    out.y = (ly - offsetY) / scale;
+    return out;
+  }
+
+  function hitRect(wx, wy, r) {
+    return wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h;
+  }
+
+  function syncHud() {
+    if (engine.wins !== lastHudWins) {
+      lastHudWins = engine.wins;
+      hudWinsEl.textContent = String(engine.wins);
+    }
+    if (engine.winStreak !== lastHudStreak) {
+      lastHudStreak = engine.winStreak;
+      hudStreakEl.textContent = String(engine.winStreak);
+    }
+    if (engine.score !== lastHudScore) {
+      lastHudScore = engine.score;
+      hudScoreEl.textContent = String(engine.score);
+    }
+  }
+
+  function persistProgress() {
+    if (engine.score <= 0) return;
+    if (engine.score > bestScore) bestScore = engine.score;
+    const res = recordGameResult("neon-connect", {
+      score: engine.score,
+      maxCombo: engine.bestStreak,
+      wins: engine.wins,
+    });
+    if (typeof onScoreSaved === "function") {
+      onScoreSaved("neon-connect", res);
+    }
+  }
+
+  function handleEvents() {
+    const evt = engine.consumeEvents();
+    if (!evt) return;
+    const comfort = Boolean(getSettings?.().comfortMode);
+
+    if (evt & EVT_MODE_CHANGE) {
+      audio?.playUiClick?.(1.1);
+    }
+    if (evt & EVT_NEW_GAME) {
+      audio?.playUiClick?.(0.92);
+    }
+    if (evt & EVT_COL_INVALID) {
+      audio?.playUiClick?.(0.55);
+    }
+    if (evt & EVT_DROP_START) {
+      const col = Math.max(0, Math.min(COLS - 1, engine.dropCol));
+      audio?.playUiClick?.(0.84 + col * 0.05);
+    }
+    if (evt & EVT_LAND) {
+      const col = Math.max(0, Math.min(COLS - 1, engine.lastCol));
+      const baseNote = COL_NOTES[col];
+      const note = engine.board[engine.lastRow * COLS + col] === PLAYER ? baseNote : baseNote - 5;
+      audio?.playLead?.(0, note, 0.09, 0.16, false);
+      feel.addShake(0.14, comfort);
+    }
+    if (evt & EVT_PLAYER_WIN) {
+      audio?.playChord?.(0, CHORD_WIN, 0.55, 0.25, true);
+      feel.addShake(0.42, comfort);
+      persistProgress();
+    } else if (evt & EVT_AI_WIN) {
+      audio?.playChord?.(0, CHORD_LOSE, 0.45, 0.2, true);
+      feel.addShake(0.28, comfort);
+    } else if (evt & EVT_DRAW) {
+      audio?.playChord?.(0, CHORD_DRAW, 0.4, 0.18, true);
+      persistProgress();
+    }
+  }
+
+  function onPointerMove(e) {
+    if (destroyed) return;
+    clientToWorld(e.clientX, e.clientY, _pt);
+    if (_pt.x >= BOARD_LEFT && _pt.x < BOARD_RIGHT && _pt.y >= 172 && _pt.y <= BOARD_BOTTOM) {
+      const col = Math.floor((_pt.x - BOARD_LEFT) / CELL_SIZE);
+      engine.selectCol(col);
+    }
+  }
+
+  function onPointerDown(e) {
+    if (destroyed) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    canvasRect = canvas.getBoundingClientRect();
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const wx = _pt.x;
+    const wy = _pt.y;
+
+    // Bottom WCAG 2.2 AAA mode buttons
+    for (let i = 0; i < MODE_BTNS.length; i++) {
+      if (hitRect(wx, wy, MODE_BTNS[i])) {
+        engine.setMode(MODE_BTNS[i].mode);
+        handleEvents();
+        syncHud();
+        return;
+      }
+    }
+
+    // New match / rematch button
+    if (hitRect(wx, wy, RESET_BTN)) {
+      engine.newMatch();
+      handleEvents();
+      syncHud();
+      return;
+    }
+
+    // Tap anywhere on board after game over to start instant alternating rematch
+    if (engine.state === STATE_GAME_OVER && wx >= BOARD_LEFT && wx <= BOARD_RIGHT && wy >= 172 && wy <= BOARD_BOTTOM) {
+      engine.newMatch();
+      handleEvents();
+      syncHud();
+      return;
+    }
+
+    // Tap any column (48 x 344px generous touch column)
+    if (wx >= BOARD_LEFT && wx < BOARD_RIGHT && wy >= 172 && wy <= BOARD_BOTTOM) {
+      const col = Math.floor((wx - BOARD_LEFT) / CELL_SIZE);
+      engine.dropInColumn(col);
+      handleEvents();
+      syncHud();
+    }
+  }
+
+  function onKeyDown(e) {
+    if (destroyed) return;
+    if (e.code === "Escape") {
+      if (typeof onExit === "function") onExit();
+      return;
+    }
+    if (e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
+      engine.newMatch();
+      handleEvents();
+      syncHud();
+      return;
+    }
+    if (e.code === "ArrowLeft" || e.code === "KeyA") {
+      e.preventDefault();
+      engine.moveSelection(-1);
+      return;
+    }
+    if (e.code === "ArrowRight" || e.code === "KeyD") {
+      e.preventDefault();
+      engine.moveSelection(1);
+      return;
+    }
+    if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowDown" || e.code === "KeyS") {
+      if (e.repeat) return;
+      e.preventDefault();
+      if (engine.state === STATE_GAME_OVER) {
+        engine.newMatch();
+      } else {
+        engine.dropInColumn(engine.selectedCol);
+      }
+      handleEvents();
+      syncHud();
+      return;
+    }
+    // Direct column keys 1..7
+    if (e.code.startsWith("Digit")) {
+      if (e.repeat) return;
+      const num = parseInt(e.code.slice(5), 10);
+      if (num >= 1 && num <= 7) {
+        engine.dropInColumn(num - 1);
+        handleEvents();
+        syncHud();
+      }
+    }
+  }
+
+  function render() {
+    const comfort = Boolean(getSettings?.().comfortMode);
+    const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+    const cFlag = comfort ? 1 : 0;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (!bgGrad || bgGradH !== viewH || bgGradComfort !== cFlag) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      bgGrad.addColorStop(0, theme.bgTop);
+      bgGrad.addColorStop(1, theme.bgBottom);
+      bgGradH = viewH;
+      bgGradComfort = cFlag;
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    ctx.save();
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
+    ctx.scale(scale, scale);
+
+    // 1. Top status / drop-preview zone (y = 172..224)
+    if (engine.state === STATE_PLAYER_TURN) {
+      const col = engine.selectedCol;
+      const cx = BOARD_LEFT + col * CELL_SIZE + CELL_SIZE * 0.5;
+      if (engine.canDrop(col)) {
+        drawDisc(ctx, PLAYER, cx, PREVIEW_Y, 17, theme, 0.86);
+      }
+    } else if (engine.state === STATE_AI_THINK) {
+      ctx.fillStyle = theme.aiFill;
+      ctx.font = "700 15px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("對手落子中…", WORLD_W * 0.5, PREVIEW_Y);
+    } else if (engine.state === STATE_GAME_OVER) {
+      ctx.fillStyle = engine.winner === PLAYER ? theme.playerFill : engine.winner === AI ? theme.aiFill : theme.textMain;
+      ctx.font = "700 18px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = engine.winner === PLAYER ? "四連獲勝! 點擊棋盤再開" : engine.winner === AI ? "對手連線! 點擊棋盤再戰" : "平手! 點擊棋盤再開";
+      ctx.fillText(label, WORLD_W * 0.5, PREVIEW_Y);
+    }
+
+    // 2. Board frame & hovered column guide
+    ctx.fillStyle = theme.boardBg;
+    ctx.fillRect(BOARD_LEFT, BOARD_TOP, BOARD_W, BOARD_H);
+
+    if (engine.state === STATE_PLAYER_TURN && engine.canDrop(engine.selectedCol)) {
+      const hx = BOARD_LEFT + engine.selectedCol * CELL_SIZE;
+      ctx.fillStyle = theme.colHover;
+      ctx.fillRect(hx, BOARD_TOP, CELL_SIZE, BOARD_H);
+
+      // Subtle landing slot ring
+      const landRow = engine.getLandingRow(engine.selectedCol);
+      if (landRow >= 0) {
+        ctx.strokeStyle = theme.playerFill;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(
+          hx + CELL_SIZE * 0.5,
+          BOARD_TOP + landRow * CELL_SIZE + CELL_SIZE * 0.5,
+          17,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // 3. Slots & settled discs
+    const discR = 18;
+    for (let r = 0; r < ROWS; r++) {
+      const cy = BOARD_TOP + r * CELL_SIZE + CELL_SIZE * 0.5;
+      for (let c = 0; c < COLS; c++) {
+        const cx = BOARD_LEFT + c * CELL_SIZE + CELL_SIZE * 0.5;
+        ctx.fillStyle = theme.slotFill;
+        ctx.beginPath();
+        ctx.arc(cx, cy, discR + 1, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = theme.slotStroke;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const v = engine.board[r * COLS + c];
+        if (v !== EMPTY) {
+          drawDisc(ctx, v, cx, cy, discR, theme, 1);
+          if (r === engine.lastRow && c === engine.lastCol) {
+            ctx.strokeStyle = theme.lastRing;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(cx, cy, discR + 2.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 4. Active falling disc
+    if (engine.state === STATE_DROPPING && engine.dropCol >= 0) {
+      const fx = BOARD_LEFT + engine.dropCol * CELL_SIZE + CELL_SIZE * 0.5;
+      drawDisc(ctx, engine.dropPiece, fx, engine.dropY, discR, theme, 1);
+    }
+
+    // 5. Outer board border
+    ctx.strokeStyle = theme.boardBorder;
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(BOARD_LEFT, BOARD_TOP, BOARD_W, BOARD_H);
+
+    // 6. Winning 4-in-a-row laser strike + highlight rings
+    if (engine.state === STATE_GAME_OVER && engine.winCount === 4) {
+      const x0 = BOARD_LEFT + engine.winCells[1] * CELL_SIZE + CELL_SIZE * 0.5;
+      const y0 = BOARD_TOP + engine.winCells[0] * CELL_SIZE + CELL_SIZE * 0.5;
+      const x1 = BOARD_LEFT + engine.winCells[7] * CELL_SIZE + CELL_SIZE * 0.5;
+      const y1 = BOARD_TOP + engine.winCells[6] * CELL_SIZE + CELL_SIZE * 0.5;
+      const p = engine.winBeamProgress;
+
+      ctx.strokeStyle = theme.winBeam;
+      ctx.lineWidth = comfort ? 4 : 5.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + (x1 - x0) * p, y0 + (y1 - y0) * p);
+      ctx.stroke();
+
+      ctx.lineWidth = 2.6;
+      for (let k = 0; k < 4; k++) {
+        const wx = BOARD_LEFT + engine.winCells[k * 2 + 1] * CELL_SIZE + CELL_SIZE * 0.5;
+        const wy = BOARD_TOP + engine.winCells[k * 2] * CELL_SIZE + CELL_SIZE * 0.5;
+        ctx.beginPath();
+        ctx.arc(wx, wy, discR + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 7. Particles
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (!engine.pActive[i]) continue;
+      const ratio = Math.max(0, engine.pLife[i] / engine.pMaxLife[i]);
+      ctx.globalAlpha = ratio * (comfort ? 0.6 : 0.88);
+      ctx.fillStyle = theme.particles[engine.pHue[i] % theme.particles.length];
+      ctx.beginPath();
+      ctx.arc(engine.pX[i], engine.pY[i], 2 + 2.4 * ratio, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 8. Bottom WCAG 2.2 AAA (>= 44px) mode & rematch bar
+    ctx.font = "700 14px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < MODE_BTNS.length; i++) {
+      const b = MODE_BTNS[i];
+      const active = engine.mode === b.mode;
+      ctx.fillStyle = active ? theme.btnActiveBg : theme.btnBg;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = active ? theme.btnActiveBorder : theme.btnBorder;
+      ctx.lineWidth = active ? 2.4 : 1.5;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = active ? theme.textMain : theme.textSub;
+      ctx.fillText(b.label, b.x + b.w * 0.5, b.y + b.h * 0.5);
+    }
+
+    ctx.fillStyle = theme.btnBg;
+    ctx.fillRect(RESET_BTN.x, RESET_BTN.y, RESET_BTN.w, RESET_BTN.h);
+    ctx.strokeStyle = theme.btnBorder;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(RESET_BTN.x, RESET_BTN.y, RESET_BTN.w, RESET_BTN.h);
+    ctx.fillStyle = theme.textMain;
+    ctx.fillText("↺ 新局", RESET_BTN.x + RESET_BTN.w * 0.5, RESET_BTN.y + RESET_BTN.h * 0.5);
+
+    ctx.restore();
+  }
+
+  function frame(nowMs) {
+    if (destroyed) return;
+    const dt = lastFrameMs > 0 ? (nowMs - lastFrameMs) / 1000 : 1 / 60;
+    lastFrameMs = nowMs;
+    const comfort = Boolean(getSettings?.().comfortMode);
+
+    engine.step(dt);
+    feel.step(Math.min(0.05, Math.max(0, dt)), comfort);
+    handleEvents();
+    syncHud();
+    render();
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  resize();
+  syncHud();
+  render();
+
+  window.addEventListener("resize", resize);
+  window.addEventListener("keydown", onKeyDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerdown", onPointerDown);
+
+  rafId = requestAnimationFrame(frame);
+
+  return function destroy() {
+    destroyed = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    window.removeEventListener("resize", resize);
+    window.removeEventListener("keydown", onKeyDown);
+    canvas.removeEventListener("pointermove", onPointerMove);
+    canvas.removeEventListener("pointerdown", onPointerDown);
+    container.innerHTML = "";
+  };
+}
