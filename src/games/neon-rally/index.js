@@ -529,7 +529,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
           });
         }
         hitStopSec = comfort ? 0.014 : 0.028;
-        feel.triggerShake(comfort ? 3 : 6);
+        feel.addShake(0.40, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 12, 0, 1.35);
       } else if (evt === EVT_PLAYER_HIT) {
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
@@ -567,13 +567,13 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
         spawnSparks(engine.lastHitX, engine.lastHitY, 4, 0, 0.7);
       } else if (evt === EVT_PLAYER_GOAL) {
         audio?.playChord?.(CHORD_GOAL.map(midiToFreq), { duration: 0.24, volume: 0.16 });
-        feel.triggerShake(comfort ? 4 : 8);
+        feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 1;
         spawnSparks(RINK_CENTER_X, RINK_TOP + 12, 16, 1, 1.5);
       } else if (evt === EVT_AI_GOAL) {
         audio?.playTone?.({ freq: 185, duration: 0.22, type: "sawtooth", volume: 0.14 });
-        feel.triggerShake(comfort ? 4 : 8);
+        feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 2;
         spawnSparks(RINK_CENTER_X, RINK_BOTTOM - 12, 14, 2, 1.4);
@@ -593,8 +593,8 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     const comfort = Boolean(settings.comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
-    feel.update(dt);
-    const shake = feel.getShakeOffset();
+    feel.step(dt, Boolean(getSettings?.().comfortMode));
+    const shake = { x: feel.shakeX, y: feel.shakeY };
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
