@@ -376,18 +376,18 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
         playFloodAudio(a);
         const sx = SWATCH_X + color * (SWATCH_W + SWATCH_GAP) + SWATCH_W * 0.5;
         const sy = SWATCH_Y + SWATCH_H * 0.5;
-        feel.burst(sx, sy, palette[color].fill, comfort ? 6 : Math.min(18, 6 + a), comfort ? 90 : 150);
+        feel.spawnBurst(sx, sy, comfort ? 6 : Math.min(18, 6 + a), palette[color].fill, 70, comfort ? 120 : 180, 4, comfort);
         if (a >= 8) {
           toastText = `+${a} 格擴散！`;
           toastTimer = 0.7;
-          feel.ring(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, palette[color].fill, comfort ? 48 : 84);
+          feel.spawnRing(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, 18, comfort ? 48 : 84, palette[color].fill, 0.34, 4, comfort);
         }
       } else if (t === EVT_CLEAR) {
         playClearAudio();
         toastText = `全盤清空！+${a}`;
         toastTimer = 0.9;
-        feel.ring(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, palette[color].fill, comfort ? 70 : 135);
-        feel.burst(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, palette[color].fill, comfort ? 10 : 24, comfort ? 110 : 210);
+        feel.spawnRing(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, 22, comfort ? 70 : 135, palette[color].fill, 0.38, 4, comfort);
+        feel.spawnBurst(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, comfort ? 10 : 24, palette[color].fill, 90, comfort ? 150 : 230, 4, comfort);
       } else if (t === EVT_OVER) {
         playOverAudio();
         showGameOver();
@@ -737,7 +737,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
 
     const prevStatus = engine.status;
     engine.step(dt);
-    feel.update(dt);
+    feel.step(dt, isComfort());
     if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - dt);
 
     if (prevStatus === STATUS_CLEARED && engine.status === STATUS_PLAY) {

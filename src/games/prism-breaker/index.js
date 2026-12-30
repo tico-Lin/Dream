@@ -346,7 +346,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
           lastSfxMs = nowMs;
           audio?.playTone?.(310, { duration: 0.065, gain: 0.09, type: "triangle" });
         }
-        feel.ring(a, b, comfort ? COMFORT_UI.paddleFill : VIVID_UI.paddleFill, comfort ? 18 : 30);
+        feel.spawnRing(a, b, 8, comfort ? 18 : 30, comfort ? COMFORT_UI.paddleFill : VIVID_UI.paddleFill, 0.26, 3, comfort);
       } else if (t === EVT_BRICK_HIT) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
@@ -358,7 +358,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
         const bx = ARENA_X + c * (BRICK_W + BRICK_GAP) + BRICK_W * 0.5;
         const by = BRICK_TOP + r * (BRICK_H + BRICK_GAP) + BRICK_H * 0.5;
         const col = palette[engine.brickColor[a] % palette.length].fill;
-        feel.burst(bx, by, col, comfort ? 5 : 11, comfort ? 85 : 150);
+        feel.spawnBurst(bx, by, comfort ? 5 : 11, col, 65, comfort ? 110 : 175, 3.5, comfort);
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
           const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, b - 1))];
@@ -368,7 +368,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       } else if (t === EVT_STAGE_CLEAR) {
         toastText = `第 ${a - 1} 關清空！+${b}`;
         toastTimer = 1.05;
-        feel.ring(WORLD_W * 0.5, 290, comfort ? "#62aecb" : "#38bdf8", comfort ? 70 : 140);
+        feel.spawnRing(WORLD_W * 0.5, 290, 20, comfort ? 70 : 140, comfort ? "#62aecb" : "#38bdf8", 0.36, 4, comfort);
         if (audio) {
           for (let k = 0; k < CHORD_CLEAR.length; k++) {
             const freq = 440 * Math.pow(2, (CHORD_CLEAR[k] - 69) / 12);
@@ -681,7 +681,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     const keyDir = (keyRight ? 1 : 0) - (keyLeft ? 1 : 0);
     engine.step(dt, keyDir);
     consumeEvents(nowMs);
-    feel.update(dt);
+    feel.step(dt, isComfort());
     if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - dt);
 
     syncHud(false);
