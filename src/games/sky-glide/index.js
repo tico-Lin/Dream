@@ -266,7 +266,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     const prevBest = bestScore;
     const res = recordGameResult("sky-glide", {
       score: engine.score,
-      maxCombo: engine.maxPerfectStreak,
+      combo: engine.maxPerfectStreak,
       rank: engine.getRank(),
     });
     if (res?.bestScore > bestScore) {

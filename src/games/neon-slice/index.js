@@ -276,10 +276,11 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
     if (resultSaved) return;
     resultSaved = true;
     recordGameResult("neon-slice", {
-      score: engine.score,
-      combo: engine.bestCombo,
-      mode: getDifficultyLabel(engine.difficulty),
-    });
+        score: engine.score,
+        combo: engine.bestCombo,
+        rank: engine.score >= 80 ? "S" : engine.score >= 45 ? "A" : engine.score >= 20 ? "B" : "C",
+        mode: getDifficultyLabel(engine.difficulty),
+      });
     onScoreSaved?.();
   }
 
