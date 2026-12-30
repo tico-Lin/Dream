@@ -346,12 +346,12 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
         feel.spawnBurst(ex - 10, ey + 4, pal.craftWing, comfort ? 3 : 5);
       } else if (type === EVT_PASS) {
         const midi = PENTATONIC[(val - 1) % PENTATONIC.length];
-        audio?.playNote?.(midi, 0.14, 0.16, "triangle");
+        audio?.playLead?.(0, midi, 0.14, 0.16);
         feel.spawnRing(ex, ey, pal.craftBody, comfort ? 24 : 34);
       } else if (type === EVT_PERFECT) {
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, (val - 1) % PENTATONIC.length)];
-        audio?.playNote?.(midi + 12, 0.18, 0.18, "triangle");
-        audio?.playChord?.(CHORD_PERFECT, 0.18, 0.11);
+        audio?.playLead?.(0, midi + 12, 0.18, 0.18);
+        audio?.playChord?.(0, CHORD_PERFECT, 0.18, 0.11);
         feel.spawnBurst(ex, ey, pal.perfectColor, comfort ? 6 : 12);
         feel.spawnRing(ex, ey, pal.perfectColor, comfort ? 34 : 52);
         feel.vibrate?.(12);
@@ -361,7 +361,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
         popTimer = 0.72;
       } else if (type === EVT_CRASH) {
         audio?.playHitFeedback?.("MISS");
-        audio?.playChord?.(CHORD_OVER, 0.28, 0.16);
+        audio?.playChord?.(0, CHORD_OVER, 0.28, 0.16, true);
         feel.spawnBurst(ex, ey, pal.pipeCap, comfort ? 10 : 18);
         feel.addShake(comfort ? 3 : 8);
         feel.triggerHitStop(comfort ? 0.03 : 0.06);

@@ -477,7 +477,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
         dropBeamTimer = 0.14;
         dropPadFlash = 0.14;
         const pCol = piecesPal[engine.lastDropType]?.fill || "#38bdf8";
-        audio?.playNote?.(48, 0.08, 0.16, "triangle");
+        audio?.playBass?.(0, 48, 0.08, 0.16);
         feel.spawnBurst(ex, ey, pCol, comfort ? 4 : 8);
         feel.addShake(comfort ? 1.5 : 3.5);
         feel.vibrate?.(10);
@@ -490,10 +490,10 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
           flashRows[k] = engine.clearRows[k];
         }
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, (engine.combo + val - 1) % PENTATONIC.length)];
-        audio?.playNote?.(midi + 12, 0.18, 0.18, "triangle");
+        audio?.playLead?.(0, midi + 12, 0.18, 0.18);
         const chord =
           val >= 4 ? CHORD_QUAD : val === 3 ? CHORD_TRIPLE : val === 2 ? CHORD_DOUBLE : CHORD_SINGLE;
-        audio?.playChord?.(chord, 0.22, 0.13);
+        audio?.playChord?.(0, chord, 0.22, 0.13);
         const burstColor = val >= 4 ? "#fbbf24" : "#38bdf8";
         feel.spawnBurst(ex, ey, burstColor, comfort ? 6 + val * 2 : 12 + val * 4);
         feel.spawnRing(ex, ey, burstColor, comfort ? 28 + val * 6 : 42 + val * 10);
@@ -508,14 +508,14 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
         popY = Math.max(BOARD_Y + 30, ey - 10);
         popTimer = 0.72;
       } else if (type === EVT_LEVEL) {
-        audio?.playNote?.(76, 0.16, 0.16, "triangle");
+        audio?.playLead?.(0, 76, 0.16, 0.16);
         popText = `LEVEL ${val}`;
         popX = BOARD_X + BOARD_W * 0.5;
         popY = BOARD_Y + 56;
         popTimer = 0.85;
       } else if (type === EVT_OVER) {
         audio?.playHitFeedback?.("MISS");
-        audio?.playChord?.(CHORD_OVER, 0.28, 0.16);
+        audio?.playChord?.(0, CHORD_OVER, 0.28, 0.16, true);
         feel.addShake(comfort ? 2.5 : 7);
         feel.vibrate?.(32);
         showGameOver();
