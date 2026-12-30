@@ -354,26 +354,18 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       if (type === EVT_FIRE) {
         if (nowMs - lastFireAudioMs >= FIRE_AUDIO_MS) {
           lastFireAudioMs = nowMs;
-          audio?.playTone?.(midiToFreq(72 + a * 2), {
-            duration: 0.035,
-            gain: comfort ? 0.04 : 0.06,
-            type: "triangle",
-          });
+          audio?.playLead?.(0, 72 + a * 2, 0.035, comfort ? 0.04 : 0.06);
         }
       } else if (type === EVT_ENEMY_HIT) {
         if (nowMs - lastKillAudioMs >= KILL_AUDIO_MS) {
           lastKillAudioMs = nowMs;
-          audio?.playTone?.(midiToFreq(64), { duration: 0.04, gain: 0.07, type: "square" });
+          audio?.playLead?.(0, 64, 0.04, 0.07);
         }
       } else if (type === EVT_ENEMY_KILL) {
         if (nowMs - lastKillAudioMs >= KILL_AUDIO_MS) {
           lastKillAudioMs = nowMs;
           const idx = Math.min(PENTATONIC.length - 1, engine.combo % PENTATONIC.length);
-          audio?.playTone?.(midiToFreq(PENTATONIC[idx]), {
-            duration: 0.09,
-            gain: 0.12,
-            type: "triangle",
-          });
+          audio?.playLead?.(0, PENTATONIC[idx], 0.09, 0.12);
         }
         const color =
           b === ENEMY_BOSS
@@ -381,28 +373,18 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
             : b === ENEMY_CARRIER
               ? comfort ? "#9586c9" : "#a78bfa"
               : comfort ? "#cfb05c" : "#fbbf24";
-        feel.burst?.(engine.eX[a], engine.eY[a], color, comfort ? 5 : 10);
+        feel.spawnBurst(engine.eX[a], engine.eY[a], comfort ? 5 : 10, color, 70, 200, 3.5, comfort);
       } else if (type === EVT_WAVE_CLEAR) {
         for (let k = 0; k < CHORD_WAVE.length; k++) {
-          audio?.playTone?.(midiToFreq(CHORD_WAVE[k]), {
-            duration: 0.2,
-            gain: 0.12,
-            type: "triangle",
-            delay: k * 0.04,
-          });
+          audio?.playLead?.((audio?.currentTime || 0) + k * 0.04, CHORD_WAVE[k], 0.2, 0.12);
         }
-        feel.ring?.(WORLD_W * 0.5, ARENA_TOP + 120, comfort ? "#62aec7" : "#22d3ee", comfort ? 0.5 : 0.9);
+        feel.spawnRing(WORLD_W * 0.5, ARENA_TOP + 120, 14, comfort ? 60 : 110, comfort ? "#62aec7" : "#22d3ee", 0.34, 4, comfort);
       } else if (type === EVT_PLAYER_HIT) {
-        audio?.playTone?.(midiToFreq(45), { duration: 0.18, gain: 0.14, type: "sawtooth" });
-        feel.burst?.(engine.playerX, PLAYER_Y, comfort ? "#c97482" : "#f43f5e", comfort ? 6 : 12);
+        audio?.playBass?.(0, 45, 0.18, 0.14);
+        feel.spawnBurst(engine.playerX, PLAYER_Y, comfort ? 6 : 12, comfort ? "#c97482" : "#f43f5e", 80, 220, 4, comfort);
       } else if (type === EVT_GAME_OVER) {
         for (let k = 0; k < CHORD_OVER.length; k++) {
-          audio?.playTone?.(midiToFreq(CHORD_OVER[k]), {
-            duration: 0.24,
-            gain: 0.12,
-            type: "sawtooth",
-            delay: k * 0.035,
-          });
+          audio?.playLead?.((audio?.currentTime || 0) + k * 0.035, CHORD_OVER[k], 0.24, 0.12);
         }
         const isNewBest = persistScore();
         showOverOverlay(true, isNewBest);
@@ -736,7 +718,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
 
     engine.step(dt);
     playEvents();
-    feel.update?.(dt);
+    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
     syncHud();
     render(dt);
     rafId = requestAnimationFrame(frame);

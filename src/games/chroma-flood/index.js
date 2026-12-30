@@ -329,24 +329,21 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     const baseIdx = Math.min(PENTATONIC.length - notes, Math.max(0, Math.floor(engine.ownedCount / 14)));
     for (let i = 0; i < notes; i++) {
       const midi = PENTATONIC[baseIdx + i];
-      const freq = 440 * Math.pow(2, (midi - 69) / 12);
-      audio.playTone?.(freq, { duration: 0.11, gain: 0.11, type: "triangle", delay: i * 0.032 });
+      audio.playLead?.(audio.currentTime + i * 0.032, midi, 0.11, 0.11);
     }
   }
 
   function playClearAudio() {
     if (!audio) return;
     for (let i = 0; i < CHORD_CLEAR.length; i++) {
-      const freq = 440 * Math.pow(2, (CHORD_CLEAR[i] - 69) / 12);
-      audio.playTone?.(freq, { duration: 0.24, gain: 0.11, type: "triangle", delay: i * 0.045 });
+      audio.playLead?.(audio.currentTime + i * 0.045, CHORD_CLEAR[i], 0.24, 0.11);
     }
   }
 
   function playOverAudio() {
     if (!audio) return;
     for (let i = 0; i < CHORD_OVER.length; i++) {
-      const freq = 440 * Math.pow(2, (CHORD_OVER[i] - 69) / 12);
-      audio.playTone?.(freq, { duration: 0.22, gain: 0.09, type: "sine", delay: i * 0.06 });
+      audio.playLead?.(audio.currentTime + i * 0.06, CHORD_OVER[i], 0.22, 0.09);
     }
   }
 
