@@ -839,7 +839,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
       handleEngineEvents();
     }
 
-    feel.update(rawDt);
+    feel.step(rawDt, Boolean(getSettings?.().comfortMode));
     if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - rawDt);
     if (dropBeamTimer > 0) dropBeamTimer = Math.max(0, dropBeamTimer - rawDt);
     if (dropPadFlash > 0) dropPadFlash = Math.max(0, dropPadFlash - rawDt);
