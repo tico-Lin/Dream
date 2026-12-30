@@ -480,42 +480,42 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
         if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
           lastBumperAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.combo, PENTATONIC.length - 1)];
-          audio?.playTone?.({ freq: midiToFreq(note), duration: 0.09, type: "triangle", volume: 0.16 });
+          audio?.playLead?.(0, note, 0.09, 0.16);
         }
         feel.addShake(0.32, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 8, 1);
       } else if (evt === EVT_SLINGSHOT) {
         if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
           lastBumperAudioMs = nowMs;
-          audio?.playTone?.({ freq: midiToFreq(67), duration: 0.07, type: "sine", volume: 0.13 });
+          audio?.playLead?.(0, 67, 0.07, 0.13);
         }
         feel.addShake(0.26, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 6, 2);
       } else if (evt === EVT_TARGET) {
-        audio?.playTone?.({ freq: midiToFreq(72 + engine.multiplier * 2), duration: 0.1, type: "sine", volume: 0.15 });
+        audio?.playLead?.(0, 72 + engine.multiplier * 2, 0.1, 0.15);
         spawnSparks(engine.lastHitX, engine.lastHitY, 7, 0);
       } else if (evt === EVT_BANK_CLEAR) {
-        audio?.playChord?.(CHORD_BANK.map(midiToFreq), { duration: 0.3, volume: 0.18 });
+        audio?.playChord?.(0, CHORD_BANK, 0.3, 0.18, true);
         feel.addShake(0.42, comfort);
         spawnSparks(TABLE_CX, 210, 14, 0);
       } else if (evt === EVT_FLIP_HIT) {
         if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
           lastBumperAudioMs = nowMs;
-          audio?.playTone?.({ freq: 240, duration: 0.06, type: "triangle", volume: 0.13 });
+          audio?.playLead?.(0, 58, 0.06, 0.13);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 5, 0);
       } else if (evt === EVT_WALL) {
         if (nowMs - lastWallAudioMs >= WALL_AUDIO_MS) {
           lastWallAudioMs = nowMs;
-          audio?.playTone?.({ freq: 195, duration: 0.035, type: "sine", volume: 0.06 });
+          audio?.playUiClick?.(195);
         }
       } else if (evt === EVT_LAUNCH) {
-        audio?.playTone?.({ freq: 330, duration: 0.12, type: "triangle", volume: 0.12 });
+        audio?.playLead?.(0, 64, 0.12, 0.12);
       } else if (evt === EVT_DRAIN) {
-        audio?.playTone?.({ freq: 155, duration: 0.22, type: "sawtooth", volume: 0.14 });
+        audio?.playBass?.(0, 51, 0.22, 0.14);
         feel.addShake(0.42, comfort);
       } else if (evt === EVT_GAME_OVER) {
-        audio?.playChord?.(CHORD_OVER.map(midiToFreq), { duration: 0.36, volume: 0.16 });
+        audio?.playChord?.(0, CHORD_OVER, 0.36, 0.16, true);
         persistScore();
         showOverOverlay();
       }

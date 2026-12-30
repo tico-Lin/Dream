@@ -335,22 +335,22 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       const b = engine.evtB[i];
 
       if (t === EVT_LAUNCH) {
-        audio?.playTone?.(392, { duration: 0.08, gain: 0.09, type: "triangle" });
+        audio?.playLead?.(0, 67, 0.08, 0.09);
       } else if (t === EVT_WALL) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
-          audio?.playTone?.(220, { duration: 0.045, gain: 0.06, type: "sine" });
+          audio?.playUiClick?.(220);
         }
       } else if (t === EVT_PADDLE) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
-          audio?.playTone?.(310, { duration: 0.065, gain: 0.09, type: "triangle" });
+          audio?.playLead?.(0, 63, 0.065, 0.09);
         }
         feel.spawnRing(a, b, 8, comfort ? 18 : 30, comfort ? COMFORT_UI.paddleFill : VIVID_UI.paddleFill, 0.26, 3, comfort);
       } else if (t === EVT_BRICK_HIT) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
-          audio?.playTone?.(349.23, { duration: 0.06, gain: 0.08, type: "sine" });
+          audio?.playLead?.(0, 65, 0.06, 0.08);
         }
       } else if (t === EVT_BRICK_BREAK) {
         const r = (a / COLS) | 0;
@@ -362,8 +362,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
           const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, b - 1))];
-          const freq = 440 * Math.pow(2, (midi - 69) / 12);
-          audio?.playTone?.(freq, { duration: 0.1, gain: 0.11, type: "triangle" });
+          audio?.playLead?.(0, midi, 0.1, 0.11);
         }
       } else if (t === EVT_STAGE_CLEAR) {
         toastText = `第 ${a - 1} 關清空！+${b}`;
@@ -371,19 +370,17 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
         feel.spawnRing(WORLD_W * 0.5, 290, 20, comfort ? 70 : 140, comfort ? "#62aecb" : "#38bdf8", 0.36, 4, comfort);
         if (audio) {
           for (let k = 0; k < CHORD_CLEAR.length; k++) {
-            const freq = 440 * Math.pow(2, (CHORD_CLEAR[k] - 69) / 12);
-            audio.playTone?.(freq, { duration: 0.22, gain: 0.1, type: "triangle", delay: k * 0.045 });
+            audio.playLead?.(audio.currentTime + k * 0.045, CHORD_CLEAR[k], 0.22, 0.1);
           }
         }
       } else if (t === EVT_LIFE_LOST) {
         toastText = `剩餘 ${a} 顆光球`;
         toastTimer = 0.8;
-        audio?.playTone?.(164.8, { duration: 0.18, gain: 0.1, type: "sine" });
+        audio?.playBass?.(0, 52, 0.18, 0.1);
       } else if (t === EVT_GAME_OVER) {
         if (audio) {
           for (let k = 0; k < CHORD_OVER.length; k++) {
-            const freq = 440 * Math.pow(2, (CHORD_OVER[k] - 69) / 12);
-            audio.playTone?.(freq, { duration: 0.22, gain: 0.09, type: "sine", delay: k * 0.06 });
+            audio.playLead?.(audio.currentTime + k * 0.06, CHORD_OVER[k], 0.22, 0.09);
           }
         }
         showGameOver();
