@@ -43,8 +43,8 @@ export const BULLET_OUTLINE_WIDTH = 1.75;
 /**
  * Zero-GC all-ages shape + contrast double-encoding for enemy bullets (v1.39.0).
  * Friendly 132 particles are always circles; enemy bullets are sharp 45-deg diamonds
- * with a high-contrast dark outline (area = 2 * (1.25r)^2 ≈ 3.125r^2 ≈ pi*r^2) so kids,
- * seniors, and color-vision-deficient players distinguish hazards at a glance without new UI.
+ * with a high-contrast dark outline (area = 2 * (1.25r)^2 ≈ 3.125r^2 ≈ pi*r^2) so all players,
+ * including color-vision-deficient players, distinguish hazards at a glance without new UI.
  */
 export function drawEnemyBullet(ctx, x, y, r, fillColor, coreColor) {
   if (!(r > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return;
