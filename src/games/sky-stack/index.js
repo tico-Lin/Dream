@@ -482,7 +482,7 @@ export function mountSkyStack(container, { audio, getSettings, onExit, onScoreSa
     ctx.clip();
     ctx.translate(0, engine.camY);
 
-    // Alignment guide rails + ±9px Snap-Zone glow (instant zero-text cue for kids & seniors)
+    // Alignment guide rails + ±9px Snap-Zone glow (instant zero-text visual cue)
     if (engine.state === STATE_PLAYING) {
       const topY = engine.getFloorWorldY(engine.floors);
       const inSnapZone = Math.abs(engine.curX - engine.topX) <= PERFECT_EPS;

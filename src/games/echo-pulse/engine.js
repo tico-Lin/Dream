@@ -2,7 +2,7 @@
  * Dream 2.0 — ECHO PULSE Headless Musical Memory Engine
  * Zero external dependencies, zero-GC fixed Uint8Array(64) sequence buffer,
  * strict input lock during demo/transitions, 3-heart forgiveness with replay,
- * timing floors for senior/child readability, and deterministic PRNG support.
+ * generous timing floors for universal readability, and deterministic PRNG support.
  */
 
 export const PAD_COUNT = 4;

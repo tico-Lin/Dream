@@ -380,7 +380,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       ctx.fill();
     }
 
-    // Crisp tier numeral for instant colorblind / senior readability
+    // Crisp tier numeral for instant high-legibility, color-independent readability
     ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
     ctx.font = PLANET_FONT_BY_TIER[tierIdx];
     ctx.textAlign = "center";

@@ -1,7 +1,7 @@
 /**
  * Dream 2.0 — ORBIT MERGE Planet Definitions & Logical World Constants
  * 10 triple-coded tiers (size + high-contrast palette + distinct inner geometric motif)
- * for colorblind, child, and senior readability. Zero DOM dependencies.
+ * for universal, color-independent readability. Zero DOM dependencies.
  */
 
 export const WORLD_W = 400;
