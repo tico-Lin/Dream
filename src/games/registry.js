@@ -517,6 +517,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-slice",
+    title: "星刃斬光",
+    enTitle: "NEON SLICE",
+    category: "經典街機",
+    tagline: "120Hz 手勢劃切光球街機，零穿隧連續斬擊、一刀三斬頓幀連擊、紅刺地雷迴避與輕鬆／標準／挑戰三檔節奏",
+    accent: "#38bdf8",
+    secondary: "#e879f9",
+    icon: "⚡",
+    status: "playable",
+    badge: "手勢斬擊",
+    load: async () => {
+      const mod = await import("./neon-slice/index.js");
+      return mod.mountNeonSlice;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
