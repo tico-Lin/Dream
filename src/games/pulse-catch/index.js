@@ -687,7 +687,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
     const ch = CATCHER_H;
     const cx = engine.catcherX - cw * 0.5;
     const cy = CATCHER_Y - ch * 0.5;
-    const blinkAlpha = engine.invulnSec > 0 && !comfort ? 0.55 + 0.45 * Math.sin(engine.invulnSec * 28) : engine.invulnSec > 0 ? 0.65 : 1;
+    const blinkAlpha = engine.invulnSec > 0 && !comfort ? 0.7 + 0.3 * Math.sin(engine.invulnSec * 12) : engine.invulnSec > 0 ? 0.65 : 1;
 
     ctx.save();
     ctx.globalAlpha = blinkAlpha;

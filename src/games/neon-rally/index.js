@@ -595,7 +595,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     // Subtle goal flash
     if (goalFlashSec > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.min(0.22, goalFlashSec * 0.85);
+      ctx.globalAlpha = Math.min(comfort ? 0.1 : 0.22, goalFlashSec * (comfort ? 0.45 : 0.85));
       ctx.fillStyle = goalFlashColor === 1 ? theme.goalPlayer : theme.goalAI;
       ctx.fillRect(RINK_LEFT, RINK_TOP, RINK_RIGHT - RINK_LEFT, RINK_BOTTOM - RINK_TOP);
       ctx.restore();
