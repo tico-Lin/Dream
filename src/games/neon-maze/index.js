@@ -257,7 +257,7 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
         audio?.playLead?.(0, midi, 0.16, 0.26 * gainScale, true);
         feel.spawnBurst(ex, ey, comfort ? 8 : 16, "#38bdf8", 60, 170, 3.2, comfort);
         feel.spawnRing(ex, ey, 6, 48, "#38bdf8", 0.32, 2.5, comfort);
-        feel.triggerHitStop(comfort ? 0.025 : 0.045);
+        feel.triggerHitStop(0.045, comfort);
         feel.addShake(0.38, comfort);
       } else if (t === EVT_PLAYER_HIT) {
         audio?.playBass?.(0, 40, 0.28, 0.24 * gainScale);

@@ -226,15 +226,15 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
         audio?.playLead?.(0, midi, 0.11, comfort ? 0.12 : 0.16);
         feel.spawnBurst(pt.x, pt.y, comfort ? 4 : 8, comfort ? "#7dd3fc" : "#22d3ee", 50, 140, 3.5, comfort);
         feel.spawnRing(pt.x, pt.y, 8, comfort ? 28 : 42, comfort ? "#9bd0de" : "#67e8f9", 0.28, 3, comfort);
-        feel.vibrate?.(8);
+        feel.vibrate?.(8, comfort);
       } else if (type === EVT_CLEAR) {
         const pt = engine.getTileCenter(idx >= 0 ? idx : 12);
         const isPar = engine.lastClearWasPar;
         audio?.playChord?.(0, isPar ? CHORD_PAR : CHORD_CLEAR, 0.38, comfort ? 0.14 : 0.2, true);
         feel.spawnBurst(BOARD_X + BOARD_SPAN * 0.5, BOARD_Y + BOARD_SPAN * 0.5, comfort ? 10 : 18, isPar ? "#fbbf24" : "#22d3ee", 70, 220, 4, comfort);
         feel.spawnRing(pt.x, pt.y, 12, comfort ? 60 : 96, isPar ? "#fbbf24" : "#38bdf8", 0.36, 4, comfort);
-        feel.addShake(comfort ? 1.5 : 3.2, comfort);
-        feel.vibrate?.(isPar ? 22 : 14);
+        feel.addShake(0.34, comfort);
+        feel.vibrate?.(isPar ? 22 : 14, comfort);
         bannerText = isPar ? "完美達成目標！" : "全滅過關！";
         bannerSub = isPar && engine.parStreak >= 2
           ? `+${val} 分・連勝 ×${engine.parStreak}`

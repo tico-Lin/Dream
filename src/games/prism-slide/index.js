@@ -268,10 +268,10 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
           const midi = PENTATONIC[engine.combo % PENTATONIC.length];
           audio.playLead(0, midi, 0.1, 0.2);
         }
-        feel.addShake(1.6, comfort);
+        feel.addShake(0.12, comfort);
       } else if (evt === EVT_CLEAR) {
         if (audio) audio.playChord(0, CHORD_CLEAR, 0.42, 0.24, true);
-        feel.addShake(4.2, comfort);
+        feel.addShake(0.4, comfort);
         saveFinalResult();
         showClearOverlay();
       } else if (evt === EVT_NEW_RECORD) {
