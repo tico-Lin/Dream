@@ -329,10 +329,11 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     if (engine.score <= 0) return;
     if (engine.score > bestScore) bestScore = engine.score;
     const res = recordGameResult("prism-peaks", {
-      score: engine.score,
-      combo: engine.bestStreak,
-      clears: engine.clears,
-    });
+        score: engine.score,
+        combo: engine.bestStreak,
+        rank: engine.score >= 6000 ? "S" : engine.score >= 3500 ? "A" : engine.score >= 1800 ? "B" : "C",
+        clears: engine.clears,
+      });
     if (typeof onScoreSaved === "function") {
       onScoreSaved("prism-peaks", res);
     }

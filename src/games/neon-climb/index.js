@@ -276,9 +276,10 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     const prevBest = bestScore;
     if (engine.score > bestScore) bestScore = engine.score;
     const updated = recordGameResult("neon-climb", {
-      score: engine.score,
-      combo: engine.bestCombo,
-    });
+        score: engine.score,
+        combo: engine.bestCombo,
+        rank: engine.getRank(),
+      });
     if (typeof onScoreSaved === "function") {
       onScoreSaved("neon-climb", updated, engine.score > prevBest);
     }
