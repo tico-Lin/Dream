@@ -549,6 +549,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-lights",
+    title: "霓虹關燈",
+    enTitle: "PRISM LIGHTS",
+    category: "邏輯益智",
+    tagline: "零時間壓力 5×5 大格關燈謎題，十字預覽、GF(2) 精確最佳步數目標與五聲律動",
+    accent: "#22d3ee",
+    secondary: "#fbbf24",
+    icon: "✦",
+    status: "playable",
+    badge: "經典關燈",
+    load: async () => {
+      const mod = await import("./prism-lights/index.js");
+      return mod.mountPrismLights;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
