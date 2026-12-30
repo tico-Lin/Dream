@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.69.0 / Phase A.3)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.70.0 / Phase A Complete)
  * Single-source-of-truth static contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -157,8 +157,9 @@ test("4. Version sync, slim sw.js (11 core entries) & README.md size guardrail (
   assert.ok(readme.includes(`v${pkg.version}`), `README.md should reference current version v${pkg.version}`);
 });
 
-// 5. Render hot-path gradient warning scan (non-blocking until Phase A.2 completes)
-test("5. Render hot-path uncached createLinearGradient audit (Phase A.2 tracking)", () => {
+// 5. Hard assertion: zero uncached createLinearGradient inside render()/draw() across all 42 cartridges
+test("5. Zero uncached createLinearGradient in render()/draw() across all 42 cartridges", () => {
+  const uncached = [];
   for (const g of playable) {
     const p = path.join("src/games", g.id, "index.js");
     const lines = fs.readFileSync(p, "utf8").split("\n");
@@ -166,15 +167,19 @@ test("5. Render hot-path uncached createLinearGradient audit (Phase A.2 tracking
     if (renderStart === -1) continue;
     for (let i = renderStart; i < Math.min(lines.length, renderStart + 120); i++) {
       if (lines[i].includes("createLinearGradient")) {
-        const ctx5 = lines.slice(Math.max(0, i - 3), i + 4).join(" ");
-        if (!/bgGrad|gradCache|cachedGrad/.test(ctx5)) {
-          warnings.push(`${g.id}/index.js:${i + 1}`);
+        const ctx5 = lines.slice(Math.max(0, i - 4), i + 4).join(" ");
+        if (!/bgGrad|cachedBgGrad|gradCache|cachedGrad/.test(ctx5)) {
+          uncached.push(`${g.id}/index.js:${i + 1}`);
           break;
         }
       }
     }
   }
-  assert.ok(true);
+  assert.deepEqual(
+    uncached,
+    [],
+    `Uncached per-frame createLinearGradient detected: ${uncached.join(", ")}`
+  );
 });
 
 if (warnings.length > 0) {

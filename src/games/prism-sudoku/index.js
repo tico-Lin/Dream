@@ -480,10 +480,13 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     ctx.translate(viewOffsetX + sx * viewScale, viewOffsetY + sy * viewScale);
     ctx.scale(viewScale, viewScale);
 
-    const grad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-    grad.addColorStop(0, pal.bgTop);
-    grad.addColorStop(1, pal.bgBot);
-    ctx.fillStyle = grad;
+    if (!bgGrad || bgGradComfort !== comfort) {
+      bgGrad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+      bgGrad.addColorStop(0, pal.bgTop);
+      bgGrad.addColorStop(1, pal.bgBot);
+      bgGradComfort = comfort;
+    }
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
     const { n, boardPx, cellPx, boardX, boardY } = getBoardMetrics();
@@ -635,6 +638,8 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   }
 
   let rafId = 0;
+  let bgGrad = null;
+  let bgGradComfort = null;
   let lastTs = performance.now();
   let destroyed = false;
 
@@ -656,6 +661,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      bgGrad = null;
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onKeyDown);
