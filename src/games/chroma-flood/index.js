@@ -290,10 +290,11 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     savedRun = true;
     const prevBest = bestScore;
     const saved = recordGameResult("chroma-flood", {
-      score: engine.score,
-      maxCombo: engine.bestStreak,
-      extra: { boardsCleared: engine.boardsCleared },
-    });
+        score: engine.score,
+        combo: engine.bestStreak,
+        rank: engine.score >= 4500 ? "S" : engine.score >= 2600 ? "A" : engine.score >= 1200 ? "B" : "C",
+        extra: { boardsCleared: engine.boardsCleared },
+      });
     bestScore = Math.max(prevBest, saved?.records?.["chroma-flood"]?.bestScore || engine.score);
     onScoreSaved?.(saved);
   }

@@ -200,7 +200,7 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     const prevBest = bestScore;
     const res = recordGameResult("prism-lights", {
       score: engine.score,
-      maxCombo: engine.bestStreak,
+      combo: engine.bestStreak,
       rank: engine.getRank(),
     });
     if (res?.bestScore > bestScore) {
