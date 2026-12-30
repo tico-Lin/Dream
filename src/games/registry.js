@@ -629,6 +629,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-bastion",
+    title: "星盾攔截",
+    enTitle: "NEON BASTION",
+    category: "防禦街機",
+    tagline: "單點引爆脈衝光環連鎖攔截飛彈，幾何雙編碼彈頭、五聲音階連爆與輕鬆／標準／挑戰三檔",
+    accent: "#38bdf8",
+    secondary: "#f59e0b",
+    icon: "✦",
+    status: "playable",
+    badge: "連鎖防禦",
+    load: async () => {
+      const mod = await import("./neon-bastion/index.js");
+      return mod.mountNeonBastion;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
