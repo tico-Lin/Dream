@@ -565,6 +565,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-maze",
+    title: "霓虹吃豆",
+    enTitle: "NEON MAZE",
+    category: "迷宮街機",
+    tagline: "11×13 直屏單手連續滑動迷宮追逐，轉角預輸入、3 種幾何幽靈與能量光球反殺連吃",
+    accent: "#00f5d4",
+    secondary: "#fb7185",
+    icon: "◐",
+    status: "playable",
+    badge: "經典迷宮",
+    load: async () => {
+      const mod = await import("./neon-maze/index.js");
+      return mod.mountNeonMaze;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
