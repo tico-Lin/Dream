@@ -312,12 +312,12 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
         feel.spawnRing(x, y, 10, comfort ? 32 : 46, col, 0.30, 2.8, comfort);
         if (!comfort && val >= 2) {
           feel.hitStopSec = 0.022;
-          feel.addShake(Math.min(7, 2 + val));
+          feel.addShake(Math.min(0.48, 0.14 + val * 0.07), comfort);
         }
       } else if (type === EVT_DOME_HIT) {
         audio?.playBass?.(now, 38, 0.28, 0.36);
         feel.spawnBurst(x, y, comfort ? 8 : 16, pal.enemyNormal, 80, 240, 3.8, comfort);
-        feel.addShake(comfort ? 2.5 : 8.5);
+        feel.addShake(0.52, comfort);
         triggerBanner("護盾受創", pal.enemyNormal, 0.9);
       } else if (type === EVT_DOME_REPAIR) {
         feel.spawnRing(x, y, 8, 38, pal.domeStroke, 0.4, 3, comfort);
@@ -771,7 +771,8 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
 
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - rawDt);
 
-    const simDt = feel.step(rawDt);
+    feel.step(rawDt, comfort);
+    const simDt = feel.hitStopSec > 0 ? 0 : rawDt;
     if (simDt > 0) {
       engine.step(simDt);
       processEngineEvents(comfort);
