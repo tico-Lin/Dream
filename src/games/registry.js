@@ -645,6 +645,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-sudoku",
+    title: "光稜數獨",
+    enTitle: "PRISM SUDOKU",
+    category: "邏輯益智",
+    tagline: "零時間壓力 4×4／6×6 大格迷你數獨，100% 唯一解產生器、行列宮完成和弦與輕鬆／標準／挑戰三檔",
+    accent: "#00f5d4",
+    secondary: "#38bdf8",
+    icon: "⊞",
+    status: "playable",
+    badge: "迷你數獨",
+    load: async () => {
+      const mod = await import("./prism-sudoku/index.js");
+      return mod.mountPrismSudoku;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
