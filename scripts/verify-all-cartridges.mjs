@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.72.0 / Phase C Complete)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.73.0 / Phase D Complete)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -9,6 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CATEGORY_QUADRANTS, GAME_REGISTRY } from "../src/games/registry.js";
+import { BEAT_DROP_TRACKS, buildTrackChart } from "../src/games/beat-drop/tracks.js";
+import { BeatDropEngine, clampAudioOffsetMs, computeTapCalibrationOffsetMs } from "../src/games/beat-drop/engine.js";
 import {
   computeCartridgeStars,
   computeDailyChallenge,
@@ -23,6 +25,7 @@ import {
   sanitizeFavorites,
   saveState,
   toggleFavorite,
+  updateSettings,
 } from "../src/core/storage.js";
 
 const BANNED_AGE_RE =
@@ -373,6 +376,72 @@ test("7. Phase C: Daily Seed Challenge, O(1) DST-safe streak, 1-3 stars & DRM2- 
   assert.ok(html.includes('id="dailyBanner"'), "index.html missing #dailyBanner");
   assert.ok(html.includes('id="dailyPlayBtn"'), "index.html missing #dailyPlayBtn");
   assert.ok(html.includes('id="hubStarBar"'), "index.html missing #hubStarBar");
+});
+
+
+// 8. Phase D: BEAT DROP 6-track expansion (92-148 BPM), 1K/3K/5K charts & zero-timer audio offset calibration
+test("8. Phase D: BEAT DROP 6 tracks (92-148 BPM), multi-lane integrity & audio offset calibration", () => {
+  assert.ok(BEAT_DROP_TRACKS.length >= 6, `Expected >= 6 BEAT DROP tracks, got ${BEAT_DROP_TRACKS.length}`);
+  const ids = BEAT_DROP_TRACKS.map((t) => t.id);
+  assert.ok(ids.includes("city-lights"), "Missing new 106 BPM track city-lights");
+  assert.ok(ids.includes("cyber-sprint"), "Missing new 148 BPM track cyber-sprint");
+
+  // Ascending BPM progression & full 1K/3K/5K chart validity for every track
+  for (let i = 1; i < BEAT_DROP_TRACKS.length; i++) {
+    assert.ok(
+      BEAT_DROP_TRACKS[i].bpm >= BEAT_DROP_TRACKS[i - 1].bpm,
+      `BEAT_DROP_TRACKS must stay ordered by ascending BPM (${BEAT_DROP_TRACKS[i - 1].id} -> ${BEAT_DROP_TRACKS[i].id})`
+    );
+  }
+  for (const track of BEAT_DROP_TRACKS) {
+    for (const lanes of [1, 3, 5]) {
+      const chart = buildTrackChart(track, lanes);
+      assert.ok(chart.durationSec >= 25 && chart.durationSec <= 60, `${track.id} (${lanes}K) duration out of 25-60s range`);
+      assert.ok(chart.notes.length >= 40, `${track.id} (${lanes}K) too few notes`);
+      const lastEnd = new Array(lanes).fill(-10);
+      for (const n of chart.notes) {
+        assert.ok(n.lane >= 0 && n.lane < lanes, `${track.id} (${lanes}K) invalid lane ${n.lane}`);
+        assert.ok(n.timeSec >= lastEnd[n.lane] + 0.08, `${track.id} (${lanes}K) overlap on lane ${n.lane}`);
+        lastEnd[n.lane] = n.endTimeSec;
+      }
+    }
+  }
+
+  // Full S-rank playthrough on both new tracks
+  for (const tid of ["city-lights", "cyber-sprint"]) {
+    const eng = new BeatDropEngine(tid, 3);
+    for (const n of eng.notes) {
+      const res = eng.press(n.timeSec, n.lane);
+      assert.equal(res.hit, true, `${tid} note ${n.id} must be hittable`);
+      if (n.type === "hold") {
+        eng.release(n.endTimeSec, n.lane);
+      }
+    }
+    assert.equal(eng.getSummary().rank, "S", `${tid} perfect run must reach S rank`);
+  }
+
+  // Calibration algorithm: clamping, NaN defense, outlier rejection & insufficient sample fallback
+  assert.equal(clampAudioOffsetMs(NaN), 0);
+  assert.equal(clampAudioOffsetMs(Infinity), 0);
+  assert.equal(clampAudioOffsetMs(-999), -150);
+  assert.equal(clampAudioOffsetMs(999), 150);
+  assert.equal(computeTapCalibrationOffsetMs([42, 48, 45, 44], 0), 45);
+  assert.equal(computeTapCalibrationOffsetMs([40, 42, 44, 420], 0), 40); // ignores >250ms outlier
+  assert.equal(computeTapCalibrationOffsetMs([30, 35], -20), -20); // <3 samples keeps fallback
+  assert.equal(computeTapCalibrationOffsetMs([180, 190, 200, 185], 0), 150); // clamped to +150ms
+
+  // Persistence & DRM2- roundtrip for audioOffsetMs
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  updateSettings({ audioOffsetMs: 65 });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.settings.audioOffsetMs, 65);
+
+  // Zero-timer & teardown static audit on beat-drop/index.js
+  const bdSrc = fs.readFileSync("src/games/beat-drop/index.js", "utf8");
+  assert.ok(bdSrc.includes("stopCalibration()"), "beat-drop/index.js must invoke stopCalibration()");
+  assert.ok(!/\bsetInterval\s*\(/.test(bdSrc), "beat-drop/index.js must not introduce setInterval leaks");
+  assert.ok(bdSrc.includes('id="bdCalibTapBtn"'), "beat-drop/index.js missing #bdCalibTapBtn");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
