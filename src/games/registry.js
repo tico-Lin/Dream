@@ -485,6 +485,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-flow",
+    title: "星流連線",
+    enTitle: "PRISM FLOW",
+    category: "經典益智",
+    tagline: "零時間壓力 5×5／6×6 同色圖案連線填滿全盤，滑順回退切線、色盲雙編碼幾何端點與五聲律動",
+    accent: "#38bdf8",
+    secondary: "#fb7185",
+    icon: "∿",
+    status: "playable",
+    badge: "星流連線",
+    load: async () => {
+      const mod = await import("./prism-flow/index.js");
+      return mod.mountPrismFlow;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
