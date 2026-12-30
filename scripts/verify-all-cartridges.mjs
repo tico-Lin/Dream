@@ -1,6 +1,6 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.70.0 / Phase A Complete)
- * Single-source-of-truth static contract guardrail dynamically driven by GAME_REGISTRY.
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.71.0 / Phase B Complete)
+ * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
 
@@ -8,7 +8,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { GAME_REGISTRY } from "../src/games/registry.js";
+import { CATEGORY_QUADRANTS, GAME_REGISTRY } from "../src/games/registry.js";
+import {
+  exportSaveCode,
+  importSaveCode,
+  mergeStates,
+  sanitizeFavorites,
+  saveState,
+  toggleFavorite,
+} from "../src/core/storage.js";
 
 const BANNED_AGE_RE =
   /小朋友|兒童|銀髮族|銀髮|長輩|老年人|青年組|年輕人|\b(?:toddlers?|kids?|seniors?|elderly)\b/i;
@@ -18,7 +26,6 @@ const MAX_README_BYTES = 16 * 1024;
 
 let passed = 0;
 let failed = 0;
-const warnings = [];
 
 function test(name, fn) {
   try {
@@ -88,7 +95,10 @@ test("2. All playable cartridges uphold destroy(), comfortMode, storage isolatio
     const uiPath = path.join(dir, "index.js");
     const ui = fs.readFileSync(uiPath, "utf8");
 
-    assert.ok(/\bdestroy\b|return\s*(?:function\b|\(\)\s*=>)/.test(ui) && ui.includes("cancelAnimationFrame"), `${uiPath} missing teardown return or cancelAnimationFrame cleanup`);
+    assert.ok(
+      /\bdestroy\b|return\s*(?:function\b|\(\)\s*=>)/.test(ui) && ui.includes("cancelAnimationFrame"),
+      `${uiPath} missing teardown return or cancelAnimationFrame cleanup`
+    );
     assert.ok(ui.includes("comfortMode"), `${uiPath} missing comfortMode support`);
     assert.ok(!/\blocalStorage\b/.test(ui), `${uiPath} must use src/core/storage.js instead of raw localStorage`);
 
@@ -182,8 +192,80 @@ test("5. Zero uncached createLinearGradient in render()/draw() across all 42 car
   );
 });
 
-if (warnings.length > 0) {
-  console.log(`[verify-all-cartridges] Phase A.2 uncached-gradient warnings (${warnings.length}): ${warnings.join(", ")}`);
-}
+// 6. Phase B: 5-quadrant category convergence, favorites DRM2- compatibility & lobby toolbar contract
+test("6. Phase B: 5-quadrant convergence, favorites DRM2- safety & compact lobby toolbar contract", () => {
+  assert.deepEqual(
+    [...CATEGORY_QUADRANTS],
+    ["節奏音樂", "街機反應", "邏輯益智", "物理彈射", "策略對弈"],
+    "CATEGORY_QUADRANTS must match the 5 official quadrants"
+  );
+  const allowed = new Set(CATEGORY_QUADRANTS);
+  const counts = new Map(CATEGORY_QUADRANTS.map((q) => [q, 0]));
+  for (const g of playable) {
+    assert.ok(allowed.has(g.category), `Cartridge ${g.id} has non-quadrant category "${g.category}"`);
+    counts.set(g.category, counts.get(g.category) + 1);
+  }
+  for (const [q, n] of counts.entries()) {
+    assert.ok(n >= 1, `Quadrant "${q}" must contain at least 1 playable cartridge`);
+  }
+
+  // Favorites sanitization, cap, toggle, legacy DRM2- backward compatibility & union merge
+  const dirty = [
+    "beat-drop",
+    "beat-drop",
+    "__proto__",
+    "constructor",
+    "INVALID_ID",
+    "neon-whack",
+    ...Array.from({ length: 60 }, (_, i) => `game-${i}`),
+  ];
+  const cleaned = sanitizeFavorites(dirty);
+  assert.equal(cleaned.length, 48, "sanitizeFavorites must cap at 48 entries");
+  assert.equal(cleaned[0], "beat-drop");
+  assert.equal(cleaned[1], "neon-whack");
+  assert.ok(!cleaned.includes("__proto__") && !cleaned.includes("INVALID_ID"));
+
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  const added = toggleFavorite("beat-drop");
+  assert.equal(added.isFavorite, true);
+  assert.deepEqual(added.state.favorites, ["beat-drop"]);
+  const removed = toggleFavorite("beat-drop");
+  assert.equal(removed.isFavorite, false);
+  assert.deepEqual(removed.state.favorites, []);
+
+  // Legacy DRM2- save code without favorites field must import cleanly with favorites: []
+  const legacyPayload = Buffer.from(
+    JSON.stringify({ version: 2, settings: { muted: true }, records: {} }),
+    "utf8"
+  )
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const imp = importSaveCode("DRM2-" + legacyPayload);
+  assert.equal(imp.ok, true, "Legacy DRM2- without favorites must import cleanly");
+  assert.deepEqual(imp.state.favorites, []);
+
+  // Union merge preserves favorites across devices
+  const merged = mergeStates(
+    { version: 2, settings: {}, favorites: ["beat-drop", "neon-whack"], records: {} },
+    { version: 2, settings: {}, favorites: ["neon-whack", "prism-sudoku"], records: {} }
+  );
+  assert.deepEqual(merged.favorites, ["beat-drop", "neon-whack", "prism-sudoku"]);
+  const roundtrip = importSaveCode(exportSaveCode(merged));
+  assert.equal(roundtrip.ok, true);
+  assert.deepEqual(roundtrip.state.favorites, ["beat-drop", "neon-whack", "prism-sudoku"]);
+
+  // Lobby DOM & A11y guardrails (preserves 4 topbar buttons)
+  const html = fs.readFileSync("index.html", "utf8");
+  const appSrc = fs.readFileSync("src/hub/app.js", "utf8");
+  assert.ok(html.includes('id="hubSearchInput"'), "index.html missing #hubSearchInput");
+  assert.ok(html.includes('id="hubFilterBar"'), "index.html missing #hubFilterBar");
+  assert.ok(html.includes('id="randomPlayBtn"'), "index.html missing #randomPlayBtn");
+  const topbarBlock = html.match(/<div class="topbar-controls">([\s\S]*?)<\/div>/)?.[1] || "";
+  assert.equal((topbarBlock.match(/<button\b/g) || []).length, 4, "topbar-controls must stay at 4 buttons");
+  assert.ok(appSrc.includes("e.stopPropagation()"), "Favorite button click must call e.stopPropagation()");
+});
+
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
 if (failed > 0) process.exit(1);

@@ -40,8 +40,32 @@
       <section aria-labelledby="featuredHeading">
         <div class="section-head">
           <h2 id="featuredHeading">精選卡帶大廳</h2>
-          <span>3 秒無字上手 · 點擊卡片即可遊玩</span>
+          <span id="featuredCount" aria-live="polite">3 秒無字上手 · 點擊卡片即可遊玩</span>
         </div>
+
+        <div class="hub-toolbar" aria-label="大廳導覽與篩選">
+          <div class="hub-search-row">
+            <div class="hub-search-wrap">
+              <input
+                id="hubSearchInput"
+                class="hub-search-input"
+                type="search"
+                placeholder="搜尋 42 款遊戲..."
+                autocomplete="off"
+                aria-label="搜尋卡帶"
+              />
+              <button
+                id="hubSearchClear"
+                class="hub-search-clear hidden"
+                type="button"
+                aria-label="清除搜尋"
+              >×</button>
+            </div>
+            <button id="randomPlayBtn" class="pill-btn hub-random-btn" type="button">🎲 隨機來一局</button>
+          </div>
+          <div id="hubFilterBar" class="hub-filter-bar" role="group" aria-label="遊戲分類篩選"></div>
+        </div>
+
         <div id="featuredGrid" class="cart-grid"></div>
       </section>
 
