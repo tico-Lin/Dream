@@ -267,11 +267,11 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       combo: engine.bestStreak,
       rank,
     });
-    if (res?.bestScore > bestScore) {
-      bestScore = res.bestScore;
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
       engine.setBestScoreRef(bestScore);
     }
-    if (onScoreSaved) onScoreSaved();
+    if (onScoreSaved) onScoreSaved(res);
   }
 
   function showClearOverlay() {

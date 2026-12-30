@@ -398,10 +398,10 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
       combo: engine.maxCombo,
       rank: engine.getRank(),
     });
-    if (res?.bestScore > bestScore) {
-      bestScore = res.bestScore;
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
     }
-    onScoreSaved?.("neon-tris", res);
+    onScoreSaved?.(res);
     if (engine.score > prevBest && prevBest > 0) {
       audio?.playNewBestFanfare?.();
     }

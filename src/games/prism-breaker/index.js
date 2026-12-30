@@ -276,7 +276,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
         rank: engine.score >= 8000 ? "S" : engine.score >= 4500 ? "A" : engine.score >= 2000 ? "B" : "C",
         extra: { stage: engine.stage },
       });
-    bestScore = Math.max(prevBest, saved?.records?.["prism-breaker"]?.bestScore || engine.score);
+    bestScore = Math.max(prevBest, saved?.record?.bestScore || engine.score);
     onScoreSaved?.(saved);
   }
 
