@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.73.0 / Phase D Complete)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.74.0 / Phase D Wave 2)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -11,6 +11,17 @@ import path from "node:path";
 import { CATEGORY_QUADRANTS, GAME_REGISTRY } from "../src/games/registry.js";
 import { BEAT_DROP_TRACKS, buildTrackChart } from "../src/games/beat-drop/tracks.js";
 import { BeatDropEngine, clampAudioOffsetMs, computeTapCalibrationOffsetMs } from "../src/games/beat-drop/engine.js";
+import {
+  BASE_SPEED as PB_BASE_SPEED,
+  INITIAL_LIVES as PB_INITIAL_LIVES,
+  MAX_SPEED as PB_MAX_SPEED,
+  PADDLE_W as PB_PADDLE_W,
+  PRISM_BREAKER_MODES,
+  PrismBreakerEngine,
+  STATUS_PLAY as PB_STATUS_PLAY,
+  normalizeDifficulty as normalizePbDifficulty,
+} from "../src/games/prism-breaker/engine.js";
+import { recordGameResult } from "../src/core/storage.js";
 import {
   computeCartridgeStars,
   computeDailyChallenge,
@@ -442,6 +453,73 @@ test("8. Phase D: BEAT DROP 6 tracks (92-148 BPM), multi-lane integrity & audio 
   assert.ok(bdSrc.includes("stopCalibration()"), "beat-drop/index.js must invoke stopCalibration()");
   assert.ok(!/\bsetInterval\s*\(/.test(bdSrc), "beat-drop/index.js must not introduce setInterval leaks");
   assert.ok(bdSrc.includes('id="bdCalibTapBtn"'), "beat-drop/index.js missing #bdCalibTapBtn");
+});
+
+
+// 9. Phase D Wave 2: PRISM BREAKER 3-tier difficulty (輕鬆/標準/挑戰), FeelKit/Audio upgrade & DRM2- compatibility
+test("9. Phase D Wave 2: PRISM BREAKER 3-tier difficulty, kinetic feel/audio & DRM2- compatibility", () => {
+  assert.deepEqual(Object.keys(PRISM_BREAKER_MODES), ["easy", "standard", "challenge"]);
+  assert.equal(PRISM_BREAKER_MODES.easy.label, "輕鬆");
+  assert.equal(PRISM_BREAKER_MODES.standard.label, "標準");
+  assert.equal(PRISM_BREAKER_MODES.challenge.label, "挑戰");
+
+  // Safe normalization against invalid / prototype-pollution values
+  assert.equal(normalizePbDifficulty("easy"), "easy");
+  assert.equal(normalizePbDifficulty("challenge"), "challenge");
+  assert.equal(normalizePbDifficulty("standard"), "standard");
+  assert.equal(normalizePbDifficulty(null), "standard");
+  assert.equal(normalizePbDifficulty("__proto__"), "standard");
+
+  // Standard tier strictly preserves baseline constants; easy -> standard -> challenge monotonic
+  const { easy, standard, challenge } = PRISM_BREAKER_MODES;
+  assert.equal(standard.paddleW, PB_PADDLE_W);
+  assert.equal(standard.baseSpeed, PB_BASE_SPEED);
+  assert.equal(standard.maxSpeed, PB_MAX_SPEED);
+  assert.equal(standard.initialLives, PB_INITIAL_LIVES);
+  assert.ok(easy.paddleW > standard.paddleW && standard.paddleW > challenge.paddleW);
+  assert.ok(easy.baseSpeed < standard.baseSpeed && standard.baseSpeed < challenge.baseSpeed);
+  assert.ok(easy.maxSpeed < standard.maxSpeed && standard.maxSpeed < challenge.maxSpeed);
+  assert.ok(easy.initialLives > standard.initialLives && standard.initialLives > challenge.initialLives);
+  assert.ok(easy.scoreMult < standard.scoreMult && standard.scoreMult < challenge.scoreMult);
+
+  // Deterministic headless simulation across all 3 difficulty tiers
+  for (const mode of ["easy", "standard", "challenge"]) {
+    const eng = new PrismBreakerEngine({ seed: 2026, difficulty: mode });
+    assert.equal(eng.difficulty, mode);
+    assert.equal(eng.paddleW, PRISM_BREAKER_MODES[mode].paddleW);
+    assert.equal(eng.lives, PRISM_BREAKER_MODES[mode].initialLives);
+    assert.equal(eng.launch(), true);
+    assert.equal(eng.status, PB_STATUS_PLAY);
+    for (let f = 0; f < 180; f++) {
+      eng.step(1 / 120, f % 40 < 20 ? 1 : -1);
+    }
+    assert.ok(Number.isFinite(eng.ballX) && Number.isFinite(eng.ballY), `${mode} ball position must remain finite`);
+    assert.ok(Number.isFinite(eng.paddleX), `${mode} paddle position must remain finite`);
+  }
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("prism-breaker", { score: 2400, combo: 6, rank: "B", trackId: "easy" });
+  recordGameResult("prism-breaker", { score: 6200, combo: 11, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["prism-breaker"].tracks.easy.bestScore, 2400);
+  assert.equal(rt.state.records["prism-breaker"].tracks.challenge.bestScore, 6200);
+  assert.equal(rt.state.records["prism-breaker"].bestScore, 6200);
+
+  // Static audit on prism-breaker/index.js: A11y, FeelKit shake/vibrate, Audio upgrades & zero GC
+  const pbSrc = fs.readFileSync("src/games/prism-breaker/index.js", "utf8");
+  assert.ok(pbSrc.includes('aria-pressed="'), "prism-breaker/index.js missing aria-pressed on difficulty buttons");
+  assert.ok(pbSrc.includes("feel.addShake("), "prism-breaker/index.js missing feel.addShake");
+  assert.ok(pbSrc.includes("feel.shakeX") && pbSrc.includes("feel.shakeY"), "prism-breaker/index.js must apply feel.shakeX/shakeY");
+  assert.ok(pbSrc.includes("feel.vibrate("), "prism-breaker/index.js missing feel.vibrate");
+  assert.ok(pbSrc.includes("playChord") && pbSrc.includes("playKick"), "prism-breaker/index.js missing playChord/playKick");
+  assert.ok(pbSrc.includes("playNewBestFanfare"), "prism-breaker/index.js missing playNewBestFanfare");
+  assert.ok(pbSrc.includes("const SERVE_DASH = Object.freeze("), "prism-breaker/index.js must freeze SERVE_DASH");
+  assert.ok(!/\bsetInterval\s*\(/.test(pbSrc), "prism-breaker/index.js must not use setInterval");
+  for (const m of pbSrc.matchAll(/feel\.addShake\(\s*([0-9.]+)/g)) {
+    assert.ok(Number(m[1]) <= 1.0, `prism-breaker/index.js addShake(${m[1]}) exceeds 1.0 trauma bound`);
+  }
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

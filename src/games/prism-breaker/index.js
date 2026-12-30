@@ -1,10 +1,11 @@
 /**
- * Dream 2.0 — PRISM BREAKER Cartridge (Classic Real-Time Breakout)
+ * Dream 2.0 — PRISM BREAKER Cartridge (Classic Real-Time Breakout, v2.74.0)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 166 safe zone),
+ * three-tier difficulty selector (輕鬆 / 標準 / 挑戰) with per-tier DRM2- records,
  * decoupled bottom thumb drag rail (y = 562..624, 62px >= 44px WCAG 2.2 AAA) eliminating thumb occlusion,
  * dual-coded normal & reinforced bricks (grayscale-distinguishable), comfortMode low-glare palette,
- * pentatonic combo-escalating audio with >= 35ms throttle, desktop keyboard/mouse parity,
- * and strict Test 58 real-time auto-pause (visibilitychange + window.blur, focus never auto-resumes, 180ms guard).
+ * kinetic FeelKit shake/vibrate + pentatonic/chord/kick/fanfare audio with >= 35ms throttle,
+ * desktop keyboard/mouse parity, and strict Test 58 real-time auto-pause.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -17,18 +18,18 @@ import {
   ARENA_TOP,
   ARENA_BOTTOM,
   COLS,
-  ROWS,
   MAX_BRICKS,
   BRICK_W,
   BRICK_H,
   BRICK_GAP,
   BRICK_TOP,
-  PADDLE_W,
   PADDLE_H,
   PADDLE_Y,
   RAIL_Y,
   RAIL_H,
   BALL_R,
+  PRISM_BREAKER_MODES,
+  normalizeDifficulty,
   STATUS_SERVE,
   STATUS_PLAY,
   STATUS_PAUSED,
@@ -44,9 +45,11 @@ import {
   PrismBreakerEngine,
 } from "./engine.js";
 
-const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];
-const CHORD_CLEAR = [60, 64, 67, 72];
-const CHORD_OVER = [55, 58, 62];
+const PENTATONIC = Object.freeze([60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84]);
+const CHORD_CLEAR = Object.freeze([60, 64, 67, 72]);
+const CHORD_OVER = Object.freeze([55, 58, 62]);
+const SERVE_DASH = Object.freeze([5, 5]);
+const MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
 const RESUME_GUARD_MS = 180;
 const SFX_THROTTLE_MS = 35;
 
@@ -110,7 +113,17 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["prism-breaker"]?.bestScore || 0;
+  let selectedMode = "standard";
+
+  function readTierBest(mode) {
+    const rec = loadState().records["prism-breaker"];
+    if (!rec) return 0;
+    const tierRec = rec.tracks?.[mode];
+    if (tierRec && typeof tierRec.bestScore === "number") return tierRec.bestScore;
+    return mode === "standard" ? rec.bestScore || 0 : 0;
+  }
+
+  let bestScore = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
@@ -121,12 +134,24 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       <div class="bd-stems">
         <span class="on" id="pbStage">第 1 關</span>
         <span class="on" id="pbCombo">連擊 ×0</span>
-        <span class="on" id="pbBest">最佳 ${initialBest.toLocaleString()}</span>
+        <span class="on" id="pbBest">最佳 ${bestScore.toLocaleString()}</span>
       </div>
     </div>
     <button class="pill-btn" data-ui-control="1" id="pbRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
+
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "難度選擇");
+  modeBar.setAttribute("data-ui-control", "1");
+  modeBar.innerHTML = MODE_ORDER.map((m) => {
+    const cfg = PRISM_BREAKER_MODES[m];
+    const active = m === selectedMode;
+    return `<button class="pb-mode-btn${active ? " is-active" : ""}" type="button" data-ui-control="1" data-pb-mode="${m}" aria-pressed="${active ? "true" : "false"}">${cfg.label}</button>`;
+  }).join("");
+  container.appendChild(modeBar);
 
   const pauseOverlay = document.createElement("div");
   pauseOverlay.className = "bd-overlay hidden";
@@ -157,7 +182,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       <p id="pbResultSub" style="color:var(--muted,#94a3b8);margin:0 0 12px;font-size:14px;">點擊再來一局</p>
       <div class="bd-result-stats">
         <div><span>本局分數</span><strong id="pbFinalScore">0</strong></div>
-        <div><span>歷史最佳</span><strong id="pbFinalBest">${initialBest.toLocaleString()}</strong></div>
+        <div><span>本檔最佳</span><strong id="pbFinalBest">${bestScore.toLocaleString()}</strong></div>
         <div><span>最高連擊</span><strong id="pbFinalCombo">×0</strong></div>
       </div>
       <div class="bd-result-actions">
@@ -174,6 +199,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
   const stageEl = hud.querySelector("#pbStage");
   const comboEl = hud.querySelector("#pbCombo");
   const bestEl = hud.querySelector("#pbBest");
+  const modeBtns = Array.from(modeBar.querySelectorAll("[data-pb-mode]"));
   const resumeBtn = pauseOverlay.querySelector("#pbResumeBtn");
   const pauseRestartBtn = pauseOverlay.querySelector("#pbPauseRestartBtn");
   const resultRankEl = overlay.querySelector("#pbResultRank");
@@ -185,10 +211,9 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
   const playAgainBtn = overlay.querySelector("#pbPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#pbReturnHubBtn");
 
-  const engine = new PrismBreakerEngine({ seed: Date.now() >>> 0 });
+  const engine = new PrismBreakerEngine({ seed: Date.now() >>> 0, difficulty: selectedMode });
   const feel = new FeelKit();
 
-  let bestScore = initialBest;
   let savedRun = false;
   let destroyed = false;
   let rafId = 0;
@@ -246,6 +271,15 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     return (clientX - rect.left - offsetX) / scale;
   }
 
+  function syncModeButtons() {
+    for (let i = 0; i < modeBtns.length; i++) {
+      const btn = modeBtns[i];
+      const active = btn.dataset.pbMode === selectedMode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
+
   function syncHud(force = false) {
     if (force || engine.score !== lastHudScore) {
       lastHudScore = engine.score;
@@ -267,17 +301,20 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
   }
 
   function persistScore() {
-    if (savedRun || engine.score <= 0) return;
+    if (savedRun || engine.score <= 0) return false;
     savedRun = true;
     const prevBest = bestScore;
     const saved = recordGameResult("prism-breaker", {
-        score: engine.score,
-        combo: engine.maxCombo,
-        rank: engine.score >= 8000 ? "S" : engine.score >= 4500 ? "A" : engine.score >= 2000 ? "B" : "C",
-        extra: { stage: engine.stage },
-      });
-    bestScore = Math.max(prevBest, saved?.record?.bestScore || engine.score);
+      score: engine.score,
+      combo: engine.maxCombo,
+      rank: engine.score >= 8000 ? "S" : engine.score >= 4500 ? "A" : engine.score >= 2000 ? "B" : "C",
+      trackId: engine.difficulty,
+      extra: { stage: engine.stage, difficulty: engine.difficulty },
+    });
+    const tierBest = saved?.record?.tracks?.[engine.difficulty]?.bestScore || engine.score;
+    bestScore = Math.max(prevBest, tierBest);
     onScoreSaved?.(saved);
+    return Boolean(saved?.isNewBest || saved?.isTrackBest);
   }
 
   function setPaused(paused) {
@@ -289,6 +326,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       activePointerId = -1;
       engine.clearPointerTarget();
       pauseOverlay.classList.remove("hidden");
+      resumeBtn?.focus?.({ preventScroll: true });
       return;
     }
     if (engine.status !== STATUS_PAUSED) return;
@@ -298,20 +336,23 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     pauseOverlay.classList.add("hidden");
   }
 
-  function showGameOver() {
-    persistScore();
+  function showGameOver(isNewBest) {
     const s = engine.score;
     const rank = s >= 8000 ? "S" : s >= 4500 ? "A" : s >= 2000 ? "B" : "C";
+    const modeLabel = PRISM_BREAKER_MODES[engine.difficulty].label;
     resultRankEl.textContent = rank;
-    resultTitleEl.textContent = `抵達第 ${engine.stage} 關`;
-    resultSubEl.textContent = "點擊再來一局刷新紀錄";
+    resultTitleEl.textContent = `${modeLabel} · 抵達第 ${engine.stage} 關`;
+    resultSubEl.textContent = isNewBest ? "NEW BEST! 刷新本檔紀錄" : "點擊再來一局刷新紀錄";
     finalScoreEl.textContent = s.toLocaleString();
     finalBestEl.textContent = Math.max(bestScore, s).toLocaleString();
     finalComboEl.textContent = `×${engine.maxCombo}`;
     overlay.classList.remove("hidden");
+    playAgainBtn?.focus?.({ preventScroll: true });
   }
 
-  function startNewRun() {
+  function startNewRun(nextMode = selectedMode) {
+    selectedMode = normalizeDifficulty(nextMode);
+    bestScore = readTierBest(selectedMode);
     savedRun = false;
     keyLeft = false;
     keyRight = false;
@@ -320,15 +361,17 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     toastTimer = 0;
     pauseOverlay.classList.add("hidden");
     overlay.classList.add("hidden");
-    engine.reset((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+    engine.setDifficulty(selectedMode, (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
     feel.reset();
     lastFrameMs = 0;
+    syncModeButtons();
     syncHud(true);
   }
 
   function consumeEvents(nowMs) {
     const comfort = isComfort();
     const palette = comfort ? COMFORT_BRICKS : VIVID_BRICKS;
+    const tNow = audio?.currentTime || 0;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const t = engine.evtType[i];
@@ -336,7 +379,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       const b = engine.evtB[i];
 
       if (t === EVT_LAUNCH) {
-        audio?.playLead?.(0, 67, 0.08, 0.09);
+        audio?.playLead?.(tNow, 67, 0.08, 0.09);
       } else if (t === EVT_WALL) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
@@ -345,13 +388,15 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       } else if (t === EVT_PADDLE) {
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
-          audio?.playLead?.(0, 63, 0.065, 0.09);
+          audio?.playLead?.(tNow, 63, 0.065, 0.09);
         }
+        feel.vibrate(6, comfort);
         feel.spawnRing(a, b, 8, comfort ? 18 : 30, comfort ? COMFORT_UI.paddleFill : VIVID_UI.paddleFill, 0.26, 3, comfort);
       } else if (t === EVT_BRICK_HIT) {
+        feel.addShake(0.12, comfort);
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
-          audio?.playLead?.(0, 65, 0.06, 0.08);
+          audio?.playLead?.(tNow, 65, 0.06, 0.08);
         }
       } else if (t === EVT_BRICK_BREAK) {
         const r = (a / COLS) | 0;
@@ -360,31 +405,38 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
         const by = BRICK_TOP + r * (BRICK_H + BRICK_GAP) + BRICK_H * 0.5;
         const col = palette[engine.brickColor[a] % palette.length].fill;
         feel.spawnBurst(bx, by, comfort ? 5 : 11, col, 65, comfort ? 110 : 175, 3.5, comfort);
+        feel.addShake(b >= 4 ? 0.28 : 0.16, comfort);
+        feel.vibrate(b >= 4 ? 10 : 6, comfort);
         if (nowMs - lastSfxMs >= SFX_THROTTLE_MS) {
           lastSfxMs = nowMs;
           const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, b - 1))];
-          audio?.playLead?.(0, midi, 0.1, 0.11);
+          audio?.playLead?.(tNow, midi, 0.1, 0.11);
+          if (b >= 4) {
+            audio?.playKick?.(tNow, comfort ? 0.35 : 0.52);
+          }
         }
       } else if (t === EVT_STAGE_CLEAR) {
         toastText = `第 ${a - 1} 關清空！+${b}`;
         toastTimer = 1.05;
+        feel.addShake(0.35, comfort);
+        feel.vibrate([12, 30, 18], comfort);
         feel.spawnRing(WORLD_W * 0.5, 290, 20, comfort ? 70 : 140, comfort ? "#62aecb" : "#38bdf8", 0.36, 4, comfort);
-        if (audio) {
-          for (let k = 0; k < CHORD_CLEAR.length; k++) {
-            audio.playLead?.(audio.currentTime + k * 0.045, CHORD_CLEAR[k], 0.22, 0.1);
-          }
-        }
+        audio?.playChord?.(tNow, CHORD_CLEAR, 0.36, comfort ? 0.11 : 0.15, true);
       } else if (t === EVT_LIFE_LOST) {
         toastText = `剩餘 ${a} 顆光球`;
         toastTimer = 0.8;
-        audio?.playBass?.(0, 52, 0.18, 0.1);
+        feel.addShake(0.42, comfort);
+        feel.vibrate([18, 24, 18], comfort);
+        audio?.playBass?.(tNow, 52, 0.18, 0.12);
+        audio?.playKick?.(tNow, comfort ? 0.38 : 0.55);
       } else if (t === EVT_GAME_OVER) {
-        if (audio) {
-          for (let k = 0; k < CHORD_OVER.length; k++) {
-            audio.playLead?.(audio.currentTime + k * 0.06, CHORD_OVER[k], 0.22, 0.09);
-          }
+        const isBest = persistScore();
+        if (isBest) {
+          audio?.playNewBestFanfare?.();
+        } else {
+          audio?.playChord?.(tNow, CHORD_OVER, 0.34, comfort ? 0.09 : 0.12, true);
         }
-        showGameOver();
+        showGameOver(isBest);
       }
     }
     engine.clearEvents();
@@ -509,7 +561,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
     // Arena background & boundary (y = 172..550)
@@ -575,7 +627,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
       ctx.save();
       ctx.strokeStyle = ui.aimLine;
       ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
+      ctx.setLineDash(SERVE_DASH);
       ctx.globalAlpha = 0.5 + 0.4 * pulse;
       ctx.beginPath();
       ctx.moveTo(engine.ballX, engine.ballY);
@@ -588,15 +640,17 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     }
 
     // Paddle (elevated at y = 532, zero thumb occlusion)
-    const pLeft = engine.paddleX - PADDLE_W * 0.5;
+    const pW = engine.paddleW;
+    const pLeft = engine.paddleX - pW * 0.5;
     ctx.fillStyle = ui.paddleFill;
     ctx.beginPath();
-    ctx.roundRect(pLeft, PADDLE_Y, PADDLE_W, PADDLE_H, 7);
+    ctx.roundRect(pLeft, PADDLE_Y, pW, PADDLE_H, 7);
     ctx.fill();
     // Bright center highlight strip
+    const coreW = Math.min(36, pW * 0.45);
     ctx.fillStyle = ui.paddleCore;
     ctx.beginPath();
-    ctx.roundRect(engine.paddleX - 18, PADDLE_Y + 3, 36, 4, 2);
+    ctx.roundRect(engine.paddleX - coreW * 0.5, PADDLE_Y + 3, coreW, 4, 2);
     ctx.fill();
 
     // Ball
@@ -621,7 +675,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     ctx.stroke();
 
     // Lives orbs inside top of rail + thumb track indicator
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < engine.maxLives; i++) {
       ctx.fillStyle = i < engine.lives ? ui.lifeOn : ui.lifeOff;
       ctx.beginPath();
       ctx.arc(ARENA_X + 24 + i * 16, RAIL_Y + 18, 4.5, 0, Math.PI * 2);
@@ -687,6 +741,18 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     rafId = requestAnimationFrame(loop);
   }
 
+  function onModeClick(e) {
+    const btn = e.target?.closest?.("[data-pb-mode]");
+    if (!btn) return;
+    const nextMode = normalizeDifficulty(btn.dataset.pbMode);
+    if (e.detail > 0) btn.blur();
+    audio?.unlock?.();
+    audio?.playUiClick?.(720);
+    if (nextMode === selectedMode && engine.status === STATUS_SERVE && engine.score === 0) return;
+    if (engine.score > 0) persistScore();
+    startNewRun(nextMode);
+  }
+
   function onBackClick() {
     backBtn.blur();
     persistScore();
@@ -719,6 +785,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     onExit?.();
   }
 
+  modeBar.addEventListener("click", onModeClick);
   backBtn.addEventListener("click", onBackClick);
   restartBtn.addEventListener("click", onRestartClick);
   resumeBtn.addEventListener("click", onResumeClick);
@@ -737,6 +804,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
   window.addEventListener("blur", onWindowBlur);
 
   computeLayout();
+  syncModeButtons();
   syncHud(true);
   rafId = requestAnimationFrame(loop);
 
@@ -744,6 +812,7 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     destroy() {
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      modeBar.removeEventListener("click", onModeClick);
       backBtn.removeEventListener("click", onBackClick);
       restartBtn.removeEventListener("click", onRestartClick);
       resumeBtn.removeEventListener("click", onResumeClick);

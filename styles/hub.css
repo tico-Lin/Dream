@@ -1098,3 +1098,47 @@ body.comfort .bd-calib-btn,
 body.comfort .bd-calib-tap {
   transition: none;
 }
+
+/* Phase D Wave 2 — PRISM BREAKER 3-Tier Difficulty Bar (360x640 Safe Zone) */
+.pb-mode-bar {
+  position: absolute;
+  top: calc(78px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  z-index: 12;
+}
+
+.pb-mode-btn {
+  appearance: none;
+  min-height: 44px;
+  min-width: 58px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.pb-mode-btn.is-active,
+.pb-mode-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(0, 245, 212, 0.16);
+  color: var(--text-0);
+}
+
+body.comfort .pb-mode-btn {
+  transition: none;
+}
