@@ -601,7 +601,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
       hintY
     );
 
-    feel.draw(ctx, comfort);
+    feel.render(ctx);
     ctx.restore();
   }
 

@@ -626,7 +626,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     ctx.textBaseline = "middle";
     ctx.fillText("滑動或方向鍵 / WASD 合併相同數字", viewW * 0.5, hintY);
 
-    feel.draw(ctx, comfort);
+    feel.render(ctx);
     ctx.restore();
   }
 
