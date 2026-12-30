@@ -1,6 +1,7 @@
 /**
- * Dream 2.0 — PRISM BREAKER Headless Pure-ESM Engine (v2.41.0)
+ * Dream 2.0 — PRISM BREAKER Headless Pure-ESM Engine (v2.74.0)
  * Classic real-time Breakout arcade cartridge (16th playable):
+ * - Three-tier difficulty presets: easy (輕鬆) / standard (標準) / challenge (挑戰)
  * - Zero-GC pre-allocated TypedArrays (8x7 brick grid, event ring buffer)
  * - 120Hz fixed-timestep accumulator + 2 substeps per tick (zero tunneling)
  * - Strict anti-horizontal-loop invariant (|vy| / speed >= 0.25)
@@ -46,6 +47,53 @@ export const MAX_FRAME_DT = 0.05;
 
 export const INITIAL_LIVES = 3;
 
+export const PRISM_BREAKER_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    paddleW: 102,
+    baseSpeed: 245,
+    maxSpeed: 355,
+    stageSpeedStep: 12,
+    initialLives: 4,
+    armorBase: 0.08,
+    armorStep: 0.04,
+    armorMax: 0.28,
+    scoreMult: 0.85,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    paddleW: PADDLE_W,
+    baseSpeed: BASE_SPEED,
+    maxSpeed: MAX_SPEED,
+    stageSpeedStep: 18,
+    initialLives: INITIAL_LIVES,
+    armorBase: 0.14,
+    armorStep: 0.06,
+    armorMax: 0.45,
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    paddleW: 68,
+    baseSpeed: 345,
+    maxSpeed: 500,
+    stageSpeedStep: 24,
+    initialLives: 2,
+    armorBase: 0.22,
+    armorStep: 0.08,
+    armorMax: 0.6,
+    scoreMult: 1.35,
+  }),
+});
+
+export function normalizeDifficulty(mode) {
+  if (mode === "easy" || mode === "challenge") return mode;
+  return "standard";
+}
+
 export const STATUS_SERVE = 0;
 export const STATUS_PLAY = 1;
 export const STATUS_PAUSED = 2;
@@ -73,9 +121,13 @@ function createMulberry32(seed) {
 }
 
 export class PrismBreakerEngine {
-  constructor({ seed = 2026 } = {}) {
+  constructor({ seed = 2026, difficulty = "standard" } = {}) {
     this.baseSeed = seed >>> 0;
     this.rng = createMulberry32(this.baseSeed);
+    this.difficulty = normalizeDifficulty(difficulty);
+    this.modeConfig = PRISM_BREAKER_MODES[this.difficulty];
+    this.paddleW = this.modeConfig.paddleW;
+    this.maxLives = this.modeConfig.initialLives;
 
     // Zero-GC pre-allocated TypedArrays
     this.brickHp = new Uint8Array(MAX_BRICKS);
@@ -91,7 +143,7 @@ export class PrismBreakerEngine {
 
     this.score = 0;
     this.stage = 1;
-    this.lives = INITIAL_LIVES;
+    this.lives = this.maxLives;
     this.combo = 0;
     this.maxCombo = 0;
     this.bricksLeft = 0;
@@ -107,7 +159,7 @@ export class PrismBreakerEngine {
     this.ballY = PADDLE_Y - BALL_R - 1;
     this.ballVx = 0;
     this.ballVy = 0;
-    this.ballSpeed = BASE_SPEED;
+    this.ballSpeed = this.modeConfig.baseSpeed;
     this.serveAngle = -Math.PI * 0.5 + 0.24;
 
     this.accumDt = 0;
@@ -115,6 +167,14 @@ export class PrismBreakerEngine {
     this.noBrickHitSec = 0;
 
     this.reset(this.baseSeed);
+  }
+
+  setDifficulty(mode, seed = this.baseSeed) {
+    this.difficulty = normalizeDifficulty(mode);
+    this.modeConfig = PRISM_BREAKER_MODES[this.difficulty];
+    this.paddleW = this.modeConfig.paddleW;
+    this.maxLives = this.modeConfig.initialLives;
+    this.reset(seed);
   }
 
   clearEvents() {
@@ -135,7 +195,7 @@ export class PrismBreakerEngine {
     this.rng = createMulberry32(this.baseSeed);
     this.score = 0;
     this.stage = 1;
-    this.lives = INITIAL_LIVES;
+    this.lives = this.maxLives;
     this.combo = 0;
     this.maxCombo = 0;
     this.accumDt = 0;
@@ -156,8 +216,9 @@ export class PrismBreakerEngine {
     this.brickColor.fill(0);
     this.brickFlash.fill(0);
 
+    const cfg = this.modeConfig;
     const pattern = (stageNum - 1) % 5;
-    const armorChance = Math.min(0.45, 0.14 + (stageNum - 1) * 0.06);
+    const armorChance = Math.min(cfg.armorMax, cfg.armorBase + (stageNum - 1) * cfg.armorStep);
     let count = 0;
 
     for (let r = 0; r < ROWS; r++) {
@@ -169,10 +230,10 @@ export class PrismBreakerEngine {
         } else if (pattern === 1) {
           // Chevron / V formation
           const dist = Math.abs(c - 3.5);
-          present = r < 6 && (r + Math.floor(dist)) % 2 === 0 || r === 0;
+          present = (r < 6 && (r + Math.floor(dist)) % 2 === 0) || r === 0;
         } else if (pattern === 2) {
           // Twin towers with center gap
-          present = r < 6 && (c !== 3 && c !== 4 || r === 0 || r === 5);
+          present = r < 6 && ((c !== 3 && c !== 4) || r === 0 || r === 5);
         } else if (pattern === 3) {
           // Diamond prism
           const d = Math.abs(r - 3) + Math.abs(c - 3.5);
@@ -204,7 +265,7 @@ export class PrismBreakerEngine {
     }
 
     this.bricksLeft = count;
-    this.ballSpeed = Math.min(MAX_SPEED, BASE_SPEED + (stageNum - 1) * 18);
+    this.ballSpeed = Math.min(cfg.maxSpeed, cfg.baseSpeed + (stageNum - 1) * cfg.stageSpeedStep);
   }
 
   _dockBall() {
@@ -235,7 +296,7 @@ export class PrismBreakerEngine {
 
   setPaddleTargetX(worldX) {
     if (!Number.isFinite(worldX)) return;
-    const half = PADDLE_W * 0.5;
+    const half = this.paddleW * 0.5;
     this.targetPaddleX = Math.max(ARENA_X + half, Math.min(ARENA_RIGHT - half, worldX));
     this.hasPointerTarget = true;
   }
@@ -306,7 +367,7 @@ export class PrismBreakerEngine {
     }
 
     // Update paddle horizontally
-    const half = PADDLE_W * 0.5;
+    const half = this.paddleW * 0.5;
     const prevPaddleX = this.paddleX;
     if (keyDir !== 0) {
       this.hasPointerTarget = false;
@@ -362,8 +423,9 @@ export class PrismBreakerEngine {
     }
 
     // Paddle collision (only when descending)
-    const pLeft = this.paddleX - PADDLE_W * 0.5;
-    const pRight = this.paddleX + PADDLE_W * 0.5;
+    const halfW = this.paddleW * 0.5;
+    const pLeft = this.paddleX - halfW;
+    const pRight = this.paddleX + halfW;
     if (
       this.ballVy > 0 &&
       this.ballY + BALL_R >= PADDLE_Y &&
@@ -372,7 +434,7 @@ export class PrismBreakerEngine {
       this.ballX - BALL_R <= pRight
     ) {
       this.ballY = PADDLE_Y - BALL_R;
-      const offset = Math.max(-1, Math.min(1, (this.ballX - this.paddleX) / (PADDLE_W * 0.5)));
+      const offset = Math.max(-1, Math.min(1, (this.ballX - this.paddleX) / halfW));
       // Map offset to ±62 degrees from straight up, plus subtle paddle english
       let angle = -Math.PI * 0.5 + offset * 1.08 + Math.max(-0.12, Math.min(0.12, this.paddleVelX * 0.00025));
       angle = Math.max(-Math.PI + 0.36, Math.min(-0.36, angle));
@@ -440,21 +502,22 @@ export class PrismBreakerEngine {
       this.brickHp[hitIdx] -= 1;
       this.brickFlash[hitIdx] = 1;
 
+      const cfg = this.modeConfig;
       if (this.brickHp[hitIdx] === 0) {
         this.bricksLeft -= 1;
         this.combo += 1;
         if (this.combo > this.maxCombo) this.maxCombo = this.combo;
         const mult = Math.min(8, this.combo);
-        const pts = (this.brickMaxHp[hitIdx] >= 2 ? 80 : 50) * mult;
+        const pts = Math.round((this.brickMaxHp[hitIdx] >= 2 ? 80 : 50) * mult * cfg.scoreMult);
         this.score += pts;
         this._emit(EVT_BRICK_BREAK, hitIdx, this.combo);
 
         // Mild speed ramp as bricks clear
-        this.ballSpeed = Math.min(MAX_SPEED, this.ballSpeed + 1.4);
+        this.ballSpeed = Math.min(cfg.maxSpeed, this.ballSpeed + 1.4);
         this._enforceMinVerticalSpeed();
 
         if (this.bricksLeft <= 0) {
-          const clearBonus = 500 + this.lives * 150;
+          const clearBonus = Math.round((500 + this.lives * 150) * cfg.scoreMult);
           this.score += clearBonus;
           this.stage += 1;
           this._emit(EVT_STAGE_CLEAR, this.stage, clearBonus);
@@ -463,7 +526,7 @@ export class PrismBreakerEngine {
           return;
         }
       } else {
-        this.score += 20;
+        this.score += Math.round(20 * cfg.scoreMult);
         this._emit(EVT_BRICK_HIT, hitIdx, this.brickHp[hitIdx]);
       }
     }
