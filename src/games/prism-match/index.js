@@ -377,9 +377,9 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
       } else if (type === EVT_CLEAR) {
         const depth = Math.max(1, b);
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, depth - 1)];
-        audio?.playNote?.(midi, 0.16, 0.17, "triangle");
+        audio?.playLead?.(0, midi, 0.16, 0.17);
         if (depth >= 2 || a >= 4) {
-          audio?.playChord?.(CHORD_CASCADE, 0.2, 0.11);
+          audio?.playChord?.(0, CHORD_CASCADE, 0.2, 0.11);
         }
         // Spawn bursts on cleared cells
         for (let idx = 0; idx < BOARD_LEN; idx++) {
@@ -403,11 +403,11 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
         toastText = "+1 獎勵步數！";
         toastTimer = 0.9;
       } else if (type === EVT_SHUFFLE) {
-        audio?.playChord?.(CHORD_CASCADE, 0.22, 0.1);
+        audio?.playChord?.(0, CHORD_CASCADE, 0.22, 0.1);
         toastText = "無解自動重洗";
         toastTimer = 1.0;
       } else if (type === EVT_GAME_OVER) {
-        audio?.playChord?.(CHORD_OVER, 0.3, 0.14);
+        audio?.playChord?.(0, CHORD_OVER, 0.3, 0.14, true);
         showGameOver();
       }
     }

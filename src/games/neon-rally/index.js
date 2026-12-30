@@ -521,12 +521,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
           lastHitAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.rally, PENTATONIC.length - 1)];
-          audio?.playTone?.({
-            freq: midiToFreq(note + 12),
-            duration: 0.1,
-            type: "triangle",
-            volume: 0.18,
-          });
+          audio?.playLead?.(0, note + 12, 0.1, 0.18);
         }
         hitStopSec = comfort ? 0.014 : 0.028;
         feel.addShake(0.40, comfort);
@@ -535,54 +530,39 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
           lastHitAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.rally, PENTATONIC.length - 1)];
-          audio?.playTone?.({
-            freq: midiToFreq(note),
-            duration: 0.08,
-            type: "sine",
-            volume: 0.14,
-          });
+          audio?.playLead?.(0, note, 0.08, 0.14);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 7, 1, 1.0);
       } else if (evt === EVT_AI_HIT) {
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
           lastHitAudioMs = nowMs;
-          audio?.playTone?.({
-            freq: midiToFreq(55),
-            duration: 0.07,
-            type: "triangle",
-            volume: 0.11,
-          });
+          audio?.playLead?.(0, 55, 0.07, 0.11);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 6, 2, 0.9);
       } else if (evt === EVT_WALL_HIT) {
         if (nowMs - lastWallAudioMs >= WALL_AUDIO_MS) {
           lastWallAudioMs = nowMs;
-          audio?.playTone?.({
-            freq: 290,
-            duration: 0.04,
-            type: "sine",
-            volume: 0.07,
-          });
+          audio?.playUiClick?.(290);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 4, 0, 0.7);
       } else if (evt === EVT_PLAYER_GOAL) {
-        audio?.playChord?.(CHORD_GOAL.map(midiToFreq), { duration: 0.24, volume: 0.16 });
+        audio?.playChord?.(0, CHORD_GOAL, 0.24, 0.16, true);
         feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 1;
         spawnSparks(RINK_CENTER_X, RINK_TOP + 12, 16, 1, 1.5);
       } else if (evt === EVT_AI_GOAL) {
-        audio?.playTone?.({ freq: 185, duration: 0.22, type: "sawtooth", volume: 0.14 });
+        audio?.playBass?.(0, 54, 0.22, 0.14);
         feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 2;
         spawnSparks(RINK_CENTER_X, RINK_BOTTOM - 12, 14, 2, 1.4);
       } else if (evt === EVT_MATCH_WIN) {
-        audio?.playChord?.(CHORD_WIN.map(midiToFreq), { duration: 0.42, volume: 0.18 });
+        audio?.playChord?.(0, CHORD_WIN, 0.42, 0.18, true);
         persistScore();
         showOverOverlay();
       } else if (evt === EVT_MATCH_LOSE) {
-        audio?.playChord?.(CHORD_LOSE.map(midiToFreq), { duration: 0.35, volume: 0.16 });
+        audio?.playChord?.(0, CHORD_LOSE, 0.35, 0.16, true);
         persistScore();
         showOverOverlay();
       }
