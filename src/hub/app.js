@@ -1,6 +1,7 @@
 /**
- * Dream 2.0 — Arcade Hub Controller (v2.4.0)
- * Renders the responsive cartridge shelf, global toggles (audio, eye-care comfort,
+ * Dream 2.0 — Arcade Hub Controller (v2.71.0)
+ * Renders the responsive cartridge shelf with 5-quadrant filtering, instant search,
+ * favorites pinning, random pick, global toggles (audio, eye-care comfort,
  * cross-device save code), whole-card tap launch, quick-resume, in-game non-intrusive
  * mute/comfort capsule, visibility audio lifecycle, and isolated Legacy Vault.
  */
@@ -9,11 +10,12 @@ import { AudioEngine } from "../core/audio-engine.js";
 import {
   loadState,
   updateSettings,
+  toggleFavorite,
   exportSaveCode,
   importSaveCode,
   resolveInitialComfortMode,
 } from "../core/storage.js";
-import { GAME_REGISTRY, getCartridgeById } from "../games/registry.js";
+import { CATEGORY_QUADRANTS, GAME_REGISTRY, getCartridgeById } from "../games/registry.js";
 
 const audio = new AudioEngine();
 let appState = loadState();
@@ -21,6 +23,13 @@ let activeDestroy = null;
 let launchSeq = 0;
 let toastTimer = 0;
 let lastLaunchedGameId = null;
+let activeFilter = "all";
+let searchQuery = "";
+let lastRandomId = null;
+
+const FILTER_ORDER = ["街機反應", "邏輯益智", "物理彈射", "策略對弈", "節奏音樂"].filter((q) =>
+  CATEGORY_QUADRANTS.includes(q)
+);
 
 const hubView = document.getElementById("hubView");
 const stageView = document.getElementById("stageView");
@@ -28,6 +37,11 @@ const stageQuickControls = document.getElementById("stageQuickControls");
 const stageMuteBtn = document.getElementById("stageMuteBtn");
 const stageComfortBtn = document.getElementById("stageComfortBtn");
 const featuredGrid = document.getElementById("featuredGrid");
+const featuredCount = document.getElementById("featuredCount");
+const hubFilterBar = document.getElementById("hubFilterBar");
+const hubSearchInput = document.getElementById("hubSearchInput");
+const hubSearchClear = document.getElementById("hubSearchClear");
+const randomPlayBtn = document.getElementById("randomPlayBtn");
 const legacyGrid = document.getElementById("legacyGrid");
 const quickResumeBtn = document.getElementById("quickResumeBtn");
 const hubToast = document.getElementById("hubToast");
@@ -100,8 +114,73 @@ function syncQuickResumeUI() {
   }
 }
 
+function matchesSearch(game, q) {
+  if (!q) return true;
+  const hay = `${game.title} ${game.enTitle} ${game.id} ${game.category} ${game.badge} ${game.tagline}`.toLowerCase();
+  return hay.includes(q);
+}
+
+function getFilteredPlayableGames() {
+  const mainGames = GAME_REGISTRY.filter((g) => g.status !== "legacy");
+  const favSet = new Set(appState.favorites || []);
+  const q = searchQuery.trim().toLowerCase();
+
+  const filtered = mainGames.filter((g) => {
+    if (activeFilter === "favorites" && !favSet.has(g.id)) return false;
+    if (activeFilter !== "all" && activeFilter !== "favorites" && g.category !== activeFilter) return false;
+    return matchesSearch(g, q);
+  });
+
+  // Pin favorites to top while preserving registry order inside each group
+  const starred = [];
+  const rest = [];
+  for (const g of filtered) {
+    if (favSet.has(g.id)) starred.push(g);
+    else rest.push(g);
+  }
+  return [...starred, ...rest];
+}
+
+function renderFilterBar() {
+  if (!hubFilterBar) return;
+  const mainGames = GAME_REGISTRY.filter((g) => g.status !== "legacy");
+  const favSet = new Set(appState.favorites || []);
+  const favCount = mainGames.filter((g) => favSet.has(g.id)).length;
+  const counts = new Map();
+  for (const g of mainGames) {
+    counts.set(g.category, (counts.get(g.category) || 0) + 1);
+  }
+
+  const chips = [
+    { id: "all", label: "全部", count: mainGames.length },
+    { id: "favorites", label: "★ 最愛", count: favCount },
+    ...FILTER_ORDER.map((q) => ({ id: q, label: q, count: counts.get(q) || 0 })),
+  ];
+
+  hubFilterBar.innerHTML = chips
+    .map(
+      (c) => `
+      <button
+        type="button"
+        class="hub-filter-chip"
+        data-filter="${c.id}"
+        aria-pressed="${String(activeFilter === c.id)}"
+      >${c.label} <span class="chip-count">${c.count}</span></button>`
+    )
+    .join("");
+
+  hubFilterBar.querySelectorAll("[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.dataset.filter;
+      audio.playUiClick(640);
+      renderHub();
+    });
+  });
+}
+
 function renderCartridgeCard(game) {
   const rec = appState.records[game.id];
+  const isFav = Array.isArray(appState.favorites) && appState.favorites.includes(game.id);
   const scoreMeta =
     game.status === "playable"
       ? rec
@@ -119,13 +198,21 @@ function renderCartridgeCard(game) {
         ? "開啟舊作"
         : "即將登場";
 
+  const favBtnHtml =
+    game.status === "playable"
+      ? `<button class="cart-fav-btn" type="button" data-fav="${game.id}" aria-pressed="${String(isFav)}" aria-label="${isFav ? `從最愛移除 ${game.title}` : `收藏 ${game.title}`}">${isFav ? "★" : "☆"}</button>`
+      : "";
+
   return `
-    <article class="cart-card ${game.status}" ${isDisabled ? "" : `data-card-launch="${game.id}"`} style="--card-accent:${game.accent}; --card-sec:${game.secondary}">
+    <article class="cart-card ${game.status}${isFav ? " is-fav" : ""}" ${isDisabled ? "" : `data-card-launch="${game.id}"`} style="--card-accent:${game.accent}; --card-sec:${game.secondary}">
       <div class="cart-header">
         <div class="cart-icon" aria-hidden="true">${game.icon}</div>
-        <div class="cart-meta">
-          <span class="cart-badge">${game.badge}</span>
-          <span class="cart-cat">${game.category}</span>
+        <div class="cart-header-right">
+          <div class="cart-meta">
+            <span class="cart-badge">${game.badge}</span>
+            <span class="cart-cat">${game.category}</span>
+          </div>
+          ${favBtnHtml}
         </div>
       </div>
       <h3 class="cart-title">${game.title}</h3>
@@ -139,31 +226,105 @@ function renderCartridgeCard(game) {
   `;
 }
 
-function renderHub() {
-  appState = loadState();
-  const mainGames = GAME_REGISTRY.filter((g) => g.status !== "legacy");
-  const legacyGames = GAME_REGISTRY.filter((g) => g.status === "legacy");
-
-  featuredGrid.innerHTML = mainGames.map(renderCartridgeCard).join("");
-  legacyGrid.innerHTML = legacyGames.map(renderCartridgeCard).join("");
-
-  [featuredGrid, legacyGrid].forEach((grid) => {
-    if (!grid) return;
-    grid.querySelectorAll("[data-launch]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        launchGame(btn.dataset.launch);
-      });
-    });
-    // Whole-card tap target (single trigger, ignoring inner button click)
-    grid.querySelectorAll("[data-card-launch]").forEach((card) => {
-      card.addEventListener("click", (e) => {
-        if (e.target && e.target.closest && e.target.closest("button")) return;
-        launchGame(card.dataset.cardLaunch);
-      });
+function bindGridInteractions(grid) {
+  if (!grid) return;
+  grid.querySelectorAll("[data-launch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      launchGame(btn.dataset.launch);
     });
   });
+  grid.querySelectorAll("[data-fav]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.fav;
+      const res = toggleFavorite(id);
+      appState = res.state;
+      audio.playUiClick(res.isFavorite ? 820 : 540);
+      renderHub();
+      const nextBtn = featuredGrid.querySelector(`[data-fav="${id}"]`);
+      if (nextBtn && typeof nextBtn.focus === "function") {
+        nextBtn.focus({ preventScroll: true });
+      }
+    });
+  });
+  // Whole-card tap target (single trigger, ignoring inner button clicks)
+  grid.querySelectorAll("[data-card-launch]").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      launchGame(card.dataset.cardLaunch);
+    });
+  });
+}
+
+function renderHub() {
+  appState = loadState();
+  const visibleGames = getFilteredPlayableGames();
+  const legacyGames = GAME_REGISTRY.filter((g) => g.status === "legacy");
+
+  renderFilterBar();
+
+  if (featuredCount) {
+    const totalPlayable = GAME_REGISTRY.filter((g) => g.status === "playable").length;
+    featuredCount.textContent =
+      activeFilter === "all" && !searchQuery.trim()
+        ? `共 ${totalPlayable} 款 · 3 秒無字上手`
+        : `顯示 ${visibleGames.length} / ${totalPlayable} 款`;
+  }
+
+  if (randomPlayBtn) {
+    randomPlayBtn.textContent =
+      visibleGames.length === 1
+        ? "🎲 直接開玩"
+        : visibleGames.length >= 2 && (activeFilter !== "all" || searchQuery.trim())
+          ? `🎲 隨機 (${visibleGames.length})`
+          : "🎲 隨機來一局";
+  }
+
+  if (hubSearchClear) {
+    hubSearchClear.classList.toggle("hidden", !searchQuery);
+  }
+
+  if (visibleGames.length === 0) {
+    const emptyMsg =
+      activeFilter === "favorites" && !searchQuery.trim()
+        ? "尚未收藏卡帶，點擊卡片右上角 ☆ 即可置頂最愛。"
+        : "找不到符合條件的卡帶。";
+    featuredGrid.innerHTML = `
+      <div class="hub-empty">
+        <p>${emptyMsg}</p>
+        <button id="hubResetFilterBtn" class="pill-btn" type="button">重設篩選</button>
+      </div>
+    `;
+    const resetBtn = featuredGrid.querySelector("#hubResetFilterBtn");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        activeFilter = "all";
+        searchQuery = "";
+        if (hubSearchInput) hubSearchInput.value = "";
+        audio.playUiClick(600);
+        renderHub();
+      });
+    }
+  } else {
+    featuredGrid.innerHTML = visibleGames.map(renderCartridgeCard).join("");
+  }
+
+  legacyGrid.innerHTML = legacyGames.map(renderCartridgeCard).join("");
+  bindGridInteractions(featuredGrid);
+  bindGridInteractions(legacyGrid);
 
   syncQuickResumeUI();
+}
+
+function launchRandomGame() {
+  const visible = getFilteredPlayableGames().filter((g) => g.status === "playable");
+  const pool =
+    visible.length > 0 ? visible : GAME_REGISTRY.filter((g) => g.status === "playable");
+  if (!pool.length) return;
+  const candidates = pool.length >= 2 ? pool.filter((g) => g.id !== lastRandomId) : pool;
+  const pick = candidates[Math.floor(Math.random() * candidates.length)];
+  lastRandomId = pick.id;
+  launchGame(pick.id);
 }
 
 function teardownActiveGame() {
@@ -314,6 +475,39 @@ if (stageComfortBtn) {
 if (quickResumeBtn) {
   quickResumeBtn.addEventListener("click", () => {
     if (quickResumeBtn.dataset.launch) launchGame(quickResumeBtn.dataset.launch);
+  });
+}
+if (randomPlayBtn) {
+  randomPlayBtn.addEventListener("click", launchRandomGame);
+}
+if (hubSearchInput) {
+  hubSearchInput.addEventListener("input", () => {
+    searchQuery = hubSearchInput.value;
+    renderHub();
+  });
+  hubSearchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const visible = getFilteredPlayableGames();
+      if (visible.length > 0 && visible[0].status === "playable") {
+        e.preventDefault();
+        launchGame(visible[0].id);
+      }
+    } else if (e.key === "Escape" && searchQuery) {
+      e.preventDefault();
+      searchQuery = "";
+      hubSearchInput.value = "";
+      renderHub();
+    }
+  });
+}
+if (hubSearchClear) {
+  hubSearchClear.addEventListener("click", () => {
+    searchQuery = "";
+    if (hubSearchInput) {
+      hubSearchInput.value = "";
+      hubSearchInput.focus();
+    }
+    renderHub();
   });
 }
 
