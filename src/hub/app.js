@@ -1,9 +1,9 @@
 /**
- * Dream 2.0 — Arcade Hub Controller (v2.71.0)
- * Renders the responsive cartridge shelf with 5-quadrant filtering, instant search,
- * favorites pinning, random pick, global toggles (audio, eye-care comfort,
- * cross-device save code), whole-card tap launch, quick-resume, in-game non-intrusive
- * mute/comfort capsule, visibility audio lifecycle, and isolated Legacy Vault.
+ * Dream 2.0 — Arcade Hub Controller (v2.72.0)
+ * Renders the responsive cartridge shelf with Daily Seed Challenge, 1-3 star hub progress,
+ * 5-quadrant filtering, instant search, favorites pinning, random pick, global toggles
+ * (audio, eye-care comfort, cross-device save code), whole-card tap launch, quick-resume,
+ * in-game non-intrusive mute/comfort capsule, visibility audio lifecycle, and Legacy Vault.
  */
 
 import { AudioEngine } from "../core/audio-engine.js";
@@ -11,6 +11,12 @@ import {
   loadState,
   updateSettings,
   toggleFavorite,
+  getLocalDateKey,
+  dayDiffBetweenKeys,
+  computeDailyChallenge,
+  computeCartridgeStars,
+  computeHubStarSummary,
+  recordDailyCompletion,
   exportSaveCode,
   importSaveCode,
   resolveInitialComfortMode,
@@ -26,6 +32,7 @@ let lastLaunchedGameId = null;
 let activeFilter = "all";
 let searchQuery = "";
 let lastRandomId = null;
+let activeDailyContext = null;
 
 const FILTER_ORDER = ["街機反應", "邏輯益智", "物理彈射", "策略對弈", "節奏音樂"].filter((q) =>
   CATEGORY_QUADRANTS.includes(q)
@@ -36,6 +43,12 @@ const stageView = document.getElementById("stageView");
 const stageQuickControls = document.getElementById("stageQuickControls");
 const stageMuteBtn = document.getElementById("stageMuteBtn");
 const stageComfortBtn = document.getElementById("stageComfortBtn");
+const dailyBanner = document.getElementById("dailyBanner");
+const dailyTag = document.getElementById("dailyTag");
+const dailyTitle = document.getElementById("dailyTitle");
+const dailyMeta = document.getElementById("dailyMeta");
+const dailyPlayBtn = document.getElementById("dailyPlayBtn");
+const hubStarBar = document.getElementById("hubStarBar");
 const featuredGrid = document.getElementById("featuredGrid");
 const featuredCount = document.getElementById("featuredCount");
 const hubFilterBar = document.getElementById("hubFilterBar");
@@ -114,6 +127,47 @@ function syncQuickResumeUI() {
   }
 }
 
+function renderDailyBanner() {
+  if (!dailyBanner) return;
+  const playableGames = GAME_REGISTRY.filter((g) => g.status === "playable");
+  const todayKey = getLocalDateKey();
+  const daily = computeDailyChallenge(todayKey, playableGames);
+  const dailyState = appState.daily || { lastDate: null, streak: 0, bestStreak: 0, totalCompleted: 0 };
+  const completedToday = dailyState.lastDate === todayKey;
+  const diff = dailyState.lastDate ? dayDiffBetweenKeys(dailyState.lastDate, todayKey) : null;
+  const liveStreak = completedToday || diff === 1 ? dailyState.streak : 0;
+
+  const starSummary = computeHubStarSummary(
+    appState.records,
+    playableGames.map((g) => g.id)
+  );
+  const starPct = starSummary.max > 0 ? Math.min(100, Math.round((starSummary.earned / starSummary.max) * 100)) : 0;
+
+  dailyBanner.classList.toggle("is-done", completedToday);
+  if (dailyTag) {
+    dailyTag.textContent = completedToday ? `✓ 今日已完成 ${daily.seedCode}` : `每日 ${daily.seedCode}`;
+  }
+  if (dailyTitle && daily.game) {
+    dailyTitle.textContent = `${daily.game.icon} ${daily.game.title}`;
+  }
+  if (dailyMeta) {
+    dailyMeta.textContent = `🔥 ${liveStreak} 天連勝 · ★ ${starSummary.earned}/${starSummary.max}`;
+  }
+  if (dailyPlayBtn && daily.game) {
+    dailyPlayBtn.textContent = completedToday ? "重玩" : "開打";
+    dailyPlayBtn.dataset.dailyId = daily.game.id;
+    dailyPlayBtn.dataset.dailyDate = todayKey;
+    dailyPlayBtn.dataset.dailySeed = String(daily.seed);
+    dailyPlayBtn.setAttribute(
+      "aria-label",
+      `今日每日挑戰 ${daily.game.title}，連勝 ${liveStreak} 天，${completedToday ? "今日已完成，點此重玩" : "點此開打"}`
+    );
+  }
+  if (hubStarBar) {
+    hubStarBar.style.width = `${starPct}%`;
+  }
+}
+
 function matchesSearch(game, q) {
   if (!q) return true;
   const hay = `${game.title} ${game.enTitle} ${game.id} ${game.category} ${game.badge} ${game.tagline}`.toLowerCase();
@@ -178,9 +232,16 @@ function renderFilterBar() {
   });
 }
 
+function renderStarsBadge(stars) {
+  const filled = "★".repeat(stars);
+  const empty = "☆".repeat(3 - stars);
+  return `<span class="cart-stars${stars > 0 ? " has-stars" : ""}" aria-label="已獲得 ${stars}/3 顆星">${filled}${empty}</span>`;
+}
+
 function renderCartridgeCard(game) {
   const rec = appState.records[game.id];
   const isFav = Array.isArray(appState.favorites) && appState.favorites.includes(game.id);
+  const stars = game.status === "playable" ? computeCartridgeStars(rec) : 0;
   const scoreMeta =
     game.status === "playable"
       ? rec
@@ -219,7 +280,10 @@ function renderCartridgeCard(game) {
       <div class="cart-en">${game.enTitle}</div>
       <p class="cart-tagline">${game.tagline}</p>
       <div class="cart-footer">
-        <span class="cart-record">${scoreMeta}</span>
+        <div class="cart-record-col">
+          ${game.status === "playable" ? renderStarsBadge(stars) : ""}
+          <span class="cart-record">${scoreMeta}</span>
+        </div>
         <button class="cart-btn" type="button" data-launch="${game.id}" ${isDisabled ? "disabled" : ""}>${ctaLabel}</button>
       </div>
     </article>
@@ -261,6 +325,7 @@ function renderHub() {
   const visibleGames = getFilteredPlayableGames();
   const legacyGames = GAME_REGISTRY.filter((g) => g.status === "legacy");
 
+  renderDailyBanner();
   renderFilterBar();
 
   if (featuredCount) {
@@ -340,6 +405,7 @@ function teardownActiveGame() {
 
 function returnToHub() {
   launchSeq += 1;
+  activeDailyContext = null;
   teardownActiveGame();
   stageView.innerHTML = "";
   stageView.className = "stage-view hidden";
@@ -362,6 +428,13 @@ async function launchGame(gameId) {
   if (!game || game.status === "coming-soon") return;
   const mySeq = ++launchSeq;
   lastLaunchedGameId = game.id;
+  const playableGames = GAME_REGISTRY.filter((g) => g.status === "playable");
+  const todayKey = getLocalDateKey();
+  const todayDaily = computeDailyChallenge(todayKey, playableGames);
+  const isTodayDailyGame = Boolean(todayDaily.game && todayDaily.game.id === game.id);
+  activeDailyContext = isTodayDailyGame
+    ? { dateKey: todayKey, seed: todayDaily.seed, gameId: game.id }
+    : null;
 
   audio.unlock();
   audio.playUiClick(740);
@@ -403,10 +476,14 @@ async function launchGame(gameId) {
       if (stageQuickControls) stageQuickControls.classList.remove("hidden");
       activeDestroy = mountFn(stageView, {
         audio,
+        dailySeed: activeDailyContext ? activeDailyContext.seed : null,
         getSettings: () => appState.settings,
         onScoreSaved: (firstArg, secondArg) => {
           const meta = typeof firstArg === "string" ? secondArg : firstArg;
           const prevBest = appState.records[game.id]?.bestScore || 0;
+          if (activeDailyContext && activeDailyContext.gameId === game.id) {
+            recordDailyCompletion(activeDailyContext.dateKey);
+          }
           appState = loadState();
           const nextBest = appState.records[game.id]?.bestScore || 0;
           const shouldFanfare = meta && typeof meta === "object"
@@ -475,6 +552,13 @@ if (stageComfortBtn) {
 if (quickResumeBtn) {
   quickResumeBtn.addEventListener("click", () => {
     if (quickResumeBtn.dataset.launch) launchGame(quickResumeBtn.dataset.launch);
+  });
+}
+if (dailyPlayBtn) {
+  dailyPlayBtn.addEventListener("click", () => {
+    const id = dailyPlayBtn.dataset.dailyId;
+    if (!id) return;
+    launchGame(id);
   });
 }
 if (randomPlayBtn) {
