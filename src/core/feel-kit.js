@@ -94,6 +94,16 @@ export class FeelKit {
   }
 
   spawnBurst(x, y, count, color, speedMin = 90, speedMax = 320, size = 4, comfortMode = false) {
+    if (typeof count === "string" && typeof color === "number") {
+      const legacyColor = count;
+      const legacyCount = color;
+      if (typeof speedMin === "boolean") {
+        comfortMode = speedMin;
+        speedMin = 90;
+      }
+      count = legacyCount;
+      color = legacyColor;
+    }
     if (!Number.isFinite(count) || count <= 0) return;
     const pool = this.particles;
     const len = pool.length;
@@ -118,6 +128,10 @@ export class FeelKit {
   }
 
   spawnRing(x, y, startR, maxR, color, maxLife = 0.34, lineWidth = 4, comfortMode = false) {
+    if (typeof startR === "string" && typeof maxR === "number") {
+      color = startR;
+      startR = Math.max(6, maxR * 0.2);
+    }
     if (!Number.isFinite(maxLife) || maxLife <= 0) return;
     const r = this.rings[this._rCursor];
     this._rCursor = (this._rCursor + 1) % this.rings.length;

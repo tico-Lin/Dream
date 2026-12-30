@@ -597,6 +597,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-chop",
+    title: "霓虹疾斬",
+    enTitle: "NEON CHOP",
+    category: "節奏街機",
+    tagline: "直屏左右半屏盲點疾斬樹幹，雙編碼危險樹枝閃避、連斬升調五聲音階與輕鬆／標準／挑戰三檔節奏",
+    accent: "#00f5d4",
+    secondary: "#fbbf24",
+    icon: "⚡",
+    status: "playable",
+    badge: "左右疾斬",
+    load: async () => {
+      const mod = await import("./neon-chop/index.js");
+      return mod.mountNeonChop;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",

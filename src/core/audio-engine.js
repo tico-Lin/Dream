@@ -495,12 +495,14 @@ export class AudioEngine {
 
   playUiClick(pitch = 680) {
     if (!this.ctx || this.ctx.state === "closed" || this.muted || !Number.isFinite(pitch) || pitch <= 0) return false;
+    const rawHz = pitch <= 16 ? pitch * 680 : pitch;
+    const freqHz = Math.min(4000, Math.max(120, rawHz));
     const now = this.ctx.currentTime;
     if (!this._acquireVoice(now, now + 0.075, true)) return false;
     const osc = this.ctx.createOscillator();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(pitch, now);
-    osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, now + 0.055);
+    osc.frequency.setValueAtTime(freqHz, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.min(4800, freqHz * 1.28), now + 0.055);
     const g = this.ctx.createGain();
     const clickGain = this.comfortMode ? 0.08 : 0.12;
     g.gain.setValueAtTime(0.001, now);
