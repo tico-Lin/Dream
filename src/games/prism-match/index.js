@@ -322,7 +322,7 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
     const prevBest = bestScore;
     const res = recordGameResult("prism-match", {
       score: engine.score,
-      maxCombo: engine.maxCascade,
+      combo: engine.maxCascade,
       rank: engine.getRank(),
     });
     if (res?.bestScore > bestScore) {

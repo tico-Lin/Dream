@@ -395,7 +395,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     const prevBest = bestScore;
     const res = recordGameResult("neon-tris", {
       score: engine.score,
-      maxCombo: engine.maxCombo,
+      combo: engine.maxCombo,
       rank: engine.getRank(),
     });
     if (res?.bestScore > bestScore) {
