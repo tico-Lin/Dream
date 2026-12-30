@@ -661,6 +661,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "neon-whack",
+    title: "光陣打擊",
+    enTitle: "NEON WHACK",
+    category: "反應街機",
+    tagline: "45 秒 3×3 超大光墊九宮格快打街機，圓核／金星／紅刺三態雙編碼、Fever ×2 連擊與輕鬆／標準／挑戰三檔",
+    accent: "#00f5d4",
+    secondary: "#fbbf24",
+    icon: "❖",
+    status: "playable",
+    badge: "九宮格快打",
+    load: async () => {
+      const mod = await import("./neon-whack/index.js");
+      return mod.mountNeonWhack;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
