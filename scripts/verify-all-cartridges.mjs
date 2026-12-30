@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.71.0 / Phase B Complete)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.72.0 / Phase C Complete)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -10,9 +10,16 @@ import path from "node:path";
 
 import { CATEGORY_QUADRANTS, GAME_REGISTRY } from "../src/games/registry.js";
 import {
+  computeCartridgeStars,
+  computeDailyChallenge,
+  computeHubStarSummary,
+  dayDiffBetweenKeys,
   exportSaveCode,
   importSaveCode,
   mergeStates,
+  recordDailyCompletion,
+  sanitizeDaily,
+  sanitizeDateKey,
   sanitizeFavorites,
   saveState,
   toggleFavorite,
@@ -265,6 +272,107 @@ test("6. Phase B: 5-quadrant convergence, favorites DRM2- safety & compact lobby
   const topbarBlock = html.match(/<div class="topbar-controls">([\s\S]*?)<\/div>/)?.[1] || "";
   assert.equal((topbarBlock.match(/<button\b/g) || []).length, 4, "topbar-controls must stay at 4 buttons");
   assert.ok(appSrc.includes("e.stopPropagation()"), "Favorite button click must call e.stopPropagation()");
+});
+
+// 7. Phase C: Daily Seed Challenge determinism, DST/leap-year streak safety, 1-3 stars & DRM2- compatibility
+test("7. Phase C: Daily Seed Challenge, O(1) DST-safe streak, 1-3 stars & DRM2- compatibility", () => {
+  // Date key validation & leap-year / year-boundary integer day diffs
+  assert.equal(sanitizeDateKey("2024-02-29"), "2024-02-29");
+  assert.equal(sanitizeDateKey("2025-02-29"), null);
+  assert.equal(sanitizeDateKey("2026-13-01"), null);
+  assert.equal(sanitizeDateKey("not-a-date"), null);
+  assert.equal(dayDiffBetweenKeys("2024-02-28", "2024-02-29"), 1);
+  assert.equal(dayDiffBetweenKeys("2024-02-29", "2024-03-01"), 1);
+  assert.equal(dayDiffBetweenKeys("2026-12-31", "2027-01-01"), 1);
+  assert.equal(dayDiffBetweenKeys("2026-12-31", "2026-12-31"), 0);
+  assert.equal(dayDiffBetweenKeys("2027-01-01", "2026-12-31"), -1);
+
+  // Deterministic Daily Seed selection
+  const pick1 = computeDailyChallenge("2026-12-31", playable);
+  const pick2 = computeDailyChallenge("2026-12-31", playable);
+  assert.ok(pick1 && pick1.game && pick1.seedCode === "#20261231");
+  assert.equal(pick1.game.id, pick2.game.id, "Daily challenge must be deterministic for same date");
+  assert.equal(pick1.seed, pick2.seed);
+
+  // O(1) Streak state transitions: first completion, same-day idempotent, consecutive +1, gap reset, clock rollback ignored
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  const r1 = recordDailyCompletion("2026-12-30");
+  assert.equal(r1.updated, true);
+  assert.deepEqual(r1.state.daily, { lastDate: "2026-12-30", streak: 1, bestStreak: 1, totalCompleted: 1 });
+
+  const rSame = recordDailyCompletion("2026-12-30");
+  assert.equal(rSame.updated, false);
+  assert.deepEqual(rSame.state.daily, { lastDate: "2026-12-30", streak: 1, bestStreak: 1, totalCompleted: 1 });
+
+  const rNext = recordDailyCompletion("2026-12-31");
+  assert.equal(rNext.updated, true);
+  assert.deepEqual(rNext.state.daily, { lastDate: "2026-12-31", streak: 2, bestStreak: 2, totalCompleted: 2 });
+
+  const rYearBoundary = recordDailyCompletion("2027-01-01");
+  assert.equal(rYearBoundary.updated, true);
+  assert.deepEqual(rYearBoundary.state.daily, { lastDate: "2027-01-01", streak: 3, bestStreak: 3, totalCompleted: 3 });
+
+  const rRollback = recordDailyCompletion("2026-12-25");
+  assert.equal(rRollback.updated, false);
+  assert.deepEqual(rRollback.state.daily, { lastDate: "2027-01-01", streak: 3, bestStreak: 3, totalCompleted: 3 });
+
+  const rGap = recordDailyCompletion("2027-01-05");
+  assert.equal(rGap.updated, true);
+  assert.deepEqual(rGap.state.daily, { lastDate: "2027-01-05", streak: 1, bestStreak: 3, totalCompleted: 4 });
+
+  // Sanitization defends against corrupt daily payloads
+  assert.deepEqual(
+    sanitizeDaily({ lastDate: "2025-02-29", streak: -5, bestStreak: "NaN", totalCompleted: 999999 }),
+    { lastDate: null, streak: 0, bestStreak: 0, totalCompleted: 99999 }
+  );
+
+  // Legacy DRM2- save code without daily imports cleanly & mergeStates merges daily safely
+  const legacyNoDaily = Buffer.from(
+    JSON.stringify({ version: 2, settings: {}, favorites: [], records: {} }),
+    "utf8"
+  )
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const impLegacy = importSaveCode("DRM2-" + legacyNoDaily);
+  assert.equal(impLegacy.ok, true);
+  assert.deepEqual(impLegacy.state.daily, { lastDate: null, streak: 0, bestStreak: 0, totalCompleted: 0 });
+
+  const mergedDaily = mergeStates(
+    { version: 2, settings: {}, favorites: [], records: {}, daily: { lastDate: "2026-12-30", streak: 2, bestStreak: 5, totalCompleted: 6 } },
+    { version: 2, settings: {}, favorites: [], records: {}, daily: { lastDate: "2026-12-31", streak: 3, bestStreak: 4, totalCompleted: 8 } }
+  );
+  assert.deepEqual(mergedDaily.daily, { lastDate: "2026-12-31", streak: 3, bestStreak: 5, totalCompleted: 8 });
+  const dailyRoundtrip = importSaveCode(exportSaveCode(mergedDaily));
+  assert.equal(dailyRoundtrip.ok, true);
+  assert.deepEqual(dailyRoundtrip.state.daily, mergedDaily.daily);
+
+  // Zero-field derived 1-3 stars across rank-based and play/score-based cartridges
+  assert.equal(computeCartridgeStars(null), 0);
+  assert.equal(computeCartridgeStars({ plays: 0, bestScore: 0, bestRank: "C" }), 0);
+  assert.equal(computeCartridgeStars({ plays: 1, bestScore: 50, bestRank: "C" }), 1);
+  assert.equal(computeCartridgeStars({ plays: 1, bestScore: 100, bestRank: "B" }), 2);
+  assert.equal(computeCartridgeStars({ plays: 3, bestScore: 120, bestRank: "C" }), 2);
+  assert.equal(computeCartridgeStars({ plays: 1, bestScore: 100, bestRank: "A" }), 3);
+  assert.equal(computeCartridgeStars({ plays: 1, bestScore: 100, bestRank: "S" }), 3);
+  assert.equal(computeCartridgeStars({ plays: 5, bestScore: 500, bestRank: "C" }), 3);
+
+  const starSummary = computeHubStarSummary(
+    {
+      "beat-drop": { plays: 1, bestScore: 1000, bestRank: "S" },
+      "neon-whack": { plays: 3, bestScore: 200, bestRank: "C" },
+    },
+    playable.map((g) => g.id)
+  );
+  assert.equal(starSummary.earned, 5);
+  assert.equal(starSummary.max, playable.length * 3);
+
+  // Lobby DOM contract for compact Daily Banner & Hub Star bar
+  const html = fs.readFileSync("index.html", "utf8");
+  assert.ok(html.includes('id="dailyBanner"'), "index.html missing #dailyBanner");
+  assert.ok(html.includes('id="dailyPlayBtn"'), "index.html missing #dailyPlayBtn");
+  assert.ok(html.includes('id="hubStarBar"'), "index.html missing #hubStarBar");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
