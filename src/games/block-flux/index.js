@@ -300,10 +300,10 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
     });
-    if (saved?.bestScore > bestScore) {
-      bestScore = saved.bestScore;
+    if (saved?.record?.bestScore > bestScore) {
+      bestScore = saved.record.bestScore;
     }
-    onScoreSaved?.("block-flux", saved);
+    onScoreSaved?.(saved);
   }
 
   function showGameOver() {
