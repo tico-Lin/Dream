@@ -6,6 +6,7 @@
 const STORAGE_KEY = "dream_arcade_v2";
 const SAVE_PREFIX = "DRM2-";
 const VALID_GAME_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const MAX_FAVORITES = 48;
 
 const DEFAULT_STATE = Object.freeze({
   version: 2,
@@ -16,6 +17,7 @@ const DEFAULT_STATE = Object.freeze({
     audioOffsetMs: 0,
     lastPlayedId: null,
   },
+  favorites: [],
   records: {},
 });
 
@@ -25,6 +27,20 @@ function sanitizeGameId(val) {
   if (!VALID_GAME_ID_RE.test(trimmed)) return null;
   if (trimmed === "__proto__" || trimmed === "constructor" || trimmed === "prototype") return null;
   return trimmed;
+}
+
+export function sanitizeFavorites(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const safeId = sanitizeGameId(item);
+    if (!safeId || seen.has(safeId)) continue;
+    seen.add(safeId);
+    out.push(safeId);
+    if (out.length >= MAX_FAVORITES) break;
+  }
+  return out;
 }
 
 export function resolveInitialComfortMode(settings, prefersReducedMotion) {
@@ -37,6 +53,7 @@ function cloneDefault() {
   return {
     version: 2,
     settings: { ...DEFAULT_STATE.settings },
+    favorites: [],
     records: {},
   };
 }
@@ -94,6 +111,7 @@ export function normalizeState(raw) {
       : 0;
     base.settings.lastPlayedId = sanitizeGameId(raw.settings.lastPlayedId);
   }
+  base.favorites = sanitizeFavorites(raw.favorites);
   if (raw.records && typeof raw.records === "object") {
     for (const [gameId, rec] of Object.entries(raw.records)) {
       const safeId = sanitizeGameId(gameId);
@@ -194,6 +212,22 @@ export function updateSettings(patch) {
   return saveState(state).settings;
 }
 
+export function toggleFavorite(gameId) {
+  const safeId = sanitizeGameId(gameId);
+  const state = loadState();
+  if (!safeId) return { state, isFavorite: false };
+  const idx = state.favorites.indexOf(safeId);
+  let isFavorite = false;
+  if (idx >= 0) {
+    state.favorites.splice(idx, 1);
+  } else {
+    state.favorites = sanitizeFavorites([safeId, ...state.favorites]);
+    isFavorite = state.favorites.includes(safeId);
+  }
+  const saved = saveState(state);
+  return { state: saved, isFavorite };
+}
+
 function toBase64Url(str) {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(str, "utf8")
@@ -245,6 +279,7 @@ export function mergeStates(localState, incomingState) {
     ...local.settings,
     lastPlayedId: local.settings.lastPlayedId || incoming.settings.lastPlayedId,
   };
+  merged.favorites = sanitizeFavorites([...local.favorites, ...incoming.favorites]);
 
   const gameIds = new Set([
     ...Object.keys(local.records),
