@@ -428,7 +428,7 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    const shake = feel.getShakeOffset ? feel.getShakeOffset() : { x: 0, y: 0 };
+    const shake = { x: feel.shakeX, y: feel.shakeY };
     ctx.translate(offsetX + shake.x * scale, offsetY + shake.y * scale);
     ctx.scale(scale, scale);
 
@@ -601,7 +601,7 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
     const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
-    feel.update(rawDt);
+    feel.step(rawDt, Boolean(getSettings?.().comfortMode));
     engine.step(rawDt);
     handleEngineEvents();
     if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - rawDt);

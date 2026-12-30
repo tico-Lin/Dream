@@ -386,7 +386,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    const shake = feel.getShakeOffset ? feel.getShakeOffset() : { x: 0, y: 0 };
+    const shake = { x: feel.shakeX, y: feel.shakeY };
     ctx.translate(offsetX + shake.x * scale, offsetY + shake.y * scale);
     ctx.scale(scale, scale);
 
@@ -620,7 +620,8 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
-    const hitStopActive = feel.update(rawDt);
+    feel.step(rawDt, Boolean(getSettings?.().comfortMode));
+    const hitStopActive = feel.hitStopSec > 0;
     if (!hitStopActive) {
       engine.step(rawDt);
       handleEngineEvents();
