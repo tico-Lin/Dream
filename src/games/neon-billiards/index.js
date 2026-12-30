@@ -249,8 +249,8 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       const val = engine.evtValue[i];
 
       if (type === EVT_SHOT) {
-        if (audio) audio.playKick(0.28 + val * 0.35);
-        feel.spawnRing(ex, ey, "#00f5d4", 26 + val * 16);
+        if (audio) audio.playKick(audio.currentTime, 0.28 + val * 0.35);
+        feel.spawnRing(ex, ey, 8, 26 + val * 16, "#00f5d4", 0.26, 2.5, comfort);
         if (val > 0.72) {
           feel.addShake(0.18, comfort);
           feel.vibrate(14, comfort);
@@ -260,9 +260,9 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
           ballHitsThisFrame++;
           if (audio) {
             const midi = 69 + Math.round(val * 10);
-            audio.playLead(midi, 0.06, 0.14 + val * 0.22);
+            audio.playLead(audio.currentTime, midi, 0.06, 0.14 + val * 0.22);
           }
-          feel.spawnBurst(ex, ey, "#f8fafc", 5, comfort);
+          feel.spawnBurst(ex, ey, 5, "#f8fafc", 70, 200, 3.2, comfort);
           if (val > 0.55) {
             feel.addShake(0.14 + val * 0.18, comfort);
             feel.triggerHitStop(0.028, comfort);
@@ -272,16 +272,16 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       } else if (type === EVT_WALL_HIT) {
         if (wallHitsThisFrame < 2) {
           wallHitsThisFrame++;
-          if (audio) audio.playKick(0.12 + val * 0.18);
-          feel.spawnBurst(ex, ey, "#38bdf8", 3, comfort);
+          if (audio) audio.playKick(audio.currentTime, 0.12 + val * 0.18);
+          feel.spawnBurst(ex, ey, 3, "#38bdf8", 60, 160, 2.8, comfort);
         }
       } else if (type === EVT_POCKET) {
         const noteIdx = Math.min(POCKET_NOTES.length - 1, engine.combo + engine.shotPottedCount - 1);
         if (audio) {
           audio.playHitFeedback("perfect", engine.combo + engine.shotPottedCount, POCKET_NOTES[Math.max(0, noteIdx)]);
         }
-        feel.spawnBurst(ex, ey, "#00f5d4", 12, comfort);
-        feel.spawnRing(ex, ey, "#fbbf24", 40);
+        feel.spawnBurst(ex, ey, 12, "#00f5d4", 90, 280, 3.8, comfort);
+        feel.spawnRing(ex, ey, 10, 40, "#fbbf24", 0.34, 3.2, comfort);
         feel.addShake(0.26, comfort);
         feel.triggerHitStop(0.036, comfort);
         feel.vibrate(22, comfort);
@@ -291,19 +291,19 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
           showBanner(`+${Math.round(val)}`, "#00f5d4", 0.85);
         }
       } else if (type === EVT_SCRATCH) {
-        if (audio) audio.playChord(CHORD_SCRATCH, 0.28, 0.22);
-        feel.spawnRing(ex, ey, "#fb7185", 42);
+        if (audio) audio.playChord(audio.currentTime, CHORD_SCRATCH, 0.28, 0.22);
+        feel.spawnRing(ex, ey, 10, 42, "#fb7185", 0.34, 3.2, comfort);
         feel.addShake(0.32, comfort);
         feel.vibrate([20, 30, 20], comfort);
         showBanner("洗袋 -1 桿", "#fb7185", 1.25);
       } else if (type === EVT_STAGE_CLEAR) {
-        if (audio) audio.playChord(CHORD_CLEAR, 0.45, 0.26);
-        feel.spawnBurst(ex, ey, "#fbbf24", 16, comfort);
-        feel.spawnRing(ex, ey, "#00f5d4", 72);
+        if (audio) audio.playChord(audio.currentTime, CHORD_CLEAR, 0.45, 0.26);
+        feel.spawnBurst(ex, ey, 16, "#fbbf24", 100, 300, 4, comfort);
+        feel.spawnRing(ex, ey, 14, 72, "#00f5d4", 0.42, 3.6, comfort);
         feel.vibrate([18, 24, 30], comfort);
         showBanner(`CLEAR! +${Math.round(val)}`, "#4ade80", 1.4);
       } else if (type === EVT_GAME_OVER) {
-        if (audio) audio.playChord(CHORD_OVER, 0.5, 0.22);
+        if (audio) audio.playChord(audio.currentTime, CHORD_OVER, 0.5, 0.22);
         showGameOver();
       }
     }
@@ -651,10 +651,10 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     }
 
     const comfort = Boolean(getSettings?.().comfortMode);
-    const activeDt = feel.update(rawDt);
+    feel.step(rawDt, comfort);
 
-    if (activeDt > 0) {
-      engine.step(activeDt);
+    if (feel.hitStopSec <= 0) {
+      engine.step(rawDt);
       processEngineEvents();
     }
 
@@ -671,11 +671,11 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
-    feel.applyShake(ctx);
+    ctx.translate(feel.shakeX, feel.shakeY);
     drawTable(comfort);
     drawAimGuide(comfort);
     drawBalls(comfort);
-    feel.renderParticles(ctx);
+    feel.render(ctx);
     drawBanner();
 
     ctx.restore();
