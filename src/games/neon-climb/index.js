@@ -281,7 +281,7 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
         rank: engine.getRank(),
       });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved("neon-climb", updated, engine.score > prevBest);
+      onScoreSaved(updated);
     }
   }
 

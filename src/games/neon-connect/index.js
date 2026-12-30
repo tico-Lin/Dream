@@ -250,7 +250,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
         wins: engine.wins,
       });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved("neon-connect", res);
+      onScoreSaved(res);
     }
   }
 
