@@ -421,6 +421,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-peaks",
+    title: "光稜接龍",
+    enTitle: "PRISM PEAKS",
+    category: "經典益智",
+    tagline: "零時間壓力雙峰 ±1 單指接龍，100% 逆向可解發牌、五聲音階連擊與三段難度",
+    accent: "#38bdf8",
+    secondary: "#fde047",
+    icon: "♠",
+    status: "playable",
+    badge: "紙牌接龍",
+    load: async () => {
+      const mod = await import("./prism-peaks/index.js");
+      return mod.mountPrismPeaks;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
