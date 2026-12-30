@@ -1,12 +1,13 @@
 {
   "name": "dream-arcade",
-  "version": "2.68.0",
+  "version": "2.69.0",
   "private": true,
   "type": "module",
   "description": "Dream 2.0 — 零依賴純 ESM 跨平台現代版遊戲天堂（Web / Mobile PWA / Tauri v2）",
   "scripts": {
     "build:web": "node scripts/build-dist.mjs",
     "verify": "node scripts/verify-dream2.mjs",
+    "verify:all": "node scripts/verify-all-cartridges.mjs",
     "dev:web": "npx --yes serve . -l 5173",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
