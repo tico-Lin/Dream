@@ -225,11 +225,12 @@ export function mountPrismPutt(container, { audio, getSettings, onExit, onScoreS
     if (engine.score <= 0) return;
     if (engine.score > bestScore) bestScore = engine.score;
     const res = recordGameResult("prism-putt", {
-      score: engine.score,
-      maxCombo: engine.bestStreak,
-      holesCleared: engine.holesCleared,
-      holeInOnes: engine.holeInOnes,
-    });
+        score: engine.score,
+        combo: engine.bestStreak,
+        rank: engine.score >= 3000 ? "S" : engine.score >= 1800 ? "A" : engine.score >= 900 ? "B" : "C",
+        holesCleared: engine.holesCleared,
+        holeInOnes: engine.holeInOnes,
+      });
     if (typeof onScoreSaved === "function") {
       onScoreSaved("prism-putt", res);
     }

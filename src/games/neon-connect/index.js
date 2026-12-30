@@ -244,10 +244,11 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
     if (engine.score <= 0) return;
     if (engine.score > bestScore) bestScore = engine.score;
     const res = recordGameResult("neon-connect", {
-      score: engine.score,
-      maxCombo: engine.bestStreak,
-      wins: engine.wins,
-    });
+        score: engine.score,
+        combo: engine.bestStreak,
+        rank: engine.score >= 2500 ? "S" : engine.score >= 1500 ? "A" : engine.score >= 700 ? "B" : "C",
+        wins: engine.wins,
+      });
     if (typeof onScoreSaved === "function") {
       onScoreSaved("neon-connect", res);
     }

@@ -271,10 +271,11 @@ export function mountPrismBreaker(container, { audio, getSettings, onExit, onSco
     savedRun = true;
     const prevBest = bestScore;
     const saved = recordGameResult("prism-breaker", {
-      score: engine.score,
-      maxCombo: engine.maxCombo,
-      extra: { stage: engine.stage },
-    });
+        score: engine.score,
+        combo: engine.maxCombo,
+        rank: engine.score >= 8000 ? "S" : engine.score >= 4500 ? "A" : engine.score >= 2000 ? "B" : "C",
+        extra: { stage: engine.stage },
+      });
     bestScore = Math.max(prevBest, saved?.records?.["prism-breaker"]?.bestScore || engine.score);
     onScoreSaved?.(saved);
   }
