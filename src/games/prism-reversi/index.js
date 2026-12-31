@@ -23,6 +23,7 @@ import {
   STATE_PLAYING,
   STATE_GAME_OVER,
   DIFF_STANDARD,
+  DIFF_COUNT,
   EVT_PLAYER_MOVE,
   EVT_AI_MOVE,
   EVT_PASS,
@@ -48,6 +49,8 @@ const VIVID_THEME = {
   lastMoveBg: "rgba(251, 191, 36, 0.14)",
   legalDot: "rgba(34, 211, 238, 0.62)",
   legalHoverBg: "rgba(34, 211, 238, 0.16)",
+  legalDotP2: "rgba(251, 113, 133, 0.66)",
+  legalHoverBgP2: "rgba(251, 113, 133, 0.18)",
   pFill: "#22d3ee",
   pEmblem: "#06202a",
   pGlow: "rgba(34, 211, 238, 0.32)",
@@ -69,6 +72,8 @@ const COMFORT_THEME = {
   lastMoveBg: "rgba(217, 179, 95, 0.12)",
   legalDot: "rgba(95, 179, 204, 0.52)",
   legalHoverBg: "rgba(95, 179, 204, 0.14)",
+  legalDotP2: "rgba(217, 123, 138, 0.54)",
+  legalHoverBgP2: "rgba(217, 123, 138, 0.16)",
   pFill: "#5fb3cc",
   pEmblem: "#0f1e26",
   pGlow: "rgba(95, 179, 204, 0.14)",
@@ -105,7 +110,7 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
         <span class="bd-label">最高</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
-      <button type="button" class="bd-btn-icon" data-action="diff" data-ui-control="1" aria-label="切換難度">標準</button>
+      <button type="button" class="bd-btn-icon" data-action="diff" data-ui-control="1" aria-label="切換模式（輕鬆／標準／挑戰／雙人）">標準</button>
       <button type="button" class="bd-btn-icon" data-action="restart" data-ui-control="1" aria-label="重新開局">↻</button>
     </div>
   `;
@@ -180,22 +185,31 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
 
   function showGameOverOverlay() {
     const diff = engine.playerCount - engine.aiCount;
-    const title = diff > 0 ? "星弈獲勝！" : diff === 0 ? "勢均力敵（平手）" : "對手勝出";
+    const is2P = engine.isTwoPlayer;
+    const title = is2P
+      ? (diff > 0 ? "青方（○）獲勝！" : diff === 0 ? "勢均力敵（平手）" : "紅方（◆）獲勝！")
+      : (diff > 0 ? "星弈獲勝！" : diff === 0 ? "勢均力敵（平手）" : "對手勝出");
+    const sub = is2P
+      ? `雙人同機 ・ 青方 ○ ${engine.playerCount} 子 vs 紅方 ◆ ${engine.aiCount} 子 ・ 最大連翻 ${engine.maxFlipChain} 子`
+      : `${getDifficultyLabel(engine.difficulty)}模式 ・ 你 ${engine.playerCount} 子 vs 對手 ${engine.aiCount} 子 ・ 最大連翻 ${engine.maxFlipChain} 子`;
+    const mainMetric = is2P ? `${engine.playerCount} : ${engine.aiCount}` : String(engine.score);
     overlay.hidden = false;
     overlay.innerHTML = `
-      <div class="bd-modal">
+      <div class="bd-modal" role="dialog" aria-modal="true" aria-label="星弈翻盤結算">
         <div class="bd-modal-title">${title}</div>
-        <div class="bd-modal-sub">${getDifficultyLabel(engine.difficulty)}模式 ・ 你 ${engine.playerCount} 子 vs 對手 ${engine.aiCount} 子 ・ 最大連翻 ${engine.maxFlipChain} 子</div>
-        <div class="bd-modal-score">${engine.score}</div>
+        <div class="bd-modal-sub">${sub}</div>
+        <div class="bd-modal-score">${mainMetric}</div>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再弈一局</button>
           <button type="button" class="bd-btn-secondary" data-action="exit" data-ui-control="1">返回大廳</button>
         </div>
       </div>
     `;
+    overlay.querySelector('[data-action="restart"]')?.focus?.();
   }
 
   function saveFinalScore() {
+    if (engine.isTwoPlayer) return;
     if (resultSaved) return;
     resultSaved = true;
     const saved = recordGameResult("prism-reversi", {
@@ -216,7 +230,7 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
   }
 
   function cycleDifficulty() {
-    const nextDiff = (engine.difficulty + 1) % 3;
+    const nextDiff = (engine.difficulty + 1) % DIFF_COUNT;
     resultSaved = false;
     engine.setDifficulty(nextDiff);
     overlay.hidden = true;
@@ -417,6 +431,9 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
 
     // Cells & grid lines
     const focusIdx = keyboardActive ? cursorIdx : hoverIdx;
+    const isHumanTurn = engine.isTwoPlayer || engine.turn === PLAYER;
+    const activeLegalDot = engine.turn === PLAYER ? theme.legalDot : theme.legalDotP2;
+    const activeHoverBg = engine.turn === PLAYER ? theme.legalHoverBg : theme.legalHoverBgP2;
     for (let i = 0; i < CELL_COUNT; i++) {
       const r = Math.floor(i / GRID_SIZE);
       const c = i % GRID_SIZE;
@@ -428,8 +445,8 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
         ctx.fillRect(x + 1, y + 1, CELL_PX - 2, CELL_PX - 2);
       }
 
-      if (i === focusIdx && engine.turn === PLAYER && engine.legalFlips[i] > 0) {
-        ctx.fillStyle = theme.legalHoverBg;
+      if (i === focusIdx && isHumanTurn && engine.legalFlips[i] > 0) {
+        ctx.fillStyle = activeHoverBg;
         ctx.fillRect(x + 1, y + 1, CELL_PX - 2, CELL_PX - 2);
       }
 
@@ -443,11 +460,11 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
 
       if (v !== 0) {
         drawDisc(cx, cy, v, engine.flipDelay[i] > 0 ? 0 : engine.flipAnim[i], theme, comfort);
-      } else if (engine.state === STATE_PLAYING && engine.turn === PLAYER && engine.legalFlips[i] > 0) {
+      } else if (engine.state === STATE_PLAYING && isHumanTurn && engine.legalFlips[i] > 0) {
         // Legal move dot + flip count preview on hover/focus
         ctx.beginPath();
         ctx.arc(cx, cy, i === focusIdx ? 7 : 5, 0, Math.PI * 2);
-        ctx.fillStyle = theme.legalDot;
+        ctx.fillStyle = activeLegalDot;
         ctx.fill();
 
         if (i === focusIdx) {
@@ -497,9 +514,17 @@ export function mountPrismReversi(container, { audio, getSettings, onExit, onSco
     ctx.font = "600 13px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    let statusText = engine.turn === PLAYER ? "輪到你落子（點擊光點夾擊翻轉）" : "對手思考中…";
-    if (engine.passBannerTimer > 0) {
-      statusText = engine.passBannerSide === PLAYER ? "無合法落點 ・ 自動跳過回合" : "對手無子可下 ・ 輪到你連下";
+    let statusText;
+    if (engine.isTwoPlayer) {
+      statusText = engine.turn === PLAYER ? "輪到青方（○）落子" : "輪到紅方（◆）落子";
+      if (engine.passBannerTimer > 0) {
+        statusText = engine.passBannerSide === PLAYER ? "青方無合法落點 ・ 紅方連下" : "紅方無合法落點 ・ 青方連下";
+      }
+    } else {
+      statusText = engine.turn === PLAYER ? "輪到你落子（點擊光點夾擊翻轉）" : "對手思考中…";
+      if (engine.passBannerTimer > 0) {
+        statusText = engine.passBannerSide === PLAYER ? "無合法落點 ・ 自動跳過回合" : "對手無子可下 ・ 輪到你連下";
+      }
     }
     ctx.fillText(statusText, WORLD_W * 0.5, barY + 54);
 

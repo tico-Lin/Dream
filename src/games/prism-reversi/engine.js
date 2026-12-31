@@ -25,6 +25,7 @@ export const STATE_GAME_OVER = 1;
 export const DIFF_RELAXED = 0;
 export const DIFF_STANDARD = 1;
 export const DIFF_CHALLENGE = 2;
+export const DIFF_LOCAL_2P = 3;
 
 export const EVT_NONE = 0;
 export const EVT_PLAYER_MOVE = 1;
@@ -54,10 +55,12 @@ const POS_WEIGHTS = new Int8Array([
 ]);
 
 const DIFF_CONFIG = [
-  { label: "輕鬆", depth: 1, randomRate: 0.42 },
-  { label: "標準", depth: 3, randomRate: 0.12 },
-  { label: "挑戰", depth: 5, randomRate: 0.0 },
+  { label: "輕鬆", depth: 1, randomRate: 0.42, twoPlayer: false },
+  { label: "標準", depth: 3, randomRate: 0.12, twoPlayer: false },
+  { label: "挑戰", depth: 5, randomRate: 0.0, twoPlayer: false },
+  { label: "雙人", depth: 0, randomRate: 0.0, twoPlayer: true },
 ];
+export const DIFF_COUNT = DIFF_CONFIG.length;
 
 export function getDifficultyLabel(diff) {
   return DIFF_CONFIG[diff]?.label || DIFF_CONFIG[DIFF_STANDARD].label;
@@ -82,6 +85,10 @@ export class PrismReversiEngine {
     this.eventCount = 0;
 
     this.reset(this.difficulty);
+  }
+
+  get isTwoPlayer() {
+    return Boolean(DIFF_CONFIG[this.difficulty]?.twoPlayer);
   }
 
   setSeed(seed) {
@@ -245,6 +252,14 @@ export class PrismReversiEngine {
     this.state = STATE_GAME_OVER;
     this.legalFlips.fill(0);
     const diff = this.playerCount - this.aiCount;
+    if (this.isTwoPlayer) {
+      // Local 2P duel: never mutate single-player bestScore
+      this.score = Math.max(this.playerCount, this.aiCount) * 100;
+      if (diff > 0) this._pushEvent(EVT_WIN, this.score);
+      else if (diff === 0) this._pushEvent(EVT_DRAW, this.score);
+      else this._pushEvent(EVT_LOSE, this.score);
+      return;
+    }
     const diffBonus = this.difficulty * 150;
     if (diff > 0) {
       this.score = this.playerCount * 100 + 500 + diff * 40 + diffBonus;
@@ -270,7 +285,7 @@ export class PrismReversiEngine {
     const nextLegal = this._recomputeLegal(nextSide);
     if (nextLegal > 0) {
       this.turn = nextSide;
-      if (nextSide === AI) {
+      if (!this.isTwoPlayer && nextSide === AI) {
         this.aiTimer = AI_THINK_DELAY;
       }
       return;
@@ -284,7 +299,7 @@ export class PrismReversiEngine {
       this.passBannerSide = nextSide;
       this.passBannerTimer = 1.15;
       this._pushEvent(EVT_PASS, nextSide);
-      if (otherSide === AI) {
+      if (!this.isTwoPlayer && otherSide === AI) {
         this.aiTimer = AI_THINK_DELAY;
       }
       return;
@@ -295,15 +310,17 @@ export class PrismReversiEngine {
   }
 
   playAt(idx) {
-    if (this.state !== STATE_PLAYING || this.turn !== PLAYER) return false;
+    if (this.state !== STATE_PLAYING) return false;
+    if (!this.isTwoPlayer && this.turn !== PLAYER) return false;
     if (idx < 0 || idx >= CELL_COUNT) return false;
     if (this.legalFlips[idx] <= 0) return false;
 
-    const flipped = this._applyMoveOn(this.board, 0, idx, PLAYER, true);
+    const side = this.turn;
+    const flipped = this._applyMoveOn(this.board, 0, idx, side, true);
     this.lastMoveIdx = idx;
     if (flipped > this.maxFlipChain) this.maxFlipChain = flipped;
-    this._pushEvent(EVT_PLAYER_MOVE, flipped);
-    this._advanceTurn(AI);
+    this._pushEvent(side === PLAYER ? EVT_PLAYER_MOVE : EVT_AI_MOVE, flipped);
+    this._advanceTurn(-side);
     return true;
   }
 
@@ -405,7 +422,7 @@ export class PrismReversiEngine {
   }
 
   executeAiTurn() {
-    if (this.state !== STATE_PLAYING || this.turn !== AI) return false;
+    if (this.isTwoPlayer || this.state !== STATE_PLAYING || this.turn !== AI) return false;
     const move = this.chooseAiMove();
     if (move < 0) {
       this._advanceTurn(PLAYER);
@@ -434,7 +451,7 @@ export class PrismReversiEngine {
       this.passBannerTimer = Math.max(0, this.passBannerTimer - dt);
     }
 
-    if (this.state === STATE_PLAYING && this.turn === AI) {
+    if (!this.isTwoPlayer && this.state === STATE_PLAYING && this.turn === AI) {
       this.aiTimer -= dt;
       if (this.aiTimer <= 0) {
         this.executeAiTurn();
