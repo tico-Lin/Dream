@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.79.0 / Phase D Wave 7)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.80.0 / Phase E Wave 1)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -907,6 +907,110 @@ test("13. Phase D Wave 7: 42/42 button CSS coverage, >=44px touch targets, comfo
   }
   assert.deepEqual(buttonViolations, [], `Unstyled browser-default buttons:\n${buttonViolations.join("\n")}`);
   assert.deepEqual(winLeakViolations, [], `Global window/document listener leaks:\n${winLeakViolations.join("\n")}`);
+});
+
+
+// ─── Test 14: Phase E Wave 1 — PRISM REVERSI Local 2P Same-Device Duel, Dialog A11y & DRM2- Isolation ───
+const prismReversiMod = await import("../src/games/prism-reversi/engine.js");
+test("14. Phase E Wave 1: PRISM REVERSI Local 2P duel, zero AI auto-move, dialog A11y & DRM2- isolation", () => {
+  const {
+    PrismReversiEngine,
+    PLAYER,
+    AI,
+    BOARD_Y,
+    SAFE_TOP,
+    CELL_COUNT,
+    STATE_PLAYING,
+    STATE_GAME_OVER,
+    DIFF_STANDARD,
+    DIFF_LOCAL_2P,
+    DIFF_COUNT,
+    EVT_AI_MOVE,
+    getDifficultyLabel,
+  } = prismReversiMod;
+
+  assert.ok(BOARD_Y >= SAFE_TOP && SAFE_TOP >= 166, "PRISM REVERSI BOARD_Y must respect >=166 safe zone");
+  assert.equal(DIFF_LOCAL_2P, 3);
+  assert.equal(DIFF_COUNT, 4);
+  assert.equal(getDifficultyLabel(DIFF_LOCAL_2P), "雙人");
+
+  // 1) Local 2P mode: P1 plays -> turn becomes AI (-1), step(2.0) must NOT auto-move AI
+  const eng = new PrismReversiEngine(4321, DIFF_LOCAL_2P);
+  assert.equal(eng.isTwoPlayer, true);
+  assert.equal(eng.turn, PLAYER);
+
+  let p1Move = -1;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (eng.legalFlips[i] > 0) {
+      p1Move = i;
+      break;
+    }
+  }
+  assert.ok(p1Move >= 0, "P1 must have initial legal move");
+  assert.equal(eng.playAt(p1Move), true);
+  assert.equal(eng.turn, AI, "Turn must pass to P2 (-1) after P1 moves");
+  eng.consumeEvents();
+
+  const boardSnap = Int8Array.from(eng.board);
+  for (let f = 0; f < 60; f++) eng.step(0.05);
+  assert.equal(eng.turn, AI, "AI timer must never auto-move in Local 2P mode");
+  assert.deepEqual(Array.from(eng.board), Array.from(boardSnap), "Board must stay unchanged waiting for P2");
+  assert.equal(eng.executeAiTurn(), false, "executeAiTurn() must be blocked in Local 2P mode");
+
+  // 2) P2 plays via playAt() -> flips board and emits EVT_AI_MOVE
+  let p2Move = -1;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (eng.legalFlips[i] > 0) {
+      p2Move = i;
+      break;
+    }
+  }
+  assert.ok(p2Move >= 0, "P2 must have legal move");
+  assert.equal(eng.playAt(p2Move), true);
+  const evN = eng.consumeEvents();
+  let sawP2Evt = false;
+  for (let i = 0; i < evN; i++) {
+    if (eng.eventTypes[i] === EVT_AI_MOVE) sawP2Evt = true;
+  }
+  assert.equal(sawP2Evt, true, "P2 move must emit EVT_AI_MOVE for distinct audio feedback");
+
+  // 3) Play full Local 2P match to STATE_GAME_OVER -> bestScore must NOT be mutated
+  let safety = 0;
+  while (eng.state === STATE_PLAYING && safety < 100) {
+    safety++;
+    let move = -1;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (eng.legalFlips[i] > 0) {
+        move = i;
+        break;
+      }
+    }
+    assert.ok(move >= 0, "Active side in STATE_PLAYING must have legal move");
+    assert.equal(eng.playAt(move), true);
+  }
+  assert.equal(eng.state, STATE_GAME_OVER, "Full 2P match must reach STATE_GAME_OVER");
+  assert.equal(eng.bestScore, 4321, "Local 2P match must never mutate single-player bestScore");
+
+  // 4) Single-player regression check: DIFF_STANDARD still auto-moves AI on step()
+  const sp = new PrismReversiEngine(0, DIFF_STANDARD);
+  assert.equal(sp.isTwoPlayer, false);
+  let spMove = -1;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (sp.legalFlips[i] > 0) {
+      spMove = i;
+      break;
+    }
+  }
+  assert.equal(sp.playAt(spMove), true);
+  assert.equal(sp.turn, AI);
+  for (let f = 0; f < 20; f++) sp.step(0.05);
+  assert.equal(sp.turn, PLAYER, "Single-player AI must still auto-play after think delay");
+
+  // 5) Static A11y, DRM2- isolation & Test 59 zero-pressure check on prism-reversi/index.js
+  const prSrc = fs.readFileSync("src/games/prism-reversi/index.js", "utf8");
+  assert.ok(prSrc.includes("if (engine.isTwoPlayer) return;"), "saveFinalScore() must skip recordGameResult in 2P mode");
+  assert.ok(prSrc.includes('role="dialog"') && prSrc.includes('aria-modal="true"'), "Game-over modal must expose dialog ARIA");
+  assert.ok(!/addEventListener\(\s*["']visibilitychange["']/.test(prSrc), "PRISM REVERSI must keep zero-pressure Test 59 compliance");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
