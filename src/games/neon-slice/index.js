@@ -17,6 +17,7 @@ import {
   STATE_PLAYING,
   STATE_PAUSED,
   STATE_GAME_OVER,
+  DIFF_RELAXED,
   DIFF_STANDARD,
   KIND_MINE,
   EVT_SLICE,
@@ -25,6 +26,7 @@ import {
   EVT_MISS,
   EVT_GAME_OVER,
   EVT_NEW_RECORD,
+  getDifficultyKey,
   getDifficultyLabel,
   NeonSliceEngine,
 } from "./engine.js";
@@ -35,6 +37,7 @@ const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];
 const CHORD_COMBO = [67, 72, 76, 79];
 const CHORD_MINE = [48, 51, 54];
 const CHORD_OVER = [57, 60, 64];
+const DIFF_CLICK_HZ = [680, 762, 844];
 
 const VIVID_THEME = {
   bgTop: "#050914",
@@ -144,7 +147,7 @@ function drawMineShape(ctx, r, fill, core, glow, comfort) {
   ctx.stroke();
 }
 
-export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonSlice(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -185,9 +188,22 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   const diffBtn = hud.querySelector('[data-action="diff"]');
   const pauseBtn = hud.querySelector('[data-action="pause"]');
 
-  const saved = loadState();
-  const initialBest = saved.records?.["neon-slice"]?.bestScore || 0;
-  const engine = new NeonSliceEngine(initialBest, DIFF_STANDARD);
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0 || 1;
+  }
+
+  function readTierBest(trackId) {
+    const rec = loadState().records?.["neon-slice"];
+    if (rec?.tracks?.[trackId]?.bestScore != null) {
+      return rec.tracks[trackId].bestScore;
+    }
+    return trackId === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
+  const engine = new NeonSliceEngine(readTierBest("standard"), DIFF_STANDARD);
+  engine.reset(DIFF_STANDARD, resolveRunSeed());
   const feel = new FeelKit();
 
   const ctx = canvas.getContext("2d");
@@ -246,11 +262,13 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   }
 
   function showPauseOverlay() {
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
     overlay.hidden = false;
+    overlay.setAttribute("aria-label", "星刃斬光暫停選單");
     overlay.innerHTML = `
       <div class="bd-modal" role="dialog" aria-modal="true" aria-label="星刃斬光暫停選單">
         <div class="bd-modal-title">已暫停</div>
-        <div class="bd-modal-sub">星刃斬光 ・ ${getDifficultyLabel(engine.difficulty)}模式</div>
+        <div class="bd-modal-sub">星刃斬光 ・ ${getDifficultyLabel(engine.difficulty)}模式${dailyTag}</div>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續斬光</button>
           <button type="button" class="bd-btn-secondary" data-action="restart" data-ui-control="1">重新開始</button>
@@ -258,15 +276,18 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector('[data-action="resume"]')?.focus?.();
+    overlay.querySelector('[data-action="resume"]')?.focus?.({ preventScroll: true });
   }
 
   function showGameOverOverlay() {
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
+    const rank = engine.getRank();
     overlay.hidden = false;
+    overlay.setAttribute("aria-label", "星刃斬光結算視窗");
     overlay.innerHTML = `
       <div class="bd-modal" role="dialog" aria-modal="true" aria-label="星刃斬光結算視窗">
-        <div class="bd-modal-title">本局結算</div>
-        <div class="bd-modal-sub">${getDifficultyLabel(engine.difficulty)}模式 ・ 斬破 ${engine.slicedTotal} 顆 ・ 最高連斬 ${engine.bestCombo}×</div>
+        <div class="bd-modal-title">本局結算 ・ 評價 ${rank}</div>
+        <div class="bd-modal-sub">${getDifficultyLabel(engine.difficulty)}模式${dailyTag} ・ 斬破 ${engine.slicedTotal} 顆 ・ 最高連斬 ${engine.bestCombo}×</div>
         <div class="bd-modal-score">${engine.score}</div>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再斬一局</button>
@@ -274,18 +295,19 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector('[data-action="restart"]')?.focus?.();
+    overlay.querySelector('[data-action="restart"]')?.focus?.({ preventScroll: true });
   }
 
   function saveFinalScore() {
-    if (resultSaved) return;
+    if (resultSaved || engine.score <= 0) return;
     resultSaved = true;
+    const trackId = getDifficultyKey(engine.difficulty);
     const saved = recordGameResult("neon-slice", {
-        score: engine.score,
-        combo: engine.bestCombo,
-        rank: engine.score >= 80 ? "S" : engine.score >= 45 ? "A" : engine.score >= 20 ? "B" : "C",
-        mode: getDifficultyLabel(engine.difficulty),
-      });
+      score: engine.score,
+      combo: engine.bestCombo,
+      rank: engine.getRank(),
+      trackId,
+    });
     onScoreSaved?.(saved);
   }
 
@@ -312,10 +334,12 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   }
 
   function restartGame() {
+    if (engine.score > 0 && !resultSaved) saveFinalScore();
     resultSaved = false;
     activePointerId = null;
     hasLastPos = false;
-    engine.reset(engine.difficulty);
+    engine.bestScore = readTierBest(getDifficultyKey(engine.difficulty));
+    engine.reset(engine.difficulty, resolveRunSeed());
     overlay.hidden = true;
     lastFrameMs = performance.now();
     audio?.playUiClick?.(748);
@@ -323,14 +347,16 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   }
 
   function cycleDifficulty() {
+    if (engine.score > 0 && !resultSaved) saveFinalScore();
     const nextDiff = (engine.difficulty + 1) % 3;
     resultSaved = false;
     activePointerId = null;
     hasLastPos = false;
-    engine.setDifficulty(nextDiff);
+    engine.bestScore = readTierBest(getDifficultyKey(nextDiff));
+    engine.setDifficulty(nextDiff, resolveRunSeed());
     overlay.hidden = true;
     lastFrameMs = performance.now();
-    audio?.playUiClick?.(1.0 + nextDiff * 0.12);
+    audio?.playUiClick?.(DIFF_CLICK_HZ[nextDiff]);
     syncHud();
   }
 
@@ -423,7 +449,21 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function isInteractiveControl(el) {
+    if (!el) return false;
+    return (
+      el.tagName === "INPUT" ||
+      el.tagName === "TEXTAREA" ||
+      el.tagName === "SELECT" ||
+      el.tagName === "BUTTON" ||
+      el.isContentEditable === true ||
+      Boolean(el.closest?.('[data-ui-control="1"]'))
+    );
+  }
+
   function handleKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) return;
     if (e.key === "Escape" || e.key === "p" || e.key === "P") {
       e.preventDefault();
       if (engine.state === STATE_PLAYING) pauseGame();
@@ -663,7 +703,11 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
     if (engine.slicedTotal < 2 && engine.state === STATE_PLAYING) {
       ctx.fillStyle = theme.textSub;
       ctx.font = "500 12px system-ui, -apple-system, sans-serif";
-      ctx.fillText("滑動劃切光球 ・ 避開紅刺地雷 ・ 一刀三斬觸發連擊", WORLD_W * 0.5, PLAY_BOTTOM - 16);
+      const hintText =
+        engine.difficulty === DIFF_RELAXED
+          ? "滑動劃切光球 ・ 一刀三斬觸發連擊"
+          : "滑動劃切光球 ・ 避開紅刺地雷 ・ 一刀三斬觸發連擊";
+      ctx.fillText(hintText, WORLD_W * 0.5, PLAY_BOTTOM - 16);
     }
 
     ctx.restore();
@@ -702,6 +746,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (engine.score > 0 && !resultSaved) saveFinalScore();
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
     bgGrad = null;

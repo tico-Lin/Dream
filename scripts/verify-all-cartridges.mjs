@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.87.0 / Phase D — GRID 2048 3-Tier Difficulty + dailySeed Determinism)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.88.0 / Phase D — NEON SLICE dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1560,6 +1560,7 @@ test("20. Phase D: NEON SNAKE 3-tier difficulty, dailySeed determinism, zero-GC 
 });
 
 
+
 // ─── Test 21: Phase D — GRID 2048 3-Tier Difficulty, dailySeed Determinism, Zero-GC Switch, Anti-Inflation Rank & A11y ───
 const grid2048Mod = await import("../src/games/grid-2048/engine.js");
 test("21. Phase D: GRID 2048 3-tier difficulty, dailySeed determinism, zero-GC switch, DRM2- tracks, teardown & A11y", () => {
@@ -1697,6 +1698,143 @@ test("21. Phase D: GRID 2048 3-tier difficulty, dailySeed determinism, zero-GC s
   assert.ok(destroyBody.includes("persistScore()"), "grid-2048 destroy() must call persistScore()");
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "grid-2048 destroy() must detach modeBar listener");
   assert.ok(destroyBody.includes("cachedBgGrad = null"), "grid-2048 destroy() must clear cachedBgGrad");
+});
+
+
+// ─── Test 22: Phase D — NEON SLICE dailySeed Determinism, Zero-GC Switch, Anti-Inflation Rank, DRM2- Tracks & A11y ───
+const neonSliceMod = await import("../src/games/neon-slice/engine.js");
+test("22. Phase D: NEON SLICE dailySeed determinism, zero-GC switch, anti-inflation rank, DRM2- tracks & A11y", () => {
+  const {
+    NeonSliceEngine,
+    DIFF_RELAXED,
+    DIFF_STANDARD,
+    DIFF_CHALLENGE,
+    NEON_SLICE_MODES,
+    NEON_SLICE_MODE_ORDER,
+    SAFE_TOP,
+    PLAY_TOP,
+    KIND_ORB,
+    getDifficultyKey,
+    normalizeNeonSliceMode,
+    computeNeonSliceRank,
+  } = neonSliceMod;
+
+  assert.deepEqual([...NEON_SLICE_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(NEON_SLICE_MODES.easy.label, "輕鬆");
+  assert.equal(NEON_SLICE_MODES.standard.label, "標準");
+  assert.equal(NEON_SLICE_MODES.challenge.label, "挑戰");
+  assert.equal(getDifficultyKey(DIFF_RELAXED), "easy");
+  assert.equal(getDifficultyKey(DIFF_STANDARD), "standard");
+  assert.equal(getDifficultyKey(DIFF_CHALLENGE), "challenge");
+  assert.equal(normalizeNeonSliceMode("__proto__"), "standard");
+  assert.equal(normalizeNeonSliceMode(null), "standard");
+  assert.ok(PLAY_TOP > SAFE_TOP && SAFE_TOP >= 166, "PLAY_TOP must stay strictly below SAFE_TOP = 166");
+
+  // Zero-GC TypedArray reuse across difficulty switches
+  const eng = new NeonSliceEngine(0, DIFF_STANDARD);
+  const refs = [
+    eng.orbActive,
+    eng.orbX,
+    eng.orbY,
+    eng.halfActive,
+    eng.partX,
+    eng.bladeX,
+    eng.popActive,
+    eng.eventTypes,
+  ];
+  for (const d of [DIFF_RELAXED, DIFF_CHALLENGE, DIFF_STANDARD]) {
+    eng.setDifficulty(d, 0x20261231);
+    assert.equal(eng.difficulty, d);
+    assert.equal(eng.orbActive, refs[0], "setDifficulty must reuse orbActive TypedArray (zero GC)");
+    assert.equal(eng.orbX, refs[1], "setDifficulty must reuse orbX TypedArray (zero GC)");
+    assert.equal(eng.orbY, refs[2], "setDifficulty must reuse orbY TypedArray (zero GC)");
+    assert.equal(eng.halfActive, refs[3], "setDifficulty must reuse halfActive TypedArray (zero GC)");
+    assert.equal(eng.partX, refs[4], "setDifficulty must reuse partX TypedArray (zero GC)");
+    assert.equal(eng.bladeX, refs[5], "setDifficulty must reuse bladeX TypedArray (zero GC)");
+    assert.equal(eng.popActive, refs[6], "setDifficulty must reuse popActive TypedArray (zero GC)");
+    assert.equal(eng.eventTypes, refs[7], "setDifficulty must reuse eventTypes TypedArray (zero GC)");
+  }
+
+  // dailySeed determinism: identical seed -> identical opening waves & orb trajectories
+  const a = new NeonSliceEngine(0, DIFF_STANDARD);
+  const b = new NeonSliceEngine(0, DIFF_STANDARD);
+  a.reset(DIFF_STANDARD, 0x20261231);
+  b.reset(DIFF_STANDARD, 0x20261231);
+  for (let i = 0; i < 90; i++) {
+    a.step(1 / 60, false);
+    b.step(1 / 60, false);
+  }
+  assert.deepEqual(Array.from(a.orbActive), Array.from(b.orbActive), "Identical dailySeed must spawn identical orb slots");
+  assert.deepEqual(Array.from(a.orbX), Array.from(b.orbX), "Identical dailySeed must keep orbX deterministic");
+  assert.deepEqual(Array.from(a.orbVy), Array.from(b.orbVy), "Identical dailySeed must keep orbVy deterministic");
+
+  // Pure reset() preserves setSeed() contract; distinct seeds produce distinct trajectories
+  const c = new NeonSliceEngine(0, DIFF_STANDARD);
+  c.reset(DIFF_STANDARD, 0x13572468);
+  for (let i = 0; i < 90; i++) c.step(1 / 60, false);
+  const differs =
+    Array.from(a.orbX).some((v, i) => v !== c.orbX[i]) ||
+    Array.from(a.orbVy).some((v, i) => v !== c.orbVy[i]);
+  assert.equal(differs, true, "Distinct seeds must produce distinct opening wave trajectories");
+
+  // Anti-inflation getRank(): challenge scoreMult=2 must NOT inflate rawScore into higher rank
+  const ch = new NeonSliceEngine(0, DIFF_CHALLENGE);
+  for (let k = 0; k < 10; k++) {
+    const idx = ch.spawnOrb(KIND_ORB, { x: 180, y: 360, vx: 0, vy: 0 });
+    assert.ok(idx >= 0);
+    ch.sliceSegment(100, 360, 260, 360, false);
+    ch.step(0.2, false);
+  }
+  assert.equal(ch.rawScore, 10);
+  assert.equal(ch.score, 20, "Challenge score must reflect scoreMult = 2");
+  assert.equal(ch.getRank(), "C", "Challenge scoreMult=2 must not inflate rawScore=10 to B");
+  assert.equal(computeNeonSliceRank(80), "S");
+  assert.equal(computeNeonSliceRank(45), "A");
+  assert.equal(computeNeonSliceRank(20), "B");
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("neon-slice", { score: 25, combo: 3, rank: "B", trackId: "easy" });
+  recordGameResult("neon-slice", { score: 90, combo: 6, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["neon-slice"].tracks.easy.bestScore, 25);
+  assert.equal(rt.state.records["neon-slice"].tracks.challenge.bestScore, 90);
+  assert.equal(rt.state.records["neon-slice"].bestScore, 90);
+
+  // Static A11y, dailySeed, trackId, Test 58 & teardown audit on neon-slice/index.js
+  const uiSrc = fs.readFileSync("src/games/neon-slice/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "neon-slice/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("trackId"), "neon-slice/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes("resultSaved"), "neon-slice/index.js must guard single-save with resultSaved");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "neon-slice/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "neon-slice/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes("RESUME_GUARD_MS = 180"), "neon-slice/index.js must preserve 180ms resume guard");
+  assert.ok(uiSrc.includes("visibilitychange") && uiSrc.includes('"blur"'), "neon-slice/index.js must keep Test 58 auto-pause");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "neon-slice/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "neon-slice/index.js must have zero timer leaks");
+
+  // Precise handleKeyDown body inspection
+  const kdStart = uiSrc.indexOf("function handleKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onWindowBlur()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "neon-slice/index.js must define handleKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "handleKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "handleKeyDown must guard interactive controls");
+  assert.ok(uiSrc.includes("preventScroll: true"), "Modals must focus primary button with { preventScroll: true }");
+
+  // Save-on-restart, diff-switch & destroy teardown audit
+  const restartStart = uiSrc.indexOf("function restartGame()");
+  const restartEnd = uiSrc.indexOf("function cycleDifficulty()");
+  assert.ok(uiSrc.slice(restartStart, restartEnd).includes("saveFinalScore()"), "restartGame() must persist pending score");
+  const diffStart = uiSrc.indexOf("function cycleDifficulty()");
+  const diffEnd = uiSrc.indexOf("function flushEvents()");
+  assert.ok(uiSrc.slice(diffStart, diffEnd).includes("saveFinalScore()"), "cycleDifficulty() must persist pending score");
+  const destroyStart = uiSrc.indexOf("return function destroy()");
+  assert.ok(destroyStart > 0, "neon-slice/index.js must return destroy()");
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("saveFinalScore()"), "destroy() must persist pending score");
+  assert.ok(destroyBody.includes("bgGrad = null"), "destroy() must clear cached bgGrad");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

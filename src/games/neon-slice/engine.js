@@ -46,8 +46,11 @@ const HITSTOP_MINE = 0.065;
 const ORB_HIT_PAD = 7;
 const MINE_HIT_SCALE = 0.84;
 
+export const NEON_SLICE_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+
 const DIFF_CONFIG = [
   {
+    key: "easy",
     label: "輕鬆",
     maxLives: 5,
     orbR: 26,
@@ -60,6 +63,7 @@ const DIFF_CONFIG = [
     scoreMult: 1,
   },
   {
+    key: "standard",
     label: "標準",
     maxLives: 3,
     orbR: 23,
@@ -72,6 +76,7 @@ const DIFF_CONFIG = [
     scoreMult: 1,
   },
   {
+    key: "challenge",
     label: "挑戰",
     maxLives: 1,
     orbR: 20,
@@ -85,8 +90,32 @@ const DIFF_CONFIG = [
   },
 ];
 
+export const NEON_SLICE_MODES = Object.freeze({
+  easy: Object.freeze(DIFF_CONFIG[DIFF_RELAXED]),
+  standard: Object.freeze(DIFF_CONFIG[DIFF_STANDARD]),
+  challenge: Object.freeze(DIFF_CONFIG[DIFF_CHALLENGE]),
+});
+
+export function normalizeNeonSliceMode(mode) {
+  return typeof mode === "string" && Object.prototype.hasOwnProperty.call(NEON_SLICE_MODES, mode)
+    ? mode
+    : "standard";
+}
+
+export function getDifficultyKey(diff) {
+  return DIFF_CONFIG[diff]?.key || DIFF_CONFIG[DIFF_STANDARD].key;
+}
+
 export function getDifficultyLabel(diff) {
   return DIFF_CONFIG[diff]?.label || DIFF_CONFIG[DIFF_STANDARD].label;
+}
+
+export function computeNeonSliceRank(rawScore) {
+  const s = Number.isFinite(rawScore) ? rawScore : 0;
+  if (s >= 80) return "S";
+  if (s >= 45) return "A";
+  if (s >= 20) return "B";
+  return "C";
 }
 
 /**
@@ -197,13 +226,17 @@ export class NeonSliceEngine {
     return DIFF_CONFIG[this.difficulty];
   }
 
-  reset(difficulty = this.difficulty) {
+  reset(difficulty = this.difficulty, seed = null) {
     if (DIFF_CONFIG[difficulty]) {
       this.difficulty = difficulty;
+    }
+    if (Number.isFinite(seed)) {
+      this.setSeed(seed);
     }
     const cfg = this.config;
     this.state = STATE_PLAYING;
     this.score = 0;
+    this.rawScore = 0;
     this.lives = cfg.maxLives;
     this.maxLives = cfg.maxLives;
     this.slicedTotal = 0;
@@ -229,9 +262,13 @@ export class NeonSliceEngine {
     this.eventCount = 0;
   }
 
-  setDifficulty(diff) {
+  setDifficulty(diff, seed = null) {
     if (!DIFF_CONFIG[diff]) return;
-    this.reset(diff);
+    this.reset(diff, seed);
+  }
+
+  getRank() {
+    return computeNeonSliceRank(this.rawScore);
   }
 
   pause() {
@@ -486,6 +523,7 @@ export class NeonSliceEngine {
     const pts = cfg.scoreMult;
 
     this.slicedTotal++;
+    this.rawScore += 1;
     this._addScore(pts);
     this._spawnHalves(cx, cy, this.orbVx[idx], this.orbVy[idx], this.orbR[idx], style, sliceAngle);
     this._spawnParticles(cx, cy, 10, style, 1.0, comfort);
@@ -507,6 +545,7 @@ export class NeonSliceEngine {
   _flushCombo(comfort) {
     if (this.comboCount >= 3) {
       const bonus = this.comboCount * this.config.scoreMult;
+      this.rawScore += this.comboCount;
       this._addScore(bonus);
       this.hitstop = Math.max(this.hitstop, HITSTOP_COMBO);
       this.flashTimer = 0.16;
