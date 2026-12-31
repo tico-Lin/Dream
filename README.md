@@ -1,13 +1,13 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.81.0`** ｜ **43 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.82.0`** ｜ **43 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
 ## 核心特色
 
 - **零依賴純 ESM 引擎**：全專案零 runtime 套件依賴，原生 Canvas 2D + Web Audio API 合成音訊（`src/core/audio-engine.js`）與零 GC 粒子／震動反饋（`src/core/feel-kit.js`）。
-- **卡帶式隔離與按需快取**：每款遊戲獨立封裝於 `src/games/<id>/`（`engine.js` 無頭邏輯 + `index.js` 畫面與操控），`sw.js` 僅預快取 11 檔核心大廳骨架，其餘 42 款卡帶於首次遊玩時按需 Runtime Cache，兼顧弱網安裝可靠性與離線續玩。
+- **卡帶式隔離與按需快取**：每款遊戲獨立封裝於 `src/games/<id>/`（`engine.js` 無頭邏輯 + `index.js` 畫面與操控），`sw.js` 僅預快取 11 檔核心大廳骨架，全館 43 款可玩卡帶於首次遊玩時按需 Runtime Cache，兼顧弱網安裝可靠性與離線續玩。
 - **王牌節奏體驗與藍牙延遲校準**：《節拍重擊 BEAT DROP》涵蓋 6 首 92–148 BPM 跨風格原創合成曲目與 1K／3K／5K 多軌譜面，並內建免外部計時器的 ±5ms 微調與 4 拍點測延遲校準（`-150ms ~ +150ms`），自動寫入 `DRM2-` 跨裝置存檔。
 - **每日挑戰與全館 1–3 星進度**：純前端日期種子（FNV-1a）每日鎖定 1 款挑戰卡帶並以 O(1) 結構追蹤連勝天數（防夏令時間／閏年／跨年與時鐘回撥異常），同時零新增欄位派生計算每款卡帶 1–3 星與全館星數進度條，完整相容 `DRM2-` 跨裝置存檔碼與智慧合併。
 - **護眼無障礙與客觀難度分級**：支援全域與局內 `comfortMode`（低閃爍柔化配色、降粒子、柔化音訊）、色盲幾何雙編碼、WCAG 44px 以上觸控熱區，並以「輕鬆／標準／挑戰」或「1 軌／3 軌／5 軌」等客觀節奏與操控維度區分。
@@ -23,10 +23,10 @@ Dream/
 │   ├── hub/app.js              # 大廳控制器、每日挑戰橫幅、離線提示與存檔碼介面
 │   ├── core/                   # 共用底座（audio-engine / feel-kit / storage / input-router）
 │   └── games/
-│       ├── registry.js         # 42 款可玩卡帶 + 1 款封存舊作單一真相清單
+│       ├── registry.js         # 43 款可玩卡帶 + 1 款封存舊作單一真相清單
 │       └── <id>/               # 獨立卡帶（engine.js + index.js）
 ├── scripts/
-│   ├── verify-all-cartridges.mjs # 全館 42 卡帶統一合約驗證（npm run verify:all）
+│   ├── verify-all-cartridges.mjs # 全館 43 卡帶統一合約驗證（npm run verify:all）
 │   ├── verify-dream2.mjs       # 核心底座與前代回歸測試套件（npm run verify）
 │   └── build-dist.mjs          # 靜態建置同步工具（npm run build:web）
 ├── legacy/heresy-132/          # 原版封存區（唯讀不動）
@@ -39,7 +39,7 @@ Dream/
 # 本地預覽 Web / PWA
 npm run dev:web
 
-# 執行全館 42 卡帶統一合約驗證（推薦）
+# 執行全館 43 卡帶統一合約驗證（推薦）
 npm run verify:all
 
 # 執行既有核心與底座 147 項回歸測試
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.82.0**：全館 43/43 DOM 彈窗無障礙、純圖示按鈕 `aria-label` 與卸載 DOM 清理契約清零 — 針對具 DOM 彈窗的 8 款卡帶（`neon-bastion`、`neon-billiards`、`neon-chop`、`neon-maze`、`neon-slice`、`neon-whack`、`prism-sort`、`prism-sudoku`）共 10 處彈窗補齊 `role="dialog"`、`aria-modal="true"`、`aria-labelledby`/`aria-label` 與主操作鈕 `.focus()`（零 CSS 改動），同步補齊 4 處純圖示鈕（`⏸`/`↩`/`↻`）`aria-label` 與 4 款卡帶（`neon-orbit`、`neon-tris`、`prism-lights`、`prism-slide`）卸載 `container.innerHTML = ""` 防殘留，並於 `verify-all-cartridges.mjs` 新增 Test 16 全館靜態＋執行期守門。
 - **v2.81.0**：主軸 E 第二波（第 43 款精品卡帶・補齊節奏音樂象限）— 上架單指極座標圓環 BPM 節奏卡帶《光環節拍 PULSE RING》（`src/games/pulse-ring/`），與《節拍重擊》垂直下落譜面完全差異化；內建輕鬆 96／標準 120／挑戰 144 BPM 三檔客觀節奏、零 GC `TypedArray` 譜面與快取漸層、圓環／菱形雙編碼節點、全域 `audioOffsetMs` 延遲補償、Web Audio 現場律動與 `DRM2-` 分級存檔（維持 `sw.js` 11 檔核心預快取＋按需快取），並新增 `verify-all-cartridges.mjs` Test 15。
 - **v2.80.0**：主軸 E 第一波（全館首款同機雙人對弈）— 《星弈翻盤 PRISM REVERSI》複用 HUD 模式鈕擴充為「輕鬆／標準／挑戰／雙人」四檔循環，零新增按鈕與零 CSS 改動即支援同機雙人輪流對弈（青方 ○ 與紅方 ◆ 雙編碼獨立合法落點預覽與高低音階回饋）、雙人局自動跳過單人 `DRM2-` 寫分防污染，同步補齊結算彈窗 `role="dialog"`/`aria-modal` 無障礙屬性，並新增 `verify-all-cartridges.mjs` Test 14。
 - **v2.79.0**：主軸 D 第七波 — 全館 42/42 卡帶共用按鈕、HUD 與結算面板樣式契約清零：單檔補齊 `styles/hub.css` 缺失之 `.primary-btn`／`.ghost-btn`／`.bd-btn-*`／`.bd-hud-*`／`.bd-result-*`／`.bd-modal*` 樣式與 `body.comfort` 降動效規則（一次修復 30/42 款卡帶裸按鈕與 55 處觸控熱區，並將 `.bd-lane-btn` 升至 `44px`），零更動卡帶 JS；新增 `verify-all-cartridges.mjs` Test 13 守門全館按鈕樣式覆蓋、44px 熱區與全域監聽零洩漏。
