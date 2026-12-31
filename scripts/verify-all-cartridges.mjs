@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 43-Cartridge Contract Verifier (v2.81.0 / Phase E Wave 2)
+ * Dream 2.0 — Unified Whole-Hub 43-Cartridge Contract Verifier (v2.82.0 / Whole-Hub A11y & Teardown)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -100,7 +100,7 @@ const legacy = GAME_REGISTRY.filter((g) => g.status === "legacy");
 
 // 1. Registry SSOT, unique IDs, case-sensitive disk existence & zero orphan dirs
 test("1. Registry SSOT, unique IDs, required metadata & zero orphan cartridge directories", () => {
-  assert.ok(playable.length >= 42, `Expected >= 42 playable cartridges, got ${playable.length}`);
+  assert.ok(playable.length >= 43, `Expected >= 43 playable cartridges, got ${playable.length}`);
   assert.equal(legacy.length, 1, `Expected 1 legacy cartridge, got ${legacy.length}`);
 
   const ids = new Set();
@@ -213,7 +213,7 @@ test("4. Version sync, slim sw.js (11 core entries) & README.md size guardrail (
 });
 
 // 5. Hard assertion: zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 42 cartridges
-test("5. Zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 42 cartridges", () => {
+test("5. Zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 43 cartridges", () => {
   function stripComments(src) {
     return src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
   }
@@ -596,7 +596,7 @@ test("9. Phase D Wave 2: PRISM BREAKER 3-tier difficulty, kinetic feel/audio & D
 });
 
 // ─── Test 10: Phase D Wave 3 — 42/42 FeelKit Trauma <= 1.0, Comfort Pass-Through & Zero Step-Freeze ───
-test("Phase D Wave 3: 42/42 FeelKit addShake <= 1.0, comfortMode pass-through & zero feel.step() freeze", () => {
+test("10. Phase D Wave 3: 43/43 FeelKit addShake <= 1.0, comfortMode pass-through & zero feel.step() freeze", () => {
   function splitTopLevelArgs(raw) {
     const args = [];
     let depth = 0;
@@ -829,7 +829,7 @@ test("12. Phase D Wave 6: SKY GLIDE 3-tier difficulty, zero-GC switch, DRM2- rou
 });
 
 // ─── Test 13: Phase D Wave 7 — 42/42 Cartridge Button CSS Parity, >=44px Touch Targets, Comfort CSS & Zero Listener Leaks ───
-test("13. Phase D Wave 7: 42/42 button CSS coverage, >=44px touch targets, comfortMode CSS & zero global listener leaks", () => {
+test("13. Phase D Wave 7: 43/43 button CSS coverage, >=44px touch targets, comfortMode CSS & zero global listener leaks", () => {
   const hubCssRaw = fs.readFileSync("styles/hub.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const selectorBlocks = hubCssRaw.replace(/\{[^}]*\}/g, "\n");
   const hubClasses = new Set(
@@ -1104,6 +1104,59 @@ test("15. Phase E Wave 2: Cartridge #43 PULSE RING radial-orbit BPM rhythm, zero
   assert.ok(uiSrc.includes("audioOffsetMs"), "pulse-ring/index.js must honor global audioOffsetMs");
   assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "pulse-ring/index.js must have zero timer leaks");
   assert.ok(!/\bplayTone\b|\bplayNote\b/.test(uiSrc), "pulse-ring/index.js must only call real AudioEngine methods");
+});
+
+
+// ─── Test 16: Whole-Hub 43/43 DOM Modal Dialog A11y, Icon-Button aria-label, DOM Teardown Hygiene & DRM2- Compatibility ───
+test("16. Whole-hub 43/43 DOM modal dialog ARIA, icon-button aria-label, DOM teardown hygiene & DRM2- compatibility", () => {
+  const modalViolations = [];
+  const iconBtnViolations = [];
+  const teardownViolations = [];
+
+  const DOM_MODAL_RE = /\b(?:pauseOverlay|clearOverlay)\b|className\s*=\s*["']bd-overlay["']|class=["'][^"']*bd-modal|const\s+overlay\s*=\s*document\.createElement/;
+
+  for (const g of playable) {
+    const src = fs.readFileSync(path.join("src/games", g.id, "index.js"), "utf8");
+
+    // 1) Any cartridge rendering a DOM modal/overlay must expose role="dialog" and aria-modal="true"
+    if (DOM_MODAL_RE.test(src)) {
+      const hasRole = /role\s*=\s*["']dialog["']|setAttribute\(\s*["']role["']\s*,\s*["']dialog["']/.test(src);
+      const hasModal = /aria-modal\s*=\s*["']true["']|setAttribute\(\s*["']aria-modal["']\s*,\s*["']true["']/.test(src);
+      if (!hasRole || !hasModal) {
+        modalViolations.push(`${g.id}: missing ${!hasRole ? 'role="dialog"' : ""} ${!hasModal ? 'aria-modal="true"' : ""}`.trim());
+      }
+    }
+
+    // 2) Every icon-only <button>...</button> (no CJK/Latin/digit text) must have a non-empty aria-label
+    for (const bm of src.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+      const attrs = bm[1];
+      const body = bm[2].replace(/<[^>]+>/g, "").replace(/\$\{[^}]*\}/g, "VAR").trim();
+      if (!/[A-Za-z0-9\u4e00-\u9fff]/.test(body)) {
+        if (!/\baria-label\s*=\s*["'][^"']+["']/.test(attrs)) {
+          const line = src.slice(0, bm.index).split("\n").length;
+          iconBtnViolations.push(`${g.id}:L${line} icon-only button (${body}) missing aria-label`);
+        }
+      }
+    }
+
+    // 3) Teardown block near end of mount function must clear container DOM
+    const tail = src.slice(Math.floor(src.length * 0.7));
+    if (!/innerHTML\s*=\s*["']["']|replaceChildren\s*\(\s*\)|\.remove\s*\(\s*\)/.test(tail)) {
+      teardownViolations.push(`${g.id}: destroy/unmount missing container DOM cleanup`);
+    }
+  }
+
+  assert.deepEqual(modalViolations, [], `DOM modal dialog ARIA violations:\n${modalViolations.join("\n")}`);
+  assert.deepEqual(iconBtnViolations, [], `Icon-only button aria-label violations:\n${iconBtnViolations.join("\n")}`);
+  assert.deepEqual(teardownViolations, [], `Teardown DOM cleanup violations:\n${teardownViolations.join("\n")}`);
+
+  // 4) DRM2- comfortMode roundtrip & legacy minimal save code compatibility
+  saveState({ version: 2, settings: { comfortMode: true }, records: {}, favorites: [] });
+  recordGameResult("neon-whack", { score: 1800, combo: 9, rank: "A" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.settings.comfortMode, true);
+  assert.equal(rt.state.records["neon-whack"].bestScore, 1800);
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
