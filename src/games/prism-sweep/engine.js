@@ -10,6 +10,39 @@ export const DEFAULT_COLS = 7;
 export const DEFAULT_ROWS = 9;
 export const DEFAULT_MINES = 10;
 
+export const PRISM_SWEEP_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    cols: 6,
+    rows: 8,
+    mineCount: 6,
+    scoreMult: 0.85,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    cols: DEFAULT_COLS,
+    rows: DEFAULT_ROWS,
+    mineCount: DEFAULT_MINES,
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    cols: DEFAULT_COLS,
+    rows: DEFAULT_ROWS,
+    mineCount: 15,
+    scoreMult: 1.35,
+  }),
+});
+
+export function normalizeDifficulty(difficulty) {
+  return Object.prototype.hasOwnProperty.call(PRISM_SWEEP_MODES, difficulty)
+    ? difficulty
+    : "standard";
+}
+
 export const STATE_HIDDEN = 0;
 export const STATE_REVEALED = 1;
 export const STATE_FLAGGED = 2;
@@ -44,33 +77,39 @@ export function makeMulberry32(seed) {
 
 export class PrismSweepEngine {
   constructor({
-    cols = DEFAULT_COLS,
-    rows = DEFAULT_ROWS,
-    mineCount = DEFAULT_MINES,
+    cols,
+    rows,
+    mineCount,
+    difficulty = "standard",
     rng = Math.random,
   } = {}) {
-    this.cols = Math.max(3, cols | 0);
-    this.rows = Math.max(3, rows | 0);
+    this.difficulty = normalizeDifficulty(difficulty);
+    const mode = PRISM_SWEEP_MODES[this.difficulty];
+    this.scoreMult = mode.scoreMult;
+    this.cols = Math.max(3, (cols !== undefined ? cols : mode.cols) | 0);
+    this.rows = Math.max(3, (rows !== undefined ? rows : mode.rows) | 0);
     this.cellCount = this.cols * this.rows;
     const maxAllowedMines = Math.max(1, this.cellCount - 1);
-    this.mineCount = Math.min(Math.max(1, mineCount | 0), maxAllowedMines);
+    const targetMines = mineCount !== undefined ? mineCount : mode.mineCount;
+    this.mineCount = Math.min(Math.max(1, targetMines | 0), maxAllowedMines);
     this.rng = typeof rng === "function" ? rng : Math.random;
 
-    // Preallocated zero-GC TypedArrays
-    this.mines = new Uint8Array(this.cellCount);
-    this.counts = new Uint8Array(this.cellCount);
-    this.state = new Uint8Array(this.cellCount);
-    this.revealDist = new Uint8Array(this.cellCount);
-    this.revealDelay = new Float32Array(this.cellCount);
+    // Preallocated zero-GC TypedArrays sized to max tier capacity (zero alloc on tier switch)
+    this.capacity = Math.max(DEFAULT_COLS * DEFAULT_ROWS, this.cellCount);
+    this.mines = new Uint8Array(this.capacity);
+    this.counts = new Uint8Array(this.capacity);
+    this.state = new Uint8Array(this.capacity);
+    this.revealDist = new Uint8Array(this.capacity);
+    this.revealDelay = new Float32Array(this.capacity);
 
     // Preallocated BFS & shuffle scratch buffers
-    this.bfsQueue = new Int16Array(this.cellCount);
-    this.bfsStamp = new Uint16Array(this.cellCount);
+    this.bfsQueue = new Int16Array(this.capacity);
+    this.bfsStamp = new Uint16Array(this.capacity);
     this._stampId = 0;
-    this.shuffleBuf = new Int16Array(this.cellCount);
+    this.shuffleBuf = new Int16Array(this.capacity);
 
     // Per-action event outputs (zero allocation)
-    this.lastRevealed = new Int16Array(this.cellCount);
+    this.lastRevealed = new Int16Array(this.capacity);
     this.lastRevealedCount = 0;
     this.lastMaxDist = 0;
     this.hintCells = new Int16Array(8);
@@ -95,8 +134,17 @@ export class PrismSweepEngine {
    * Reset current board. When keepStreak is true, preserves cumulative score & streak
    * for endless board-clear progression ("下一局").
    */
-  reset({ keepStreak = false, rng = null } = {}) {
+  reset({ keepStreak = false, rng = null, difficulty = null } = {}) {
     if (typeof rng === "function") this.rng = rng;
+    if (difficulty !== null && difficulty !== undefined) {
+      this.difficulty = normalizeDifficulty(difficulty);
+      const mode = PRISM_SWEEP_MODES[this.difficulty];
+      this.cols = mode.cols;
+      this.rows = mode.rows;
+      this.cellCount = this.cols * this.rows;
+      this.mineCount = Math.min(mode.mineCount, Math.max(1, this.cellCount - 1));
+      this.scoreMult = mode.scoreMult;
+    }
     this.mines.fill(0);
     this.counts.fill(0);
     this.state.fill(STATE_HIDDEN);
@@ -264,7 +312,7 @@ export class PrismSweepEngine {
         }
       }
       // Clear bonus + streak bonus
-      this.score += 500 + this.streak * 200;
+      this.score += Math.round((500 + this.streak * 200) * this.scoreMult);
       this.eventFlags |= EVT_WIN;
       return true;
     }
@@ -347,7 +395,7 @@ export class PrismSweepEngine {
 
     const opened = this._floodRevealFrom(idx);
     if (opened > 0) {
-      this.score += opened * 20;
+      this.score += Math.round(opened * 20 * this.scoreMult);
       this.eventFlags |= EVT_REVEAL;
       this._checkWin();
     }
@@ -418,7 +466,7 @@ export class PrismSweepEngine {
     }
 
     if (totalOpened > 0) {
-      this.score += totalOpened * 20;
+      this.score += Math.round(totalOpened * 20 * this.scoreMult);
       this.eventFlags |= EVT_REVEAL | EVT_CHORD;
       this._checkWin();
     }
