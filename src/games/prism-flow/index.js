@@ -320,16 +320,16 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
         }
       } else if (t === EVT_CUT) {
         if (audio) audio.playUiClick(0.75);
-        feel.addShake(2.2, comfort);
+        feel.addShake(0.16, comfort);
       } else if (t === EVT_CONNECT) {
         if (audio) {
           const shift = (a % 3) * 2;
           audio.playChord(0, CHORD_CONNECT.map((m) => m + shift), 0.24, 0.16, false);
         }
-        feel.addShake(3.0, comfort);
+        feel.addShake(0.24, comfort);
       } else if (t === EVT_CLEAR) {
         if (audio) audio.playChord(0, CHORD_CLEAR, 0.48, 0.22, true);
-        feel.addShake(5.5, comfort);
+        feel.addShake(0.44, comfort);
         saveProgress();
         showClearOverlay();
       } else if (t === EVT_NEW_RECORD) {
