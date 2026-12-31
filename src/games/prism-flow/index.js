@@ -427,6 +427,10 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
   function handleKeyDown(e) {
     if (destroyed) return;
     const key = e.key;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+      if (key !== "Escape") return;
+    }
 
     if (key === "Escape") {
       e.preventDefault();
@@ -715,7 +719,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
   function frame(nowMs) {
     if (destroyed) return;
-    const dt = lastFrameMs ? (nowMs - lastFrameMs) / 1000 : 0.016;
+    const dt = lastFrameMs ? Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000)) : 0.016;
     lastFrameMs = nowMs;
 
     const comfort = isComfort();

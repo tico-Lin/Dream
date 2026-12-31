@@ -47,6 +47,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   canvas.style.height = "100%";
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹一桿清台遊戲畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
@@ -361,6 +362,10 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   }
 
   function onKeyDown(e) {
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+      if (e.code !== "Escape") return;
+    }
     if (e.code === "KeyR") {
       restartGame();
       return;
