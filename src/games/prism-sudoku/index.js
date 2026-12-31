@@ -136,11 +136,14 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
 
   // Stage Clear overlay
   const clearOverlay = document.createElement("div");
+  clearOverlay.setAttribute("role", "dialog");
+  clearOverlay.setAttribute("aria-modal", "true");
+  clearOverlay.setAttribute("aria-labelledby", "psudClearTitle");
   clearOverlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.74);backdrop-filter:blur(4px);padding:20px;";
   clearOverlay.innerHTML = `
     <div style="background:rgba(15,23,42,0.95);border:1px solid rgba(0,245,212,0.38);border-radius:18px;padding:22px 24px;max-width:296px;width:100%;text-align:center;color:#f8fafc;">
-      <div style="font-size:22px;font-weight:800;margin-bottom:8px;color:#00f5d4;">關卡完成</div>
+      <div id="psudClearTitle" style="font-size:22px;font-weight:800;margin-bottom:8px;color:#00f5d4;">關卡完成</div>
       <div id="psClearBody" style="font-size:14px;opacity:0.86;margin-bottom:18px;line-height:1.5;"></div>
       <button type="button" data-ui-control="1" id="psNextBtn" class="primary-btn" style="min-height:46px;width:100%;font-size:15px;">下一關</button>
     </div>
@@ -310,6 +313,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
         const bonusNote = engine.mistakes === 0 ? "・零失誤獎勵 +60" : "";
         clearBody.textContent = `第 ${engine.stage} 關完成（${engine.moves} 步${bonusNote}）・總分 ${engine.score}`;
         clearOverlay.style.display = "flex";
+        nextBtn?.focus?.();
       }
     }
     syncHud();
