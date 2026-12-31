@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.83.0 / Phase E Wave 3 — PRISM BOXES)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.85.0 / Phase D — NEON TRIS 3-Tier Difficulty + dailySeed Pioneer)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1320,6 +1320,113 @@ test("18. Whole-hub 44/44 comfortMode canvas filter, keydown focus guard, canvas
   const expectedStars = playable.length * 3;
   assert.ok(html.includes(`★ 0/${expectedStars}`), `index.html dailyMeta must show ★ 0/${expectedStars}`);
   assert.ok(html.includes(`搜尋 ${playable.length} 款遊戲`), `index.html search placeholder must show 搜尋 ${playable.length} 款遊戲`);
+});
+
+
+// ─── Test 19: Phase D — NEON TRIS 3-Tier Difficulty, dailySeed Determinism, DRM2- Rank/Track Parity & Keydown Guard ───
+const neonTrisMod = await import("../src/games/neon-tris/engine.js");
+test("19. Phase D: NEON TRIS 3-tier difficulty, dailySeed determinism, zero-GC switch, DRM2- tracks & keydown guard", () => {
+  const {
+    NeonTrisEngine,
+    NEON_TRIS_MODES,
+    NEON_TRIS_MODE_ORDER,
+    BOARD_Y,
+    TOUCH_Y,
+    TOUCH_H,
+    STATUS_READY,
+    LOCK_DELAY,
+    normalizeNeonTrisMode,
+  } = neonTrisMod;
+
+  assert.ok(BOARD_Y >= 166, "NEON TRIS BOARD_Y must remain >= 166 safe zone");
+  assert.ok(TOUCH_Y + TOUCH_H <= 640, "NEON TRIS bottom touch strip must stay inside 360x640");
+  assert.deepEqual([...NEON_TRIS_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(NEON_TRIS_MODES.easy.label, "輕鬆");
+  assert.equal(NEON_TRIS_MODES.standard.label, "標準");
+  assert.equal(NEON_TRIS_MODES.challenge.label, "挑戰");
+  assert.equal(normalizeNeonTrisMode("__proto__"), "standard");
+  assert.equal(normalizeNeonTrisMode(null), "standard");
+
+  // Standard preserves baseline; monotonic gravity, lockDelay & scoreMult
+  const { easy, standard, challenge } = NEON_TRIS_MODES;
+  assert.equal(standard.gravityStart, 0.78);
+  assert.equal(standard.gravityMin, 0.1);
+  assert.equal(standard.lockDelay, LOCK_DELAY);
+  assert.equal(standard.scoreMult, 1.0);
+  assert.ok(easy.gravityStart > standard.gravityStart && standard.gravityStart > challenge.gravityStart);
+  assert.ok(easy.gravityMin > standard.gravityMin && standard.gravityMin > challenge.gravityMin);
+  assert.ok(easy.lockDelay > standard.lockDelay && standard.lockDelay > challenge.lockDelay);
+  assert.ok(easy.scoreMult < standard.scoreMult && standard.scoreMult < challenge.scoreMult);
+
+  // Zero-GC TypedArray reuse across mode switches
+  const eng = new NeonTrisEngine({ seed: 0x20261231, mode: "standard" });
+  const boardRef = eng.board;
+  const bagRef = eng.bag;
+  const clearRef = eng.clearRows;
+  for (const m of ["easy", "challenge", "standard"]) {
+    eng.setMode(m, 0x20261231);
+    assert.equal(eng.mode, m);
+    assert.equal(eng.board, boardRef, "setMode must reuse board TypedArray (zero GC)");
+    assert.equal(eng.bag, bagRef, "setMode must reuse bag TypedArray (zero GC)");
+    assert.equal(eng.clearRows, clearRef, "setMode must reuse clearRows TypedArray (zero GC)");
+    assert.equal(eng.status, STATUS_READY);
+    assert.equal(eng.getGravityInterval(), NEON_TRIS_MODES[m].gravityStart);
+    assert.equal(eng.getLockDelay(), NEON_TRIS_MODES[m].lockDelay);
+    assert.ok(["S", "A", "B", "C"].includes(eng.getRank()), "getRank() must align with storage.js S/A/B/C (no D)");
+  }
+
+  // dailySeed determinism: identical 14-piece dual 7-Bag sequence for same seed
+  const a = new NeonTrisEngine({ seed: 0x20261231, mode: "standard" });
+  const b = new NeonTrisEngine({ seed: 0x20261231, mode: "standard" });
+  const seqA = [];
+  const seqB = [];
+  for (let i = 0; i < 14; i++) {
+    seqA.push(a.curType);
+    seqB.push(b.curType);
+    a.board.fill(0);
+    b.board.fill(0);
+    a._updateGhost();
+    b._updateGhost();
+    a.hardDrop();
+    b.hardDrop();
+  }
+  assert.deepEqual(seqA, seqB, "Identical dailySeed must produce identical 14-piece dual 7-Bag sequence");
+  assert.deepEqual([...seqA.slice(0, 7)].sort((x, y) => x - y), [1, 2, 3, 4, 5, 6, 7], "First 7-Bag must be a valid permutation of 1..7");
+  assert.deepEqual([...seqA.slice(7, 14)].sort((x, y) => x - y), [1, 2, 3, 4, 5, 6, 7], "Second 7-Bag must be a valid permutation of 1..7");
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("neon-tris", { score: 2200, combo: 2, rank: "B", trackId: "easy" });
+  recordGameResult("neon-tris", { score: 5400, combo: 4, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["neon-tris"].tracks.easy.bestScore, 2200);
+  assert.equal(rt.state.records["neon-tris"].tracks.challenge.bestScore, 5400);
+  assert.equal(rt.state.records["neon-tris"].bestScore, 5400);
+
+  // Static audit on neon-tris/index.js: dailySeed, .pb-mode-bar, trackId, canvas aria-label, zero-GC & exact onKeyDown focus guard
+  const uiSrc = fs.readFileSync("src/games/neon-tris/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "neon-tris/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "neon-tris/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes("trackId: engine.mode"), "neon-tris/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "neon-tris/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes("COMFORT_GHOST_DASH"), "neon-tris/index.js must freeze COMFORT_GHOST_DASH (zero GC)");
+  assert.ok(!/ctx\.setLineDash\(\s*\[/.test(uiSrc), "neon-tris/index.js must not allocate setLineDash array per frame");
+  assert.ok(!/feel\.render\(\s*ctx\s*,/.test(uiSrc), "neon-tris/index.js must call feel.render(ctx) without dead 2nd arg");
+
+  // Precise onKeyDown body inspection (closes Test 18 whole-file false negative)
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onKeyUp(e)");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "neon-tris/index.js must define onKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "neon-tris onKeyDown must ignore modifier shortcuts");
+  assert.ok(
+    kdBody.includes('el.tagName === "INPUT"') && kdBody.includes('el.tagName === "BUTTON"'),
+    "neon-tris onKeyDown must guard interactive target/activeElement before preventDefault()"
+  );
+  assert.ok(uiSrc.includes("againBtn?.focus?.({ preventScroll: true })"), "neon-tris game-over modal must focus primary button");
+  assert.ok(uiSrc.includes("resumeBtn?.focus?.({ preventScroll: true })"), "neon-tris pause modal must focus resume button");
+  assert.ok(uiSrc.includes('modeBar.removeEventListener("click", onModeClick)'), "neon-tris unmount must detach modeBar listener");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
