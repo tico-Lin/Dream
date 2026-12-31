@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.89.0 / Phase D — ORBIT MERGE 3-Tier + dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.90.0 / Phase D — NEON BASTION dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1988,6 +1988,159 @@ test("23. Phase D: ORBIT MERGE 3-tier difficulty, dailySeed determinism, zero-GC
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "orbit-merge destroy() must detach modeBar listener");
   assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "orbit-merge destroy() must detach visibilitychange");
   assert.ok(destroyBody.includes("bgGrad = null"), "orbit-merge destroy() must clear bgGrad");
+});
+
+
+// 24. NEON BASTION dailySeed determinism, 3-tier zero-GC pools, anti-inflation rawScore, DRM2- trackId & A11y/teardown contract (v2.90.0)
+const bastionMod = await import("../src/games/neon-bastion/engine.js");
+test("24. NEON BASTION dailySeed, 3-tier zero-GC, anti-inflation rawScore, DRM2- trackId & A11y contract", () => {
+  const {
+    WORLD_W,
+    WORLD_H,
+    SAFE_TOP_Y,
+    DOME_Y,
+    BASTION_MODE_ORDER,
+    BASTION_MODES,
+    normalizeBastionMode,
+    computeBastionRank,
+    EVT_GAME_OVER,
+    NeonBastionEngine,
+  } = bastionMod;
+
+  assert.equal(WORLD_W, 360);
+  assert.equal(WORLD_H, 640);
+  assert.ok(SAFE_TOP_Y >= 166);
+  assert.deepEqual([...BASTION_MODE_ORDER], ["relaxed", "standard", "challenge"]);
+  assert.equal(BASTION_MODES.relaxed.domes, 5);
+  assert.equal(BASTION_MODES.standard.domes, 4);
+  assert.equal(BASTION_MODES.challenge.domes, 3);
+  assert.equal(normalizeBastionMode("__proto__"), "standard");
+  assert.equal(normalizeBastionMode(null), "standard");
+
+  // Zero-GC TypedArray SoA pool reuse across mode switches
+  const eng = new NeonBastionEngine("standard", 0x20261231);
+  const refs = [
+    eng.enemyActive, eng.enemyKind, eng.enemyX, eng.enemyY,
+    eng.intActive, eng.intX, eng.intY,
+    eng.blastActive, eng.blastR, eng.domeAlive, eng.evtType,
+  ];
+  for (const m of ["relaxed", "challenge", "standard"]) {
+    eng.reset(m, 0x20261231);
+    assert.equal(eng.modeId, m);
+    assert.equal(eng.getAliveDomeCount(), BASTION_MODES[m].domes);
+    assert.equal(eng.enemyActive, refs[0], "reset must reuse enemyActive TypedArray (zero GC)");
+    assert.equal(eng.enemyKind, refs[1], "reset must reuse enemyKind TypedArray (zero GC)");
+    assert.equal(eng.enemyX, refs[2], "reset must reuse enemyX TypedArray (zero GC)");
+    assert.equal(eng.enemyY, refs[3], "reset must reuse enemyY TypedArray (zero GC)");
+    assert.equal(eng.intActive, refs[4], "reset must reuse intActive TypedArray (zero GC)");
+    assert.equal(eng.intX, refs[5], "reset must reuse intX TypedArray (zero GC)");
+    assert.equal(eng.intY, refs[6], "reset must reuse intY TypedArray (zero GC)");
+    assert.equal(eng.blastActive, refs[7], "reset must reuse blastActive TypedArray (zero GC)");
+    assert.equal(eng.blastR, refs[8], "reset must reuse blastR TypedArray (zero GC)");
+    assert.equal(eng.domeAlive, refs[9], "reset must reuse domeAlive TypedArray (zero GC)");
+    assert.equal(eng.evtType, refs[10], "reset must reuse evtType TypedArray (zero GC)");
+  }
+
+  // dailySeed determinism: identical seed -> identical enemy spawns & kinematics
+  const a = new NeonBastionEngine("standard", 0x20261231);
+  const b = new NeonBastionEngine("standard", 0x20261231);
+  const c = new NeonBastionEngine("standard", 0x98765432);
+  a.start(); b.start(); c.start();
+  for (let i = 0; i < 180; i++) {
+    a.step(1 / 60);
+    b.step(1 / 60);
+    c.step(1 / 60);
+  }
+  assert.deepEqual(Array.from(a.enemyActive), Array.from(b.enemyActive), "Same seed must match enemyActive");
+  assert.deepEqual(Array.from(a.enemyX), Array.from(b.enemyX), "Same seed must match enemyX");
+  assert.deepEqual(Array.from(a.enemyY), Array.from(b.enemyY), "Same seed must match enemyY");
+  assert.deepEqual(Array.from(a.enemyKind), Array.from(b.enemyKind), "Same seed must match enemyKind");
+  assert.ok(
+    Array.from(a.enemyX).some((v, i) => Math.abs(v - c.enemyX[i]) > 1e-3),
+    "Distinct seeds must produce distinct enemy trajectories"
+  );
+
+  // Pause invariant & dome-zero gameover
+  assert.equal(a.pause(), true);
+  assert.equal(a.pause(), false);
+  const snapX = Array.from(a.enemyX);
+  const snapE = a.energy;
+  for (let i = 0; i < 60; i++) a.step(1 / 60);
+  assert.deepEqual(Array.from(a.enemyX), snapX, "Paused engine must freeze enemy positions");
+  assert.equal(a.energy, snapE, "Paused engine must freeze energy");
+  assert.equal(a.resume(), true);
+
+  // Anti-inflation rawScore ranking & gameover event
+  const ch = new NeonBastionEngine("challenge", 26502);
+  ch.start();
+  ch.waveRemainingToSpawn = 0;
+  ch.enemyActive.fill(0);
+  // Spawn 1 enemy right on blast point to test rawScore vs scoreMult (1.6x)
+  ch._spawnEnemy(180, 320, 0);
+  ch.enemyVx[0] = 0; ch.enemyVy[0] = 0;
+  ch._spawnBlast(180, 320, 0);
+  ch.step(1 / 60);
+  assert.equal(ch.rawScore, 25);
+  assert.equal(ch.score, Math.round(25 * BASTION_MODES.challenge.scoreMult));
+  assert.equal(computeBastionRank(799), "C", "Anti-inflation rank must evaluate rawScore");
+  assert.equal(computeBastionRank(800), "B");
+  assert.equal(computeBastionRank(2000), "A");
+  assert.equal(computeBastionRank(4000), "S");
+  assert.equal(ch.getSummary().trackId, "challenge");
+
+  // Force all 3 domes hit -> gameover
+  ch.blastActive.fill(0);
+  ch.enemyActive.fill(0);
+  ch.consumeEvents();
+  for (let d = 0; d < ch.domeCount; d++) {
+    ch.enemyActive[d] = 1;
+    ch.enemyX[d] = ch.domeX[d];
+    ch.enemyY[d] = DOME_Y - 1;
+    ch.enemyVx[d] = 0;
+    ch.enemyVy[d] = 120;
+  }
+  ch.step(1 / 30);
+  assert.equal(ch.state, "gameover");
+  assert.ok(Array.from(ch.evtType.slice(0, ch.evtCount)).includes(EVT_GAME_OVER));
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("neon-bastion", { score: 950, combo: 3, rank: "B", trackId: "relaxed" });
+  recordGameResult("neon-bastion", { score: 4800, combo: 6, rank: "S", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["neon-bastion"].tracks.relaxed.bestScore, 950);
+  assert.equal(rt.state.records["neon-bastion"].tracks.challenge.bestScore, 4800);
+  assert.equal(rt.state.records["neon-bastion"].bestScore, 4800);
+
+  // Static A11y, dailySeed, trackId, zero-GC dash, no duplicate fanfare & teardown audit
+  const uiSrc = fs.readFileSync("src/games/neon-bastion/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "neon-bastion/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("trackId: summary.trackId"), "neon-bastion/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes("const ENEMY_DASH = [5, 4]"), "neon-bastion/index.js must hoist ENEMY_DASH for zero-GC render");
+  assert.ok(!uiSrc.includes("setLineDash([5, 4])"), "neon-bastion/index.js must not allocate dash array per frame");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "neon-bastion/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "neon-bastion/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes('aria-pressed'), "neon-bastion/index.js must maintain aria-pressed on mode buttons");
+  assert.ok(uiSrc.includes("preventScroll: true"), "neon-bastion/index.js must focus modal primary button with preventScroll");
+  assert.ok(uiSrc.includes("visibilitychange") && uiSrc.includes('"blur"'), "neon-bastion/index.js must auto-pause on visibilitychange and blur");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "neon-bastion/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "neon-bastion/index.js must have zero timer leaks");
+
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onKeyUp(e)");
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "neon-bastion onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "neon-bastion onKeyDown must guard interactive controls");
+
+  const destroyStart = uiSrc.indexOf("destroy() {");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore("), "neon-bastion destroy() must persist pending score");
+  assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradComfort = null"), "neon-bastion destroy() must clear bgGrad & bgGradComfort");
+  assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "neon-bastion destroy() must detach backBtn");
+  assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "neon-bastion destroy() must detach visibilitychange");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
