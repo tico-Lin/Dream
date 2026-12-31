@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.80.0 / Phase E Wave 1)
+ * Dream 2.0 — Unified Whole-Hub 43-Cartridge Contract Verifier (v2.81.0 / Phase E Wave 2)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1011,6 +1011,99 @@ test("14. Phase E Wave 1: PRISM REVERSI Local 2P duel, zero AI auto-move, dialog
   assert.ok(prSrc.includes("if (engine.isTwoPlayer) return;"), "saveFinalScore() must skip recordGameResult in 2P mode");
   assert.ok(prSrc.includes('role="dialog"') && prSrc.includes('aria-modal="true"'), "Game-over modal must expose dialog ARIA");
   assert.ok(!/addEventListener\(\s*["']visibilitychange["']/.test(prSrc), "PRISM REVERSI must keep zero-pressure Test 59 compliance");
+});
+
+
+// ─── Test 15: Phase E Wave 2 — Cartridge #43 PULSE RING Radial-Orbit BPM Rhythm Contract ───
+const pulseRingMod = await import("../src/games/pulse-ring/engine.js");
+test("15. Phase E Wave 2: Cartridge #43 PULSE RING radial-orbit BPM rhythm, zero-GC, offset & DRM2- contract", () => {
+  const {
+    PulseRingEngine,
+    PULSE_RING_MODES,
+    PULSE_RING_MODE_ORDER,
+    RING_CY,
+    RING_R,
+    SAFE_TOP,
+    STATUS_READY,
+    STATUS_PLAYING,
+    STATUS_FINISHED,
+    GRADE_PERFECT,
+    GRADE_GREAT,
+    GRADE_GOOD,
+    clampOffsetMs,
+    normalizePulseRingMode,
+  } = pulseRingMod;
+
+  assert.ok(playable.length >= 43, `Expected >= 43 playable cartridges, got ${playable.length}`);
+  const prEntry = playable.find((g) => g.id === "pulse-ring");
+  assert.ok(prEntry && prEntry.category === "節奏音樂", "pulse-ring must be registered under 節奏音樂");
+
+  // Safe zone & 3 objective BPM tiers
+  assert.ok(RING_CY - RING_R >= SAFE_TOP && SAFE_TOP >= 166, "PULSE RING orbital ring top must stay >= 166px");
+  assert.deepEqual([...PULSE_RING_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(PULSE_RING_MODES.easy.bpm, 96);
+  assert.equal(PULSE_RING_MODES.standard.bpm, 120);
+  assert.equal(PULSE_RING_MODES.challenge.bpm, 144);
+  assert.equal(normalizePulseRingMode("__proto__"), "standard");
+  assert.equal(clampOffsetMs(999), 150);
+  assert.equal(clampOffsetMs(-999), -150);
+  assert.equal(clampOffsetMs(NaN), 0);
+
+  // Zero-GC TypedArray reuse across mode switches
+  const eng = new PulseRingEngine({ mode: "standard", seed: 2026081 });
+  const timeRef = eng.nodeTime;
+  const stateRef = eng.nodeState;
+  for (const m of ["easy", "challenge", "standard"]) {
+    eng.setMode(m, 2026081);
+    assert.equal(eng.nodeTime, timeRef, "setMode must reuse nodeTime TypedArray (zero GC)");
+    assert.equal(eng.nodeState, stateRef, "setMode must reuse nodeState TypedArray (zero GC)");
+    assert.ok(eng.nodeCount >= 32, `${m} chart must contain >= 32 beat nodes`);
+    for (let i = 1; i < eng.nodeCount; i++) {
+      assert.ok(eng.nodeTime[i] > eng.nodeTime[i - 1], `${m} chart times must be strictly monotonic`);
+    }
+  }
+
+  // Symmetric judgment windows + audioOffsetMs compensation + full S-rank playthrough
+  eng.setMode("standard", 2026081);
+  assert.equal(eng.status, STATUS_READY);
+  eng.start();
+  assert.equal(eng.status, STATUS_PLAYING);
+
+  const testOffsetMs = 40;
+  for (let i = 0; i < eng.nodeCount; i++) {
+    eng.elapsedSec = eng.nodeTime[i] + testOffsetMs / 1000;
+    const grade = eng.tap(testOffsetMs);
+    assert.equal(grade, GRADE_PERFECT, `Exact offset-compensated tap on node ${i} must score PERFECT`);
+  }
+  assert.equal(eng.perfectCount, eng.nodeCount);
+  assert.equal(eng.missCount, 0);
+  assert.equal(eng.getAccuracy(), 100);
+  assert.equal(eng.getRank(), "S");
+  assert.ok(eng.score > 0);
+
+  // Advance to finish
+  eng.elapsedSec = eng.durationSec;
+  const endFlags = eng.step(0.016, testOffsetMs);
+  assert.equal(eng.status, STATUS_FINISHED);
+  assert.ok((endFlags & 8) !== 0);
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("pulse-ring", { score: 42000, combo: 44, accuracy: 99, rank: "S", trackId: "standard" });
+  recordGameResult("pulse-ring", { score: 58000, combo: 60, accuracy: 96, rank: "S", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["pulse-ring"].tracks.standard.bestScore, 42000);
+  assert.equal(rt.state.records["pulse-ring"].tracks.challenge.bestScore, 58000);
+  assert.equal(rt.state.records["pulse-ring"].bestScore, 58000);
+
+  // Static A11y, zero-timer, AudioEngine real-method & teardown audit on pulse-ring/index.js
+  const uiSrc = fs.readFileSync("src/games/pulse-ring/index.js", "utf8");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "pulse-ring/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes('role="dialog"') && uiSrc.includes('aria-modal="true"'), "pulse-ring modals must expose dialog ARIA");
+  assert.ok(uiSrc.includes("audioOffsetMs"), "pulse-ring/index.js must honor global audioOffsetMs");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "pulse-ring/index.js must have zero timer leaks");
+  assert.ok(!/\bplayTone\b|\bplayNote\b/.test(uiSrc), "pulse-ring/index.js must only call real AudioEngine methods");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
