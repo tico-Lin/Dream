@@ -479,8 +479,8 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
         const pCol = piecesPal[engine.lastDropType]?.fill || "#38bdf8";
         audio?.playBass?.(0, 48, 0.08, 0.16);
         feel.spawnBurst(ex, ey, pCol, comfort ? 4 : 8);
-        feel.addShake(comfort ? 1.5 : 3.5);
-        feel.vibrate?.(10);
+        feel.addShake(0.18, comfort);
+        feel.vibrate?.(10, comfort);
       } else if (type === EVT_LOCK) {
         audio?.playUiClick?.(300);
       } else if (type === EVT_CLEAR) {
@@ -497,9 +497,9 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
         const burstColor = val >= 4 ? "#fbbf24" : "#38bdf8";
         feel.spawnBurst(ex, ey, burstColor, comfort ? 6 + val * 2 : 12 + val * 4);
         feel.spawnRing(ex, ey, burstColor, comfort ? 28 + val * 6 : 42 + val * 10);
-        feel.addShake(comfort ? 2 : 3 + val * 1.5);
-        if (val >= 3) feel.triggerHitStop(comfort ? 0.02 : 0.045);
-        feel.vibrate?.(val >= 4 ? 26 : 14);
+        feel.addShake(Math.min(0.54, 0.18 + val * 0.09), comfort);
+        if (val >= 3) feel.triggerHitStop(0.045, comfort);
+        feel.vibrate?.(val >= 4 ? 26 : 14, comfort);
 
         const label =
           val >= 4 ? "QUAD +800" : val === 3 ? "TRIPLE" : val === 2 ? "DOUBLE" : "CLEAR";
@@ -516,13 +516,17 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
       } else if (type === EVT_OVER) {
         audio?.playHitFeedback?.("MISS");
         audio?.playChord?.(0, CHORD_OVER, 0.28, 0.16, true);
-        feel.addShake(comfort ? 2.5 : 7);
-        feel.vibrate?.(32);
+        feel.addShake(0.56, comfort);
+        feel.vibrate?.(32, comfort);
         showGameOver();
       }
     }
     engine.clearEvents();
   }
+
+  let cachedBgGrad = null;
+  let cachedBgH = 0;
+  let cachedBgComfort = null;
 
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
@@ -532,11 +536,15 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Full canvas backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, theme.bgTop);
-    bgGrad.addColorStop(1, theme.bgBottom);
-    ctx.fillStyle = bgGrad;
+    // Full canvas backdrop (cached across frames)
+    if (!cachedBgGrad || cachedBgH !== viewH || cachedBgComfort !== comfort) {
+      cachedBgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      cachedBgGrad.addColorStop(0, theme.bgTop);
+      cachedBgGrad.addColorStop(1, theme.bgBottom);
+      cachedBgH = viewH;
+      cachedBgComfort = comfort;
+    }
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
     // Logical 360x640 transform with feel shake
@@ -1114,6 +1122,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
   return function unmountNeonTris() {
     destroyed = true;
     cancelAnimationFrame(rafId);
+    cachedBgGrad = null;
     persistScore();
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);

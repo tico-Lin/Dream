@@ -462,7 +462,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
         feel.spawnBurst(pt.x, pt.y, comfort ? 10 : 22, comfort ? "#d48a8a" : "#f87171", 90, 280, 4.2, comfort);
         feel.spawnRing(pt.x, pt.y, cellSize * 0.2, cellSize * 1.4, comfort ? "#d48a8a" : "#f87171", 0.38, 3.5, comfort);
       }
-      feel.addShake(7, comfort);
+      feel.addShake(0.6, comfort);
       feel.vibrate([30, 30, 45], comfort);
       showOverlay(false);
     }
