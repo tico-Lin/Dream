@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.88.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.89.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.89.0**：主軸 D 王牌深化《星際合成彈珠 ORBIT MERGE》三檔客觀難度 × 物理彈射象限首款 `dailySeed` 接線（全館第 5 款）— 導入「輕鬆／標準／挑戰」三檔重力、危險線寬限、冷卻與倍率分級（`standard` 100% 保留原物理基準，零 GC 複用與共用 `.pb-mode-bar`）、防膨脹 `rawScore` 評價與分檔 `DRM2-` `trackId` 存檔，同步修復 1→10 演化列 `engine.maxTier` 欄位筆誤、補齊中途存分、`visibilitychange`/`blur` 自動暫停與無障礙鍵盤守衛，並收斂舊里程碑釋出 `README.md` 空間，新增 Test 23（23/23 PASS）。
 - **v2.88.0**：主軸 D 王牌深化《星刃斬光 NEON SLICE》全館第 4 款 `dailySeed` 接線 × 分檔 `DRM2-` 存檔與防膨脹評價 — 修復 `neon-slice` 寫死種子導致一般局波次千篇一律及 `mode` 欄位遭 `storage.js` 靜默丟棄之問題，改接 `dailySeed`／隨機雙軌種子與分檔 `trackId`（`easy`/`standard`/`challenge`）最佳分，導入 `rawScore` 防膨脹評價、中途重開／切檔／`destroy()` 自動存分與 `handleKeyDown` 焦點守衛，新增 Test 22（22/22 PASS）。
 - **v2.87.0**：主軸 D 王牌深化《霓虹 2048 GRID 2048》三檔客觀難度 × 全館第 3 款 `dailySeed` 確定性接線 — 於 `grid-2048` 導入「輕鬆（100% 2 塊／1024 里程碑）／標準（90/10 經典基準）／挑戰（75/25 高壓／1.3×）」三檔分級與防膨脹 `rawScore` 評價（零 GC 複用與共用 `.pb-mode-bar`）、對接 `dailySeed` 實現確定性開局與 `DRM2-` 分檔 `trackId` 存檔，同步補齊單次觸發 `persistScore()`（防中途離場丟分與重複號角）、護眼慶祝環、`aria-label` 與 `onKeyDown` 完整守衛，新增 Test 21（21/21 PASS）。
 - **v2.86.0**：主軸 D 王牌深化《霓虹貪吃蛇 NEON SNAKE》三檔客觀節奏 × 全館第 2 款 `dailySeed` 確定性接線 — 於 `neon-snake` 導入「輕鬆／標準／挑戰」三檔邏輯斯 S 曲線速度與倍率分級（`standard` 100% 保留原基準，零 GC TypedArray 複用與共用 `.pb-mode-bar`）、對接 `app.js` `dailySeed` 實現確定性食物生成與 `DRM2-` 分檔 `trackId` 存檔，同步補齊單次觸發 `persistScore()`（修復中途離場/重開丟分與重複號角）、`<canvas>`/`overlay` 無障礙標籤與 `onKeyDown` 完整互動控制項守衛，新增 Test 20（20/20 PASS）。
@@ -81,52 +82,4 @@ npm run build:web
 - **v2.67.0**：上架第 42 款卡帶《光陣打擊 / NEON WHACK》（45 秒 3×3 九宮格快打街機）。
 - **v2.32.0–v2.66.0**：陸續擴充至 41 款跨類型卡帶（含 2048、貪吃蛇、掃雷、聚塊、落塊、打磚塊、泡泡龍、推桿、四子棋、接龍、黑白棋、吃豆、桌球、試管分球、星盾攔截、光稜數獨等）。
 
-<details>
-<summary>歷史里程碑索引（v2.17.0 – v2.31.0）</summary>
-
-### v2.31.0
-音遊《節拍重擊 / BEAT DROP》升級 1K／3K／5K 多軌道判定、同時和弦與獨立長按。
-
-### v2.30.0
-《星塔疊韻 / SKY STACK》安全區與鍵盤防重複守衛強化。
-
-### v2.29.0
-《節拍重擊 / BEAT DROP》暫停漂移補償與多指觸控保護強化。
-
-### v2.28.0
-《星軌彈射 / STAR RICOCHET》瞄準折射與邊界防卡死強化。
-
-### v2.27.0
-《極速霓虹衝刺 / NEON DRIFT》垂直拖曳防誤觸與擦彈回饋強化。
-
-### v2.26.0
-《星際合成彈珠 / ORBIT MERGE》`360×640` 頂部安全區落球高度調整。
-
-### v2.25.0
-`DRM2-` 存檔匯入嚴格結構驗證，阻擋缺漏或損毀資料覆蓋。
-
-### v2.24.0
-大廳 `launchSeq` 統一防競態與封存區返回焦點無障礙修正。
-
-### v2.23.0
-`FeelKit.step()` 切換護眼模式自動阻尼收斂與舞台樣式清理。
-
-### v2.22.0
-`styles/hub.css` `100dvh`、`overscroll-behavior: none` 與 Base64URL 嚴格驗證。
-
-### v2.21.0
-`AudioEngine` 28 聲部上限保護、iOS 中斷喚醒與 4ms 零爆音包絡。
-
-### v2.20.0
-全前代 6 款卡帶統一 `dialog` ARIA、焦點管理與護眼波紋參數。
-
-### v2.19.0
-《星塔疊韻》與《星軌彈射》和弦防重疊與凍結虛線陣列零 GC 化。
-
-### v2.18.0
-《星際合成彈珠》60/120/240Hz 幀率無關阻尼物理修正。
-
-### v2.17.0
-`FeelKit` 幀率無關衝擊波與 `AudioEngine` 護眼柔化升級。
-
-</details>
+- **v2.17.0–v2.31.0**：底座強化與前代 6 款卡帶打磨（`FeelKit`/`AudioEngine` 護眼與 28 聲部、ARIA 對話框、`DRM2-` 驗證與 `orbit-merge` 安全區／幀率無關阻尼修正）。
