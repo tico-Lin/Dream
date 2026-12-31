@@ -685,6 +685,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "pulse-ring",
+    title: "光環節拍",
+    enTitle: "PULSE RING",
+    category: "節奏音樂",
+    tagline: "單指極座標圓環 BPM 節奏鎖定，輕鬆 96／標準 120／挑戰 144 BPM 三檔律動、圓環／菱形雙編碼與藍牙延遲補償",
+    accent: "#22d3ee",
+    secondary: "#fbbf24",
+    icon: "◎",
+    status: "playable",
+    badge: "圓環節拍",
+    load: async () => {
+      const mod = await import("./pulse-ring/index.js");
+      return mod.mountPulseRing;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
