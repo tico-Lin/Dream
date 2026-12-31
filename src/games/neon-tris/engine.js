@@ -52,6 +52,43 @@ export const PIECE_COUNT = 7; // 1:I, 2:O, 3:T, 4:S, 5:Z, 6:J, 7:L
 export const LOCK_DELAY = 0.5;
 export const MAX_LOCK_RESETS = 12;
 
+export const NEON_TRIS_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+export const NEON_TRIS_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    gravityStart: 1.02,
+    gravityMin: 0.2,
+    gravityDecay: 0.88,
+    lockDelay: 0.65,
+    scoreMult: 0.85,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    gravityStart: 0.78,
+    gravityMin: 0.1,
+    gravityDecay: 0.84,
+    lockDelay: LOCK_DELAY,
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    gravityStart: 0.56,
+    gravityMin: 0.07,
+    gravityDecay: 0.8,
+    lockDelay: 0.38,
+    scoreMult: 1.3,
+  }),
+});
+
+export function normalizeNeonTrisMode(mode) {
+  return typeof mode === "string" && Object.prototype.hasOwnProperty.call(NEON_TRIS_MODES, mode)
+    ? mode
+    : "standard";
+}
+
 const FIXED_DT = 1 / 120;
 const MAX_STEP_DT = 0.05;
 const SOFT_DROP_INTERVAL = 0.045;
@@ -122,7 +159,7 @@ export function getShapeOffset(type, rot) {
 }
 
 export class NeonTrisEngine {
-  constructor({ seed = 0x2390cafe } = {}) {
+  constructor({ seed = 0x2390cafe, mode = "standard" } = {}) {
     this.board = new Uint8Array(TOTAL_ROWS * COLS);
     this.bag = new Uint8Array(14);
     this.clearRows = new Int8Array(4);
@@ -136,8 +173,17 @@ export class NeonTrisEngine {
     this.evtVal = new Int32Array(this.evtCap);
     this.evtCount = 0;
 
+    this.mode = normalizeNeonTrisMode(mode);
+    this.modeSpec = NEON_TRIS_MODES[this.mode];
     this._rng = createRng(seed);
     this.reset(seed);
+  }
+
+  setMode(mode, seed = this._seed) {
+    this.mode = normalizeNeonTrisMode(mode);
+    this.modeSpec = NEON_TRIS_MODES[this.mode];
+    this.reset(seed);
+    return this.mode;
   }
 
   reset(seed = 0x2390cafe) {
@@ -214,17 +260,20 @@ export class NeonTrisEngine {
   }
 
   getGravityInterval() {
-    // Level 1: 0.78s/row -> smoothly accelerates to 0.10s/row at Level 12+
     const lvl = Math.max(1, this.level);
-    return Math.max(0.1, 0.78 * Math.pow(0.84, lvl - 1));
+    const spec = this.modeSpec;
+    return Math.max(spec.gravityMin, spec.gravityStart * Math.pow(spec.gravityDecay, lvl - 1));
+  }
+
+  getLockDelay() {
+    return this.modeSpec.lockDelay;
   }
 
   getRank() {
     if (this.score >= 8000 || this.lines >= 45) return "S";
     if (this.score >= 4500 || this.lines >= 28) return "A";
     if (this.score >= 2000 || this.lines >= 14) return "B";
-    if (this.score >= 600 || this.lines >= 5) return "C";
-    return "D";
+    return "C";
   }
 
   clearEvents() {
@@ -453,7 +502,7 @@ export class NeonTrisEngine {
       const clampedClear = Math.min(4, cleared);
       const basePts = LINE_POINTS[clampedClear] * this.level;
       const comboBonus = this.combo > 1 ? 50 * (this.combo - 1) * this.level : 0;
-      this.score += basePts + comboBonus;
+      this.score += Math.round((basePts + comboBonus) * this.modeSpec.scoreMult);
       this.lines += cleared;
 
       const avgRow = this.clearRows[0] - HIDDEN_ROWS;
@@ -512,7 +561,7 @@ export class NeonTrisEngine {
       // Piece is resting on stack/floor -> advance lock delay
       const lockRate = this.softDropActive ? 2.2 : 1.0;
       this.lockTimer += dt * lockRate;
-      if (this.lockTimer >= LOCK_DELAY) {
+      if (this.lockTimer >= this.getLockDelay()) {
         this._lockCurrentPiece();
       }
     }
