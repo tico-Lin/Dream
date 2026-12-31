@@ -248,7 +248,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
   function showPauseOverlay() {
     overlay.hidden = false;
     overlay.innerHTML = `
-      <div class="bd-modal">
+      <div class="bd-modal" role="dialog" aria-modal="true" aria-label="星刃斬光暫停選單">
         <div class="bd-modal-title">已暫停</div>
         <div class="bd-modal-sub">星刃斬光 ・ ${getDifficultyLabel(engine.difficulty)}模式</div>
         <div class="bd-modal-actions">
@@ -258,12 +258,13 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
+    overlay.querySelector('[data-action="resume"]')?.focus?.();
   }
 
   function showGameOverOverlay() {
     overlay.hidden = false;
     overlay.innerHTML = `
-      <div class="bd-modal">
+      <div class="bd-modal" role="dialog" aria-modal="true" aria-label="星刃斬光結算視窗">
         <div class="bd-modal-title">本局結算</div>
         <div class="bd-modal-sub">${getDifficultyLabel(engine.difficulty)}模式 ・ 斬破 ${engine.slicedTotal} 顆 ・ 最高連斬 ${engine.bestCombo}×</div>
         <div class="bd-modal-score">${engine.score}</div>
@@ -273,6 +274,7 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
+    overlay.querySelector('[data-action="restart"]')?.focus?.();
   }
 
   function saveFinalScore() {

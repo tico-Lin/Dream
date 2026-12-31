@@ -140,6 +140,9 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
 
   // Pause & Finish overlay
   const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "nwOvTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.78);backdrop-filter:blur(4px);padding:20px;";
   overlay.innerHTML = `
@@ -191,12 +194,14 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
       ovBody.textContent = `剩餘 ${engine.timeLeft.toFixed(1)} 秒 ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "繼續衝刺";
       overlay.style.display = "flex";
+      ovPrimary?.focus?.();
     } else if (mode === "gameover") {
       ovTitle.textContent = "時間到";
       ovTitle.style.color = "#00f5d4";
       ovBody.textContent = `命中 ${engine.hits} 次 ・ 最高連擊 ×${engine.maxCombo} ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "再衝一局";
       overlay.style.display = "flex";
+      ovPrimary?.focus?.();
     } else {
       overlay.style.display = "none";
     }
