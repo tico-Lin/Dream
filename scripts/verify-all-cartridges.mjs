@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.93.0 / Phase D — SKY GLIDE dailySeed, FeelKit 8-arg comfortMode, Audio/Lifecycle & A11y Guardrails)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.94.0 / Phase D — NEON WHACK dailySeed, Per-Tier DRM2- trackId, Layout-Thrash & Listener-Leak Fixes)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2302,6 +2302,7 @@ test("26. PRISM SUDOKU dailySeed, unique solution, per-tier DRM2- trackId, zero-
 });
 
 
+
 // 27. SKY GLIDE dailySeed determinism, FeelKit 8-arg comfortMode, audio/lifecycle/A11y & teardown contract (v2.93.0)
 const skyGlideV293Mod = await import("../src/games/sky-glide/engine.js");
 test("27. SKY GLIDE dailySeed, FeelKit 8-arg comfortMode, persistScore/quick-restart & A11y contract", () => {
@@ -2383,6 +2384,96 @@ test("27. SKY GLIDE dailySeed, FeelKit 8-arg comfortMode, persistScore/quick-res
       destroyBody.includes("cachedGroundComfort = null"),
     "sky-glide destroy() must clear all gradient cache fields"
   );
+});
+
+
+
+// 28. NEON WHACK dailySeed determinism, per-tier DRM2- trackId/rank, zero layout-thrash, FeelKit/A11y & full listener teardown (v2.94.0)
+const neonWhackV294Mod = await import("../src/games/neon-whack/engine.js");
+test("28. NEON WHACK dailySeed, per-tier DRM2- trackId/rank, FeelKit/A11y & listener teardown contract", () => {
+  const { NeonWhackEngine, WHACK_MODES } = neonWhackV294Mod;
+
+  // 1) dailySeed determinism across all 3 tiers + distinct-seed divergence
+  for (const modeId of Object.keys(WHACK_MODES)) {
+    const a = new NeonWhackEngine(modeId, 0x20270101);
+    const b = new NeonWhackEngine(modeId, 0x20270101);
+    const c = new NeonWhackEngine(modeId, 0x98765432);
+    a.start();
+    b.start();
+    c.start();
+    for (let f = 0; f < 180; f++) {
+      a.step(1 / 60);
+      b.step(1 / 60);
+      c.step(1 / 60);
+    }
+    assert.deepEqual(Array.from(a.cellKind), Array.from(b.cellKind), `neon-whack ${modeId} same dailySeed must match cellKind`);
+    assert.deepEqual(Array.from(a.cellLife), Array.from(b.cellLife), `neon-whack ${modeId} same dailySeed must match cellLife`);
+    const differs =
+      Array.from(a.cellKind).some((v, i) => v !== c.cellKind[i]) ||
+      Math.abs(a.spawnTimer - c.spawnTimer) > 1e-4;
+    assert.equal(differs, true, `neon-whack ${modeId} distinct seeds must diverge`);
+  }
+
+  // 2) Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("neon-whack", { score: 480, combo: 9, rank: "A", trackId: "relaxed" });
+  recordGameResult("neon-whack", { score: 1320, combo: 16, rank: "S", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["neon-whack"].tracks.relaxed.bestScore, 480);
+  assert.equal(rt.state.records["neon-whack"].tracks.challenge.bestScore, 1320);
+  assert.equal(rt.state.records["neon-whack"].bestScore, 1320);
+
+  // 3) Static contract on neon-whack/index.js
+  const uiSrc = fs.readFileSync("src/games/neon-whack/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed = null") && uiSrc.includes("resolveRunSeed()"), "neon-whack/index.js must wire dailySeed via resolveRunSeed()");
+  assert.ok(uiSrc.includes("每日同盤"), "neon-whack/index.js must surface 每日同盤 cues when dailySeed is active");
+  assert.ok(uiSrc.includes("trackId: engine.modeId"), "neon-whack/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes("combo: engine.maxCombo"), "neon-whack/index.js must pass canonical combo field to recordGameResult");
+  assert.ok(uiSrc.includes("computeWhackRank("), "neon-whack/index.js must compute anti-inflation rank");
+  assert.ok(uiSrc.includes("readTierBest("), "neon-whack/index.js must read per-tier best with legacy standard fallback");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "neon-whack/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!uiSrc.includes("container.clientWidth"), "neon-whack/index.js must not query container.clientWidth per frame in render()");
+  assert.ok(!uiSrc.includes("feel.hitStopSec ="), "neon-whack/index.js must use feel.triggerHitStop instead of direct hitStopSec assignment");
+  assert.ok(uiSrc.includes("feel.triggerHitStop(0.02, comfort)"), "neon-whack/index.js must call feel.triggerHitStop(0.02, comfort)");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "neon-whack/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "neon-whack/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes('role="group"') && uiSrc.includes("aria-pressed"), "neon-whack/index.js must expose mode group ARIA & aria-pressed");
+  assert.ok(uiSrc.includes('aria-live="polite"'), "neon-whack/index.js must expose aria-live on HUD score");
+  assert.ok(uiSrc.includes("focus?.({ preventScroll: true })"), "neon-whack/index.js must focus modal primary action with preventScroll");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "neon-whack/index.js must have zero timer leaks");
+
+  // 4) resetRun() persists pending score before resetting scoreSavedForRun
+  const resetIdx = uiSrc.indexOf("function resetRun(");
+  const cellIdx = uiSrc.indexOf("function cellCenter(");
+  assert.ok(resetIdx > 0 && cellIdx > resetIdx);
+  const resetBody = uiSrc.slice(resetIdx, cellIdx);
+  const pIdx = resetBody.indexOf("saveFinalScore()");
+  const sIdx = resetBody.indexOf("scoreSavedForRun = false");
+  assert.ok(pIdx >= 0 && sIdx > pIdx, "resetRun() must call saveFinalScore() before resetting scoreSavedForRun");
+
+  // 5) onKeyDown modifier, interactive control, repeat & Escape-pause guards
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function resumeFromPause()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "neon-whack onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "neon-whack onKeyDown must guard interactive controls");
+  assert.ok(kdBody.includes("e.repeat"), "neon-whack onKeyDown must block key repeat");
+  assert.ok(kdBody.includes('engine.state === "playing"') && kdBody.includes("engine.pause()"), "neon-whack Escape must pause first while playing");
+
+  // 6) destroy() detaches all named listeners, saves pending score & clears gradient caches
+  const destroyStart = uiSrc.indexOf("destroy() {");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("saveFinalScore()"), "neon-whack destroy() must persist pending score");
+  assert.ok(destroyBody.includes("feel.reset?.()"), "neon-whack destroy() must reset FeelKit");
+  assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradComfort = null"), "neon-whack destroy() must clear bgGrad & bgGradComfort");
+  assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "neon-whack destroy() must detach backBtn");
+  assert.ok(destroyBody.includes('restartBtn.removeEventListener("click", onRestartClick)'), "neon-whack destroy() must detach restartBtn");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeBarClick)'), "neon-whack destroy() must detach modeBar");
+  assert.ok(destroyBody.includes('ovPrimary.removeEventListener("click", onOvPrimaryClick)'), "neon-whack destroy() must detach ovPrimary");
+  assert.ok(destroyBody.includes('ovExit.removeEventListener("click", onOvExitClick)'), "neon-whack destroy() must detach ovExit");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
