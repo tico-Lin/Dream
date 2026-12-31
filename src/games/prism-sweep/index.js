@@ -28,7 +28,9 @@ import {
   EVT_CHORD_HINT,
   EVT_WIN,
   EVT_BOOM,
+  PRISM_SWEEP_MODES,
   PrismSweepEngine,
+  normalizeDifficulty,
 } from "./engine.js";
 
 const REVEAL_PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79];
@@ -210,7 +212,17 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["prism-sweep"]?.bestScore || 0;
+  let selectedMode = "standard";
+
+  function readTierBest(mode) {
+    const rec = loadState().records["prism-sweep"];
+    if (!rec) return 0;
+    const tierRec = rec.tracks?.[mode];
+    if (tierRec && Number.isFinite(tierRec.bestScore)) return tierRec.bestScore;
+    return mode === "standard" ? rec.bestScore || 0 : 0;
+  }
+
+  const initialBest = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
@@ -226,6 +238,21 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     <button class="pill-btn" data-ui-control="1" id="psRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
+
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "難度選擇");
+  modeBar.dataset.uiControl = "1";
+  modeBar.innerHTML = ["easy", "standard", "challenge"]
+    .map((id) => {
+      const m = PRISM_SWEEP_MODES[id];
+      const active = id === selectedMode;
+      return `<button type="button" class="pb-mode-btn${active ? " active" : ""}" data-ui-control="1" data-mode="${id}" aria-pressed="${active ? "true" : "false"}">${m.label}</button>`;
+    })
+    .join("");
+  container.appendChild(modeBar);
+  const modeBtns = Array.from(modeBar.querySelectorAll(".pb-mode-btn"));
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
@@ -264,9 +291,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   const returnHubBtn = overlay.querySelector("#psReturnHubBtn");
 
   const engine = new PrismSweepEngine({
-    cols: DEFAULT_COLS,
-    rows: DEFAULT_ROWS,
-    mineCount: DEFAULT_MINES,
+    difficulty: selectedMode,
   });
   const feel = new FeelKit(96, 16);
 
@@ -318,7 +343,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     canvas.style.height = `${viewH}px`;
 
     // Safe top clearance >= 166px on narrow portrait to avoid overlapping top HUD / stage quick controls
-    const topSafe = viewW <= 480 ? 166 : 116;
+    const topSafe = viewW <= 480 ? 166 : 148;
     const bottomReserve = 66; // 48px thumb pill + 18px bottom breathing room
     const sidePad = 16;
     const availW = Math.max(240, viewW - sidePad * 2);
@@ -378,8 +403,12 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
       combo: engine.streak,
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
+      trackId: selectedMode,
     });
-    if (saved?.record?.bestScore > bestScore) {
+    const tierBest = saved?.record?.tracks?.[selectedMode]?.bestScore;
+    if (Number.isFinite(tierBest) && tierBest > bestScore) {
+      bestScore = tierBest;
+    } else if (selectedMode === "standard" && saved?.record?.bestScore > bestScore) {
       bestScore = saved.record.bestScore;
     }
     onScoreSaved?.(saved);
@@ -395,15 +424,15 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
 
     if (won) {
       resultTitleEl.textContent = "盤面清空！";
-      resultSubEl.textContent = `連勝 ${engine.streak} 局 · 繼續挑戰下一盤`;
+      resultSubEl.textContent = `${PRISM_SWEEP_MODES[selectedMode].label} · 連勝 ${engine.streak} 局 · 繼續挑戰下一盤`;
       primaryActionBtn.textContent = "下一局 ▸";
       primaryActionBtn.dataset.mode = "next";
     } else {
       resultTitleEl.textContent = "觸發地雷";
       resultSubEl.textContent =
         engine.boardsCleared > 0
-          ? `本輪完成 ${engine.boardsCleared} 局 · 點擊立即重開`
-          : "首擊必安全，試著用插旗標記推演地雷";
+          ? `${PRISM_SWEEP_MODES[selectedMode].label} · 本輪完成 ${engine.boardsCleared} 局 · 點擊立即重開`
+          : `${PRISM_SWEEP_MODES[selectedMode].label} · 首擊必安全，試著用插旗標記推演地雷`;
       primaryActionBtn.textContent = "再來一局";
       primaryActionBtn.dataset.mode = "restart";
     }
@@ -476,6 +505,32 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     if (!keepStreak) flagMode = false;
     feel.reset();
     syncHud();
+  }
+
+  function selectDifficulty(mode) {
+    const next = normalizeDifficulty(mode);
+    if (next === selectedMode && engine.status === STATUS_READY) return;
+    if (engine.score > 0 && next !== selectedMode) {
+      persistBestScore();
+    }
+    selectedMode = next;
+    for (const btn of modeBtns) {
+      const active = btn.dataset.mode === selectedMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    bestScore = readTierBest(selectedMode);
+    lastHudBest = -1;
+    hideOverlay();
+    engine.reset({ keepStreak: false, difficulty: selectedMode });
+    flagMode = false;
+    cursorCol = Math.floor(engine.cols / 2);
+    cursorRow = Math.floor(engine.rows / 2);
+    computeLayout();
+    feel.reset();
+    syncHud();
+    audio?.unlock?.();
+    audio?.playUiClick?.(680);
   }
 
   function toggleMode(explicitFlag) {
@@ -813,6 +868,14 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     onExit?.();
   }
 
+  function onModeBarClick(e) {
+    const btn = e.target?.closest?.(".pb-mode-btn");
+    if (!btn) return;
+    btn.blur();
+    selectDifficulty(btn.dataset.mode);
+  }
+
+  modeBar.addEventListener("click", onModeBarClick);
   backBtn.addEventListener("click", onBackClick);
   restartBtn.addEventListener("click", onRestartClick);
   primaryActionBtn.addEventListener("click", onPrimaryActionClick);
@@ -830,6 +893,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     destroy() {
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      modeBar.removeEventListener("click", onModeBarClick);
       backBtn.removeEventListener("click", onBackClick);
       restartBtn.removeEventListener("click", onRestartClick);
       primaryActionBtn.removeEventListener("click", onPrimaryActionClick);

@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.75.0 / Phase D Wave 3)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.76.0 / Phase D Wave 4)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -21,6 +21,17 @@ import {
   STATUS_PLAY as PB_STATUS_PLAY,
   normalizeDifficulty as normalizePbDifficulty,
 } from "../src/games/prism-breaker/engine.js";
+import {
+  DEFAULT_COLS as PS_DEFAULT_COLS,
+  DEFAULT_MINES as PS_DEFAULT_MINES,
+  DEFAULT_ROWS as PS_DEFAULT_ROWS,
+  PRISM_SWEEP_MODES,
+  PrismSweepEngine,
+  STATUS_PLAYING as PS_STATUS_PLAYING,
+  STATUS_WON as PS_STATUS_WON,
+  makeMulberry32 as makePsRng,
+  normalizeDifficulty as normalizePsDifficulty,
+} from "../src/games/prism-sweep/engine.js";
 import { recordGameResult } from "../src/core/storage.js";
 import {
   computeCartridgeStars,
@@ -594,6 +605,89 @@ test("Phase D Wave 3: 42/42 FeelKit addShake <= 1.0, comfortMode pass-through & 
   // Verify neon-tris cachedBgGrad fix (no per-frame const bgGrad = ctx.createLinearGradient)
   const trisSrc = fs.readFileSync("src/games/neon-tris/index.js", "utf8");
   assert.ok(!/const\s+bgGrad\s*=\s*ctx\.createLinearGradient/.test(trisSrc), "neon-tris must cache bgGrad across frames");
+});
+
+// ─── Test 11: Phase D Wave 4 — PRISM SWEEP 3-Tier Difficulty (輕鬆/標準/挑戰), Zero-GC Switch & DRM2- Compatibility ───
+test("11. Phase D Wave 4: PRISM SWEEP 3-tier difficulty, zero-GC switch & DRM2- compatibility", () => {
+  assert.deepEqual(Object.keys(PRISM_SWEEP_MODES), ["easy", "standard", "challenge"]);
+  assert.equal(PRISM_SWEEP_MODES.easy.label, "輕鬆");
+  assert.equal(PRISM_SWEEP_MODES.standard.label, "標準");
+  assert.equal(PRISM_SWEEP_MODES.challenge.label, "挑戰");
+
+  // Prototype-pollution & invalid fallback defense
+  assert.equal(normalizePsDifficulty("easy"), "easy");
+  assert.equal(normalizePsDifficulty("standard"), "standard");
+  assert.equal(normalizePsDifficulty("challenge"), "challenge");
+  assert.equal(normalizePsDifficulty(null), "standard");
+  assert.equal(normalizePsDifficulty("__proto__"), "standard");
+
+  // Standard preserves baseline; monotonic mine density & scoreMult; cols <= 7 for >= 44px WCAG AAA cells on 360x640
+  const { easy, standard, challenge } = PRISM_SWEEP_MODES;
+  assert.equal(standard.cols, PS_DEFAULT_COLS);
+  assert.equal(standard.rows, PS_DEFAULT_ROWS);
+  assert.equal(standard.mineCount, PS_DEFAULT_MINES);
+  assert.equal(standard.scoreMult, 1.0);
+  const easyDensity = easy.mineCount / (easy.cols * easy.rows);
+  const stdDensity = standard.mineCount / (standard.cols * standard.rows);
+  const chgDensity = challenge.mineCount / (challenge.cols * challenge.rows);
+  assert.ok(easyDensity < stdDensity && stdDensity < chgDensity, "Mine density must increase monotonically");
+  assert.ok(easy.scoreMult < standard.scoreMult && standard.scoreMult < challenge.scoreMult);
+  for (const m of [easy, standard, challenge]) {
+    assert.ok(m.cols <= 7 && m.rows <= 9, `${m.id} grid must stay <= 7x9 for >=44px cells on 360x640`);
+  }
+
+  // Deterministic 3-tier headless first-click 3x3 safe zone + full board clear + zero-GC buffer reuse
+  const reusable = new PrismSweepEngine({ difficulty: "standard", rng: makePsRng(2026) });
+  const minesRef = reusable.mines;
+  for (const mode of ["easy", "standard", "challenge"]) {
+    reusable.reset({ keepStreak: false, difficulty: mode, rng: makePsRng(2026 + mode.length) });
+    assert.equal(reusable.mines, minesRef, "Tier switch must reuse preallocated TypedArray (zero GC)");
+    assert.equal(reusable.difficulty, mode);
+    assert.equal(reusable.cols, PRISM_SWEEP_MODES[mode].cols);
+    assert.equal(reusable.rows, PRISM_SWEEP_MODES[mode].rows);
+    assert.equal(reusable.mineCount, PRISM_SWEEP_MODES[mode].mineCount);
+
+    const sc = Math.floor(reusable.cols / 2);
+    const sr = Math.floor(reusable.rows / 2);
+    reusable.reveal(sc, sr);
+    assert.ok(
+      reusable.status === PS_STATUS_PLAYING || reusable.status === PS_STATUS_WON,
+      `${mode} first click must never lose`
+    );
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const idx = reusable.indexOf(sc + dc, sr + dr);
+        if (idx >= 0) assert.equal(reusable.mines[idx], 0, `${mode} 3x3 first-click safe zone violated`);
+      }
+    }
+    for (let r = 0; r < reusable.rows && reusable.status === PS_STATUS_PLAYING; r++) {
+      for (let c = 0; c < reusable.cols && reusable.status === PS_STATUS_PLAYING; c++) {
+        const idx = reusable.indexOf(c, r);
+        if (!reusable.mines[idx]) reusable.reveal(c, r);
+      }
+    }
+    assert.equal(reusable.status, PS_STATUS_WON, `${mode} board must be cleanly winnable`);
+    assert.equal(reusable.boardsCleared, 1);
+    assert.ok(reusable.score > 0);
+  }
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("prism-sweep", { score: 1300, combo: 1, rank: "B", accuracy: 100, trackId: "easy" });
+  recordGameResult("prism-sweep", { score: 2600, combo: 2, rank: "B", accuracy: 100, trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["prism-sweep"].tracks.easy.bestScore, 1300);
+  assert.equal(rt.state.records["prism-sweep"].tracks.challenge.bestScore, 2600);
+  assert.equal(rt.state.records["prism-sweep"].bestScore, 2600);
+
+  // Static A11y & desktop safe-top audit on prism-sweep/index.js
+  const psSrc = fs.readFileSync("src/games/prism-sweep/index.js", "utf8");
+  assert.ok(psSrc.includes("pb-mode-bar"), "prism-sweep/index.js must reuse .pb-mode-bar");
+  assert.ok(psSrc.includes('aria-pressed="'), "prism-sweep/index.js missing aria-pressed on difficulty buttons");
+  assert.ok(psSrc.includes("trackId: selectedMode"), "prism-sweep/index.js must persist per-tier trackId");
+  assert.ok(psSrc.includes("viewW <= 480 ? 166 : 148"), "prism-sweep/index.js must reserve desktop safe-top >= 148px");
+  assert.ok(!/\bsetInterval\s*\(/.test(psSrc), "prism-sweep/index.js must not use setInterval");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
