@@ -39,6 +39,9 @@ import {
   EVT_OVER,
   PIECE_SHAPES,
   getShapeOffset,
+  NEON_TRIS_MODES,
+  NEON_TRIS_MODE_ORDER,
+  normalizeNeonTrisMode,
   NeonTrisEngine,
 } from "./engine.js";
 
@@ -189,17 +192,49 @@ function drawDualCodedCell(ctx, x, y, size, type, palette, comfort) {
   }
 }
 
-export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSaved }) {
+const COMFORT_GHOST_DASH = Object.freeze([3, 3]);
+
+function drawStatBox(ctx, theme, sideX, sideW, y, label, valText, highlight = false) {
+  ctx.fillStyle = theme.panelBg;
+  ctx.strokeStyle = highlight ? theme.dropBorder : theme.panelBorder;
+  ctx.lineWidth = 1.2;
+  drawRoundRect(ctx, sideX, y, sideW, 64, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = theme.label;
+  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(label, sideX + sideW * 0.5, y + 22);
+  ctx.fillStyle = highlight ? "#fbbf24" : theme.value;
+  ctx.font = "800 20px system-ui, -apple-system, sans-serif";
+  ctx.fillText(valText, sideX + sideW * 0.5, y + 48);
+}
+
+export function mountNeonTris(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage neon-tris-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹落塊 NEON TRIS 遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["neon-tris"]?.bestScore || 0;
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return dailySeed >>> 0;
+    return (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  }
+
+  function readTierBest(mode) {
+    const rec = loadState().records["neon-tris"];
+    if (rec?.tracks?.[mode]?.bestScore != null) return rec.tracks[mode].bestScore;
+    return mode === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
+  let selectedMode = "standard";
+  const initialBest = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
@@ -216,6 +251,18 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     <button class="pill-btn" data-ui-control="1" id="ntRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
+
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "選擇落塊難度");
+  modeBar.setAttribute("data-ui-control", "1");
+  modeBar.innerHTML = NEON_TRIS_MODE_ORDER.map((id) => {
+    const spec = NEON_TRIS_MODES[id];
+    const active = id === selectedMode;
+    return `<button type="button" class="pb-mode-btn${active ? " active" : ""}" data-mode="${id}" data-ui-control="1" aria-pressed="${active ? "true" : "false"}">${spec.label}</button>`;
+  }).join("");
+  container.appendChild(modeBar);
 
   const pauseOverlay = document.createElement("div");
   pauseOverlay.className = "bd-overlay hidden";
@@ -278,7 +325,8 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
 
   const feel = new FeelKit();
   const engine = new NeonTrisEngine({
-    seed: (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0,
+    seed: resolveRunSeed(),
+    mode: selectedMode,
   });
 
   let bestScore = initialBest;
@@ -397,9 +445,11 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
       score: engine.score,
       combo: engine.maxCombo,
       rank: engine.getRank(),
+      trackId: engine.mode,
     });
-    if (res?.record?.bestScore > bestScore) {
-      bestScore = res.record.bestScore;
+    const tierBest = res?.record?.tracks?.[engine.mode]?.bestScore ?? res?.record?.bestScore ?? 0;
+    if (tierBest > bestScore) {
+      bestScore = tierBest;
     }
     onScoreSaved?.(res);
     if (engine.score > prevBest && prevBest > 0) {
@@ -421,6 +471,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     finalBestEl.textContent = Math.max(bestScore, engine.score).toLocaleString();
     finalLinesEl.textContent = `${engine.lines}`;
     overlay.classList.remove("hidden");
+    againBtn?.focus?.({ preventScroll: true });
   }
 
   function pauseGame() {
@@ -428,6 +479,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     if (engine.setPaused(true)) {
       clearInputState();
       pauseOverlay.classList.remove("hidden");
+      resumeBtn?.focus?.({ preventScroll: true });
     }
   }
 
@@ -450,7 +502,38 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     dropPadFlash = 0;
     popTimer = 0;
     feel.reset();
-    engine.reset((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    engine.reset(resolveRunSeed());
+    lastFrameMs = 0;
+    syncHud(true);
+  }
+
+  function onModeClick(e) {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    btn.blur();
+    const nextMode = normalizeNeonTrisMode(btn.dataset.mode);
+    if (nextMode === selectedMode && engine.status === STATUS_READY) return;
+    audio?.unlock?.();
+    audio?.playUiClick?.(520);
+    persistScore();
+    selectedMode = nextMode;
+    bestScore = readTierBest(selectedMode);
+    for (const b of modeBar.querySelectorAll("button[data-mode]")) {
+      const isAct = b.dataset.mode === selectedMode;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+    overlay.classList.add("hidden");
+    pauseOverlay.classList.add("hidden");
+    savedRun = false;
+    clearInputState();
+    flashTimer = 0;
+    flashRowCount = 0;
+    dropBeamTimer = 0;
+    dropPadFlash = 0;
+    popTimer = 0;
+    feel.reset();
+    engine.setMode(selectedMode, resolveRunSeed());
     lastFrameMs = 0;
     syncHud(true);
   }
@@ -478,7 +561,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
         dropPadFlash = 0.14;
         const pCol = piecesPal[engine.lastDropType]?.fill || "#38bdf8";
         audio?.playBass?.(0, 48, 0.08, 0.16);
-        feel.spawnBurst(ex, ey, pCol, comfort ? 4 : 8);
+        feel.spawnBurst(ex, ey, comfort ? 4 : 8, pCol, 55, 190, 3.2, comfort);
         feel.addShake(0.18, comfort);
         feel.vibrate?.(10, comfort);
       } else if (type === EVT_LOCK) {
@@ -495,8 +578,8 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
           val >= 4 ? CHORD_QUAD : val === 3 ? CHORD_TRIPLE : val === 2 ? CHORD_DOUBLE : CHORD_SINGLE;
         audio?.playChord?.(0, chord, 0.22, 0.13);
         const burstColor = val >= 4 ? "#fbbf24" : "#38bdf8";
-        feel.spawnBurst(ex, ey, burstColor, comfort ? 6 + val * 2 : 12 + val * 4);
-        feel.spawnRing(ex, ey, burstColor, comfort ? 28 + val * 6 : 42 + val * 10);
+        feel.spawnBurst(ex, ey, comfort ? 6 + val * 2 : 12 + val * 4, burstColor, 70, 240, 3.6, comfort);
+        feel.spawnRing(ex, ey, 10, comfort ? 28 + val * 6 : 42 + val * 10, burstColor, 0.32, 3, comfort);
         feel.addShake(Math.min(0.54, 0.18 + val * 0.09), comfort);
         if (val >= 3) feel.triggerHitStop(0.045, comfort);
         feel.vibrate?.(val >= 4 ? 26 : 14, comfort);
@@ -613,7 +696,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
       ctx.strokeStyle = pCol.fill;
       ctx.fillStyle = pCol.fill;
       ctx.lineWidth = comfort ? 1.2 : 1.6;
-      if (comfort) ctx.setLineDash([3, 3]);
+      if (comfort) ctx.setLineDash(COMFORT_GHOST_DASH);
       for (let i = 0; i < 8; i += 2) {
         const gx = engine.curX + PIECE_SHAPES[base + i];
         const gy = engine.ghostY + PIECE_SHAPES[base + i + 1] - HIDDEN_ROWS;
@@ -717,25 +800,9 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     }
 
     // Stat cards (LINES, LEVEL, COMBO)
-    const drawStatBox = (y, label, valText, highlight = false) => {
-      ctx.fillStyle = theme.panelBg;
-      ctx.strokeStyle = highlight ? theme.dropBorder : theme.panelBorder;
-      ctx.lineWidth = 1.2;
-      drawRoundRect(ctx, sideX, y, sideW, 64, 10);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = theme.label;
-      ctx.font = "700 11px system-ui, -apple-system, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(label, sideX + sideW * 0.5, y + 22);
-      ctx.fillStyle = highlight ? "#fbbf24" : theme.value;
-      ctx.font = "800 20px system-ui, -apple-system, sans-serif";
-      ctx.fillText(valText, sideX + sideW * 0.5, y + 48);
-    };
-
-    drawStatBox(BOARD_Y + 110, "LINES", `${engine.lines}`);
-    drawStatBox(BOARD_Y + 186, "LEVEL", `${engine.level}`);
-    drawStatBox(BOARD_Y + 262, "COMBO", engine.combo > 0 ? `×${engine.combo}` : "—", engine.combo >= 2);
+    drawStatBox(ctx, theme, sideX, sideW, BOARD_Y + 110, "LINES", `${engine.lines}`);
+    drawStatBox(ctx, theme, sideX, sideW, BOARD_Y + 186, "LEVEL", `${engine.level}`);
+    drawStatBox(ctx, theme, sideX, sideW, BOARD_Y + 262, "COMBO", engine.combo > 0 ? `×${engine.combo}` : "—", engine.combo >= 2);
 
     // 8. Decoupled Bottom Touch Strip (y = 546..624, zero thumb occlusion)
     ctx.fillStyle = theme.railBg;
@@ -785,7 +852,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     }
 
     // 10. Floating pop text & FeelKit particles/rings
-    feel.render(ctx, comfort);
+    feel.render(ctx);
 
     if (popTimer > 0 && popText) {
       ctx.save();
@@ -976,7 +1043,22 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const code = e.code;
+    const target = e.target;
+    const active = document.activeElement;
+    const isInteractive = (el) =>
+      Boolean(
+        el &&
+          (el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            el.tagName === "BUTTON" ||
+            el.isContentEditable ||
+            (typeof el.closest === "function" && el.closest("[data-ui-control]")))
+      );
+    if (code !== "Escape" && (isInteractive(target) || isInteractive(active))) {
+      return;
+    }
     if (
       code === "ArrowLeft" ||
       code === "ArrowRight" ||
@@ -1104,6 +1186,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     onExit?.();
   });
 
+  modeBar.addEventListener("click", onModeClick);
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("pointermove", onPointerMove, { passive: false });
   canvas.addEventListener("pointerup", onPointerUp, { passive: false });
@@ -1124,6 +1207,7 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     cancelAnimationFrame(rafId);
     cachedBgGrad = null;
     persistScore();
+    modeBar.removeEventListener("click", onModeClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
