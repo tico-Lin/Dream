@@ -376,7 +376,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
 
     if (flags & (EVT_HAZARD | EVT_MISS)) {
       audio?.playHitFeedback?.("MISS");
-      feel.addShake(comfort ? 3 : 6.5, comfort);
+      feel.addShake(0.44, comfort);
       feel.spawnRing(ex, ey, 10, 48, comfort ? "#cf8da9" : "#fb7185", 0.28, 2.8, comfort);
       feel.vibrate([16, 20, 16], comfort);
     }
