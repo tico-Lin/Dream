@@ -1,7 +1,8 @@
 /**
  * NEON WHACK — Cartridge #42 Renderer, Multi-Touch/Keyboard & Audio Controller
  * Zero external dependencies, pure ESM, 360x640 portrait PWA + Tauri v2 desktop parity.
- * >=92px WCAG AAA pads, 3-state geometric dual-coding, comfortMode, Test 58 pause safety.
+ * >=92px WCAG AAA pads, 3-state geometric dual-coding, dailySeed determinism,
+ * per-tier DRM2- trackId persistence, comfortMode, Test 58 pause safety.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -79,24 +80,65 @@ const GRID_W = GRID_COLS * PAD_SIZE + (GRID_COLS - 1) * PAD_GAP; // 312
 const GRID_X = (WORLD_W - GRID_W) * 0.5; // 24
 const GRID_Y = SAFE_TOP_Y + 64; // 230..542
 
-export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreSaved }) {
+/**
+ * Anti-inflation rank derived from score normalized by mode scoreMult.
+ */
+function computeWhackRank(score, scoreMult = 1.25) {
+  const raw = Math.round(score / (scoreMult || 1));
+  if (raw >= 700) return "S";
+  if (raw >= 420) return "A";
+  if (raw >= 180) return "B";
+  return "C";
+}
+
+function readTierBest(modeId) {
+  const rec = loadState().records?.["neon-whack"];
+  const tierBest = rec?.tracks?.[modeId]?.bestScore;
+  if (Number.isFinite(tierBest)) return tierBest;
+  return modeId === "standard" ? rec?.bestScore || 0 : 0;
+}
+
+function isInteractiveControl(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "BUTTON" ||
+    tag === "A" ||
+    Boolean(el.isContentEditable)
+  );
+}
+
+export function mountNeonWhack(
+  container,
+  { audio, getSettings, onExit, onScoreSaved, dailySeed = null }
+) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
   container.style.touchAction = "none";
+
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 26701;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.style.width = "100%";
   canvas.style.height = "100%";
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹地鼠衝刺九宮格畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-  const engine = new NeonWhackEngine("standard", (Date.now() & 0xffff) || 26701);
+  const engine = new NeonWhackEngine("standard", resolveRunSeed());
   const feel = new FeelKit();
 
-  let bestScore = loadState().records["neon-whack"]?.bestScore || 0;
+  let bestScore = readTierBest(engine.modeId);
   let scoreSavedForRun = false;
   let resumeGraceUntil = 0;
   let elapsed = 0;
@@ -114,7 +156,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
       <div style="display:flex;gap:14px;align-items:baseline;font-variant-numeric:tabular-nums;">
         <div style="text-align:center;">
           <div style="font-size:10px;opacity:0.72;letter-spacing:0.08em;">SCORE</div>
-          <div id="nwScore" style="font-size:20px;font-weight:800;color:#00f5d4;">0</div>
+          <div id="nwScore" aria-live="polite" style="font-size:20px;font-weight:800;color:#00f5d4;">0</div>
         </div>
         <div style="text-align:center;">
           <div style="font-size:10px;opacity:0.72;letter-spacing:0.08em;">TIME</div>
@@ -127,11 +169,11 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
       </div>
       <button type="button" data-ui-control="1" id="nwRestartBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 12px;" aria-label="重新開始">↻</button>
     </div>
-    <div style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
+    <div id="nwModeBar" role="group" aria-label="難度模式" style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
       ${Object.values(WHACK_MODES)
         .map(
           (m) =>
-            `<button type="button" data-ui-control="1" data-mode="${m.id}" class="ghost-btn nw-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`
+            `<button type="button" data-ui-control="1" data-mode="${m.id}" aria-pressed="${m.id === engine.modeId ? "true" : "false"}" class="ghost-btn nw-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`
         )
         .join("")}
     </div>
@@ -143,6 +185,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "nwOvTitle");
+  overlay.setAttribute("aria-label", "霓虹地鼠衝刺狀態選單");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.78);backdrop-filter:blur(4px);padding:20px;";
   overlay.innerHTML = `
@@ -162,6 +205,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   const bestEl = hud.querySelector("#nwBest");
   const backBtn = hud.querySelector("#nwBackBtn");
   const restartBtn = hud.querySelector("#nwRestartBtn");
+  const modeBar = hud.querySelector("#nwModeBar");
   const modeBtns = Array.from(hud.querySelectorAll(".nw-mode-btn"));
   const ovTitle = overlay.querySelector("#nwOvTitle");
   const ovBody = overlay.querySelector("#nwOvBody");
@@ -171,6 +215,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   function syncModeButtons() {
     for (const btn of modeBtns) {
       const active = btn.dataset.mode === engine.modeId;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
       btn.style.color = active ? "#00f5d4" : "#cbd5e1";
       btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.55)";
@@ -188,45 +233,49 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   }
 
   function showOverlay(mode) {
+    const dailyTag = hasDailySeed ? "・每日同盤" : "";
     if (mode === "paused") {
-      ovTitle.textContent = "已暫停";
+      ovTitle.textContent = `已暫停${dailyTag}`;
       ovTitle.style.color = "#38bdf8";
-      ovBody.textContent = `剩餘 ${engine.timeLeft.toFixed(1)} 秒 ・ 分數 ${engine.score}`;
+      ovBody.textContent = `${engine.cfg.label} ・ 剩餘 ${engine.timeLeft.toFixed(1)} 秒 ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "繼續衝刺";
       overlay.style.display = "flex";
-      ovPrimary?.focus?.();
+      ovPrimary?.focus?.({ preventScroll: true });
     } else if (mode === "gameover") {
-      ovTitle.textContent = "時間到";
+      const rank = computeWhackRank(engine.score, engine.cfg.scoreMult);
+      ovTitle.textContent = `時間到${dailyTag}`;
       ovTitle.style.color = "#00f5d4";
-      ovBody.textContent = `命中 ${engine.hits} 次 ・ 最高連擊 ×${engine.maxCombo} ・ 分數 ${engine.score}`;
+      ovBody.textContent = `${engine.cfg.label} ・ 評價 ${rank} ・ 命中 ${engine.hits} 次 ・ 最高連擊 ×${engine.maxCombo} ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "再衝一局";
       overlay.style.display = "flex";
-      ovPrimary?.focus?.();
+      ovPrimary?.focus?.({ preventScroll: true });
     } else {
       overlay.style.display = "none";
     }
   }
 
   function saveFinalScore() {
-    if (scoreSavedForRun) return;
+    if (scoreSavedForRun || engine.score <= 0) return;
     scoreSavedForRun = true;
-    const prevBest = loadState().records["neon-whack"]?.bestScore || 0;
+    const rank = computeWhackRank(engine.score, engine.cfg.scoreMult);
     const res = recordGameResult("neon-whack", {
       score: engine.score,
-      bestCombo: engine.maxCombo,
-      detail: `${engine.cfg.label}・命中 ${engine.hits}`,
+      combo: engine.maxCombo,
+      rank,
+      trackId: engine.modeId,
     });
-    bestScore = res?.bestScore ?? Math.max(bestScore, engine.score);
+    const tierBest = res?.record?.tracks?.[engine.modeId]?.bestScore;
+    bestScore = Number.isFinite(tierBest) ? tierBest : Math.max(bestScore, engine.score);
     bestEl.textContent = String(bestScore);
-    if (engine.score > prevBest && engine.score > 0) {
-      audio?.playNewBestFanfare?.();
-    }
     onScoreSaved?.(res);
   }
 
   function resetRun(nextMode = engine.modeId) {
+    saveFinalScore();
     scoreSavedForRun = false;
-    engine.reset(nextMode, (Date.now() & 0xffff) || 26701);
+    engine.reset(nextMode, resolveRunSeed());
+    bestScore = readTierBest(engine.modeId);
+    bestEl.textContent = String(bestScore);
     feel.reset?.();
     bannerText = "";
     bannerTimer = 0;
@@ -253,7 +302,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   function processEngineEvents(comfort) {
     const n = engine.consumeEvents();
     if (n === 0) return;
-    const now = audio?.ctx?.currentTime || 0;
+    const now = audio?.currentTime || 0;
     const pal = comfort ? PALETTE.comfort : PALETTE.vivid;
 
     for (let i = 0; i < n; i++) {
@@ -272,16 +321,16 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
         const pt = cellCenter(cell);
         feel.spawnBurst(pt.x, pt.y, comfort ? 7 : 15, pal.gold, 85, 260, 3.8, comfort);
         feel.spawnRing(pt.x, pt.y, 14, comfort ? 42 : 56, pal.gold, 0.32, 3.0, comfort);
-        if (!comfort) {
-          feel.hitStopSec = 0.02;
-          feel.addShake(0.28, comfort);
-        }
+        feel.triggerHitStop(0.02, comfort);
+        feel.addShake(0.28, comfort);
+        feel.vibrate(14, comfort);
         triggerBanner(`+${val} ★`, pal.gold, 0.7);
       } else if (type === EVT_HIT_HAZARD) {
         audio?.playBass?.(now, 38, 0.24, 0.34);
         const pt = cellCenter(cell);
         feel.spawnBurst(pt.x, pt.y, comfort ? 6 : 12, pal.hazard, 70, 210, 3.5, comfort);
         feel.addShake(0.5, comfort);
+        feel.vibrate(24, comfort);
         triggerBanner("避開紅刺 -15", pal.hazard, 0.85);
       } else if (type === EVT_MISS_EMPTY) {
         audio?.playUiClick?.(300);
@@ -297,22 +346,25 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
     syncHud();
   }
 
-  // Coordinate mapping (letterboxed 360x640)
+  // Coordinate mapping (letterboxed 360x640, cached scalars for zero per-frame layout reads)
+  let viewDpr = 1;
+  let viewW = WORLD_W;
+  let viewH = WORLD_H;
   let viewScale = 1;
   let viewOffsetX = 0;
   let viewOffsetY = 0;
 
   function resize() {
     const rect = container.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
+    viewDpr = Math.min(window.devicePixelRatio || 1, 2);
+    viewW = Math.max(1, Math.floor(rect.width));
+    viewH = Math.max(1, Math.floor(rect.height));
+    canvas.width = Math.floor(viewW * viewDpr);
+    canvas.height = Math.floor(viewH * viewDpr);
 
-    viewScale = Math.min(w / WORLD_W, h / WORLD_H);
-    viewOffsetX = (w - WORLD_W * viewScale) * 0.5;
-    viewOffsetY = (h - WORLD_H * viewScale) * 0.5;
+    viewScale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+    viewOffsetX = (viewW - WORLD_W * viewScale) * 0.5;
+    viewOffsetY = (viewH - WORLD_H * viewScale) * 0.5;
   }
   resize();
 
@@ -354,17 +406,35 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
   }
 
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const activeInteractive =
+      isInteractiveControl(e.target) || isInteractiveControl(document.activeElement);
+
     if (e.key === "Escape") {
+      if (e.repeat) return;
       e.preventDefault();
-      onExit?.();
+      if (engine.state === "playing") {
+        engine.pause();
+        showOverlay("paused");
+      } else if (engine.state === "paused") {
+        resumeFromPause();
+      } else {
+        saveFinalScore();
+        onExit?.();
+      }
+      return;
+    }
+    if (activeInteractive && (e.key === " " || e.key === "Enter")) {
       return;
     }
     if (e.key === "r" || e.key === "R") {
+      if (e.repeat || activeInteractive) return;
       e.preventDefault();
       resetRun();
       return;
     }
     if (e.key === "p" || e.key === "P") {
+      if (e.repeat || activeInteractive) return;
       e.preventDefault();
       if (engine.state === "playing") {
         engine.pause();
@@ -375,6 +445,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
       return;
     }
     if ((e.key === " " || e.key === "Enter") && engine.state !== "playing") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.state === "paused") resumeFromPause();
       else if (engine.state === "gameover") resetRun();
@@ -384,6 +455,7 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
       }
       return;
     }
+    if (e.repeat || activeInteractive) return;
     const mapped = KEY_TO_CELL[e.key.toLowerCase()];
     if (mapped !== undefined && engine.state !== "paused" && engine.state !== "gameover") {
       e.preventDefault();
@@ -410,34 +482,42 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
     if (document.hidden) onAutoPause();
   }
 
-  backBtn.addEventListener("click", () => {
-    backBtn.blur();
+  function onBackClick(e) {
+    if (e?.detail > 0) backBtn.blur();
     audio?.playUiClick?.(520);
+    saveFinalScore();
     onExit?.();
-  });
-  restartBtn.addEventListener("click", () => {
-    restartBtn.blur();
+  }
+  function onRestartClick(e) {
+    if (e?.detail > 0) restartBtn.blur();
     audio?.playUiClick?.(640);
     resetRun();
-  });
-  for (const btn of modeBtns) {
-    btn.addEventListener("click", () => {
-      btn.blur();
-      audio?.playUiClick?.(680);
-      resetRun(btn.dataset.mode);
-    });
   }
-  ovPrimary.addEventListener("click", () => {
-    ovPrimary.blur();
+  function onModeBarClick(e) {
+    const btn = e.target?.closest?.(".nw-mode-btn");
+    if (!btn) return;
+    if (e?.detail > 0) btn.blur();
+    audio?.playUiClick?.(680);
+    resetRun(btn.dataset.mode);
+  }
+  function onOvPrimaryClick(e) {
+    if (e?.detail > 0) ovPrimary.blur();
     audio?.playUiClick?.(720);
     if (engine.state === "paused") resumeFromPause();
     else resetRun();
-  });
-  ovExit.addEventListener("click", () => {
-    ovExit.blur();
+  }
+  function onOvExitClick(e) {
+    if (e?.detail > 0) ovExit.blur();
     audio?.playUiClick?.(520);
+    saveFinalScore();
     onExit?.();
-  });
+  }
+
+  backBtn.addEventListener("click", onBackClick);
+  restartBtn.addEventListener("click", onRestartClick);
+  modeBar.addEventListener("click", onModeBarClick);
+  ovPrimary.addEventListener("click", onOvPrimaryClick);
+  ovExit.addEventListener("click", onOvExitClick);
 
   canvas.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("resize", resize);
@@ -503,14 +583,11 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
 
   function render(comfort) {
     const pal = comfort ? PALETTE.comfort : PALETTE.vivid;
-    const dpr = canvas.width / Math.max(1, container.clientWidth || WORLD_W);
-    const cw = canvas.width / dpr;
-    const ch = canvas.height / dpr;
 
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(viewDpr, 0, 0, viewDpr, 0, 0);
     ctx.fillStyle = pal.bgTop;
-    ctx.fillRect(0, 0, cw, ch);
+    ctx.fillRect(0, 0, viewW, viewH);
 
     const sx = feel.shakeX || 0;
     const sy = feel.shakeY || 0;
@@ -617,13 +694,17 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
 
     // Ready cue
     if (engine.state === "ready") {
-      const pulse = 0.72 + Math.sin(elapsed * 4.5) * 0.2;
+      const pulse = comfort ? 0.85 : 0.72 + Math.sin(elapsed * 4.5) * 0.2;
       ctx.save();
       ctx.globalAlpha = pulse;
       ctx.fillStyle = pal.core;
       ctx.font = "800 16px system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("點擊任一光格開始 45 秒衝刺", WORLD_W * 0.5, GRID_Y + GRID_W + 34);
+      ctx.fillText(
+        hasDailySeed ? "點擊任一光格開始衝刺・每日同盤" : `點擊任一光格開始 ${engine.cfg.duration} 秒衝刺`,
+        WORLD_W * 0.5,
+        GRID_Y + GRID_W + 34
+      );
       ctx.restore();
     }
 
@@ -672,7 +753,15 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      saveFinalScore();
+      feel.reset?.();
       bgGrad = null;
+      bgGradComfort = null;
+      backBtn.removeEventListener("click", onBackClick);
+      restartBtn.removeEventListener("click", onRestartClick);
+      modeBar.removeEventListener("click", onModeBarClick);
+      ovPrimary.removeEventListener("click", onOvPrimaryClick);
+      ovExit.removeEventListener("click", onOvExitClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onKeyDown);
