@@ -248,6 +248,10 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     engine.clearEvents();
   }
 
+  let cachedBgGrad = null;
+  let cachedBgComfort = null;
+  let cachedBgH = -1;
+
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
@@ -255,11 +259,16 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Full canvas backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, theme.bgTop);
-    bgGrad.addColorStop(1, theme.bgBottom);
-    ctx.fillStyle = bgGrad;
+    // Full canvas backdrop (cached per viewport height & comfortMode)
+    if (!cachedBgGrad || cachedBgComfort !== comfort || cachedBgH !== viewH) {
+      const g = ctx.createLinearGradient(0, 0, 0, viewH);
+      g.addColorStop(0, theme.bgTop);
+      g.addColorStop(1, theme.bgBottom);
+      cachedBgGrad = g;
+      cachedBgComfort = comfort;
+      cachedBgH = viewH;
+    }
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
     // Logical 360x640 transform with feel shake
@@ -582,5 +591,6 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    cachedBgGrad = null;
   };
 }

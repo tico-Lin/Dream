@@ -458,6 +458,9 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     ctx.restore();
   }
 
+  let cachedBgGrad = null;
+  let cachedBgComfort = null;
+
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
     ctx.save();
@@ -470,11 +473,15 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
-    // Backdrop gradient
-    const bgGrad = ctx.createLinearGradient(0, SAFE_TOP_Y, 0, WORLD_H);
-    bgGrad.addColorStop(0, comfort ? "#101827" : "#0b1326");
-    bgGrad.addColorStop(1, comfort ? "#0c1320" : "#070c18");
-    ctx.fillStyle = bgGrad;
+    // Backdrop gradient (cached per comfortMode)
+    if (!cachedBgGrad || cachedBgComfort !== comfort) {
+      const g = ctx.createLinearGradient(0, SAFE_TOP_Y, 0, WORLD_H);
+      g.addColorStop(0, comfort ? "#101827" : "#0b1326");
+      g.addColorStop(1, comfort ? "#0c1320" : "#070c18");
+      cachedBgGrad = g;
+      cachedBgComfort = comfort;
+    }
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
     // Draw tubes & orbs
@@ -657,6 +664,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", resize);
+      cachedBgGrad = null;
       container.innerHTML = "";
     },
   };
