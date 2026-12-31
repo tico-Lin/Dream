@@ -701,6 +701,22 @@ export const GAME_REGISTRY = [
     },
   },
   {
+    id: "prism-boxes",
+    title: "棱鏡點格",
+    enTitle: "PRISM BOXES",
+    category: "策略對弈",
+    tagline: "4×4 空間點格奪陣與連下對弈，內建輕鬆／標準／挑戰三檔鏈長 AI 與同機雙人 2P、雙編碼領地與無障礙對話框",
+    accent: "#22d3ee",
+    secondary: "#fb7185",
+    icon: "⊞",
+    status: "playable",
+    badge: "點格對弈",
+    load: async () => {
+      const mod = await import("./prism-boxes/index.js");
+      return mod.mountPrismBoxes;
+    },
+  },
+  {
     id: "heresy-132",
     title: "HERESY-132",
     enTitle: "LEGACY v1.60",
