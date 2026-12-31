@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 43-Cartridge Contract Verifier (v2.82.0 / Whole-Hub A11y & Teardown)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.83.0 / Phase E Wave 3 — PRISM BOXES)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -100,7 +100,7 @@ const legacy = GAME_REGISTRY.filter((g) => g.status === "legacy");
 
 // 1. Registry SSOT, unique IDs, case-sensitive disk existence & zero orphan dirs
 test("1. Registry SSOT, unique IDs, required metadata & zero orphan cartridge directories", () => {
-  assert.ok(playable.length >= 43, `Expected >= 43 playable cartridges, got ${playable.length}`);
+  assert.ok(playable.length >= 44, `Expected >= 44 playable cartridges, got ${playable.length}`);
   assert.equal(legacy.length, 1, `Expected 1 legacy cartridge, got ${legacy.length}`);
 
   const ids = new Set();
@@ -213,7 +213,7 @@ test("4. Version sync, slim sw.js (11 core entries) & README.md size guardrail (
 });
 
 // 5. Hard assertion: zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 42 cartridges
-test("5. Zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 43 cartridges", () => {
+test("5. Zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 44 cartridges", () => {
   function stripComments(src) {
     return src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
   }
@@ -596,7 +596,7 @@ test("9. Phase D Wave 2: PRISM BREAKER 3-tier difficulty, kinetic feel/audio & D
 });
 
 // ─── Test 10: Phase D Wave 3 — 42/42 FeelKit Trauma <= 1.0, Comfort Pass-Through & Zero Step-Freeze ───
-test("10. Phase D Wave 3: 43/43 FeelKit addShake <= 1.0, comfortMode pass-through & zero feel.step() freeze", () => {
+test("10. Phase D Wave 3: 44/44 FeelKit addShake <= 1.0, comfortMode pass-through & zero feel.step() freeze", () => {
   function splitTopLevelArgs(raw) {
     const args = [];
     let depth = 0;
@@ -829,7 +829,7 @@ test("12. Phase D Wave 6: SKY GLIDE 3-tier difficulty, zero-GC switch, DRM2- rou
 });
 
 // ─── Test 13: Phase D Wave 7 — 42/42 Cartridge Button CSS Parity, >=44px Touch Targets, Comfort CSS & Zero Listener Leaks ───
-test("13. Phase D Wave 7: 43/43 button CSS coverage, >=44px touch targets, comfortMode CSS & zero global listener leaks", () => {
+test("13. Phase D Wave 7: 44/44 button CSS coverage, >=44px touch targets, comfortMode CSS & zero global listener leaks", () => {
   const hubCssRaw = fs.readFileSync("styles/hub.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const selectorBlocks = hubCssRaw.replace(/\{[^}]*\}/g, "\n");
   const hubClasses = new Set(
@@ -1108,7 +1108,7 @@ test("15. Phase E Wave 2: Cartridge #43 PULSE RING radial-orbit BPM rhythm, zero
 
 
 // ─── Test 16: Whole-Hub 43/43 DOM Modal Dialog A11y, Icon-Button aria-label, DOM Teardown Hygiene & DRM2- Compatibility ───
-test("16. Whole-hub 43/43 DOM modal dialog ARIA, icon-button aria-label, DOM teardown hygiene & DRM2- compatibility", () => {
+test("16. Whole-hub 44/44 DOM modal dialog ARIA, icon-button aria-label, DOM teardown hygiene & DRM2- compatibility", () => {
   const modalViolations = [];
   const iconBtnViolations = [];
   const teardownViolations = [];
@@ -1157,6 +1157,131 @@ test("16. Whole-hub 43/43 DOM modal dialog ARIA, icon-button aria-label, DOM tea
   assert.equal(rt.ok, true);
   assert.equal(rt.state.settings.comfortMode, true);
   assert.equal(rt.state.records["neon-whack"].bestScore, 1800);
+});
+
+
+
+// ─── Test 17: Phase E Wave 3 — Cartridge #44 PRISM BOXES 4x4 Spatial Territory AI + Local 2P Contract ───
+const prismBoxesMod = await import("../src/games/prism-boxes/engine.js");
+test("17. Phase E Wave 3: Cartridge #44 PRISM BOXES 4x4 spatial territory, 3-tier AI, Local 2P & DRM2- contract", () => {
+  const {
+    PrismBoxesEngine,
+    PRISM_BOXES_MODES,
+    PRISM_BOXES_MODE_ORDER,
+    BOARD_Y,
+    SAFE_TOP,
+    EDGE_COUNT,
+    BOX_COUNT,
+    P1,
+    P2,
+    STATUS_PLAYING,
+    STATUS_OVER,
+    normalizePrismBoxesMode,
+  } = prismBoxesMod;
+
+  assert.ok(playable.length >= 44, `Expected >= 44 playable cartridges, got ${playable.length}`);
+  const pbEntry = playable.find((g) => g.id === "prism-boxes");
+  assert.ok(pbEntry && pbEntry.category === "策略對弈", "prism-boxes must be registered under 策略對弈");
+  assert.ok(BOARD_Y >= SAFE_TOP && SAFE_TOP >= 166, "PRISM BOXES BOARD_Y must respect >=166 safe zone");
+
+  // Modes & prototype-pollution defense
+  assert.deepEqual([...PRISM_BOXES_MODE_ORDER], ["easy", "standard", "challenge", "local2p"]);
+  assert.equal(PRISM_BOXES_MODES.easy.label, "輕鬆");
+  assert.equal(PRISM_BOXES_MODES.standard.label, "標準");
+  assert.equal(PRISM_BOXES_MODES.challenge.label, "挑戰");
+  assert.equal(PRISM_BOXES_MODES.local2p.label, "雙人");
+  assert.equal(normalizePrismBoxesMode("__proto__"), "standard");
+  assert.equal(normalizePrismBoxesMode(null), "standard");
+
+  // Zero-GC TypedArray buffer reuse across mode switches
+  const eng = new PrismBoxesEngine({ mode: "standard", seed: 2026083, bestScore: 3200 });
+  const edgesRef = eng.edges;
+  const boxesRef = eng.boxes;
+  const sidesRef = eng.boxSides;
+  for (const m of PRISM_BOXES_MODE_ORDER) {
+    eng.setMode(m, 2026083);
+    assert.equal(eng.edges, edgesRef, "setMode must reuse edges TypedArray (zero GC)");
+    assert.equal(eng.boxes, boxesRef, "setMode must reuse boxes TypedArray (zero GC)");
+    assert.equal(eng.boxSides, sidesRef, "setMode must reuse boxSides TypedArray (zero GC)");
+  }
+
+  // Local 2P: turn alternation, extra turn on box capture, zero AI auto-move & bestScore immutability
+  eng.setMode("local2p", 2026083);
+  assert.equal(eng.isTwoPlayer, true);
+  assert.equal(eng.turn, P1);
+  assert.equal(eng.playEdge(0), true); // box 0 top (P1) -> turn passes to P2
+  assert.equal(eng.turn, P2);
+  for (let f = 0; f < 40; f++) eng.step(0.05);
+  assert.equal(eng.turn, P2, "Local 2P step() must never auto-move AI");
+  assert.equal(eng.chooseAiEdge(), -1, "chooseAiEdge() must return -1 in Local 2P mode");
+  assert.equal(eng.executeAiTurn(), false, "executeAiTurn() must be blocked in Local 2P mode");
+
+  // Complete box 0 (edges 0, 4, 20, 21) -> P2 closes 4th edge and keeps turn!
+  assert.equal(eng.playEdge(4), true); // P2 -> turn P1
+  assert.equal(eng.playEdge(20), true); // P1 -> turn P2
+  assert.equal(eng.playEdge(21), true); // P2 closes box 0!
+  assert.equal(eng.p2Boxes, 1, "Closing 4th edge must claim box 0 for P2");
+  assert.equal(eng.turn, P2, "Claiming a box must grant an extra turn");
+
+  // Finish full Local 2P match -> bestScore must remain immutable (3200)
+  for (let e = 0; e < EDGE_COUNT && eng.status === STATUS_PLAYING; e++) {
+    if (eng.edges[e] === 0) eng.playEdge(e);
+  }
+  assert.equal(eng.status, STATUS_OVER, "Full Local 2P match must reach STATUS_OVER");
+  assert.equal(eng.p1Boxes + eng.p2Boxes, BOX_COUNT, "All 16 boxes must be claimed at game over");
+  assert.equal(eng.bestScore, 3200, "Local 2P match must never mutate single-player bestScore");
+
+  // Single-player AI full-match simulation across all 3 tiers (zero hang, finite score)
+  for (const tier of ["easy", "standard", "challenge"]) {
+    const sp = new PrismBoxesEngine({ mode: tier, seed: 2026083 + tier.length });
+    let guard = 0;
+    while (sp.status === STATUS_PLAYING && guard < 200) {
+      guard++;
+      if (sp.turn === P1) {
+        let picked = -1;
+        for (let e = 0; e < EDGE_COUNT; e++) {
+          if (sp.edges[e] === 0) {
+            picked = e;
+            break;
+          }
+        }
+        assert.ok(picked >= 0 && sp.playEdge(picked), `${tier} P1 must have legal move`);
+      } else {
+        for (let f = 0; f < 20 && sp.turn === P2 && sp.status === STATUS_PLAYING; f++) {
+          sp.step(0.05);
+        }
+      }
+    }
+    assert.equal(sp.status, STATUS_OVER, `${tier} 1P AI match must complete cleanly`);
+    assert.equal(sp.p1Boxes + sp.p2Boxes, BOX_COUNT);
+    assert.ok(Number.isFinite(sp.score) && sp.score >= 0);
+  }
+
+  // Generous >= 44px touch hit-test band around edge 0 midpoint
+  const hitEng = new PrismBoxesEngine({ mode: "standard", seed: 1 });
+  assert.equal(hitEng.hitTestEdge(44 + 34, 216 + 18), 0, "Offset +18px from edge 0 must still hit edge 0");
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("prism-boxes", { score: 2600, combo: 4, rank: "A", trackId: "standard" });
+  recordGameResult("prism-boxes", { score: 3900, combo: 6, rank: "S", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["prism-boxes"].tracks.standard.bestScore, 2600);
+  assert.equal(rt.state.records["prism-boxes"].tracks.challenge.bestScore, 3900);
+  assert.equal(rt.state.records["prism-boxes"].bestScore, 3900);
+
+  // Static A11y, DRM2- 2P isolation, zero-timer & AudioEngine real-method audit
+  const uiSrc = fs.readFileSync("src/games/prism-boxes/index.js", "utf8");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "prism-boxes/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes("if (engine.isTwoPlayer) return;"), "persistScore() must skip recordGameResult in 2P mode");
+  assert.ok(
+    /role\s*=\s*["']dialog["']|setAttribute\(\s*["']role["']\s*,\s*["']dialog["']/.test(uiSrc) &&
+    /aria-modal\s*=\s*["']true["']|setAttribute\(\s*["']aria-modal["']\s*,\s*["']true["']/.test(uiSrc),
+    "Result overlay must expose dialog ARIA"
+  );
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "prism-boxes/index.js must have zero timer leaks");
+  assert.ok(!/\bplayTone\b|\bplayNote\b/.test(uiSrc), "prism-boxes/index.js must only call real AudioEngine methods");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
