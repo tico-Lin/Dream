@@ -1134,5 +1134,6 @@ export function mountNeonTris(container, { audio, getSettings, onExit, onScoreSa
     window.removeEventListener("resize", resize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("blur", onWindowBlur);
+    container.innerHTML = "";
   };
 }
