@@ -22,7 +22,9 @@ body.comfort {
   --accent-2: #9b8cff;
 }
 
-body.comfort .game-canvas {
+body.comfort .game-canvas,
+body.comfort .bd-canvas,
+body.comfort canvas {
   filter: saturate(0.84) brightness(0.92);
 }
 
