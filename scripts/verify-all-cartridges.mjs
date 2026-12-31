@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.90.0 / Phase D — NEON BASTION dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.91.0 / Phase D — PULSE RING dailySeed (5/5 Quadrant Coverage) + A11y, Lifecycle & Comfort Guardrails)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2141,6 +2141,86 @@ test("24. NEON BASTION dailySeed, 3-tier zero-GC, anti-inflation rawScore, DRM2-
   assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradComfort = null"), "neon-bastion destroy() must clear bgGrad & bgGradComfort");
   assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "neon-bastion destroy() must detach backBtn");
   assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "neon-bastion destroy() must detach visibilitychange");
+});
+
+
+
+// 25. PULSE RING dailySeed determinism (5/5 quadrant coverage), A11y focus guards, lifecycle & comfortMode contract (v2.91.0)
+test("25. PULSE RING dailySeed (5/5 quadrants), A11y focus guards, lifecycle & comfortMode contract", () => {
+  const {
+    PulseRingEngine,
+    STATUS_READY,
+    NODE_PENDING,
+  } = pulseRingMod;
+
+  // 1) dailySeed determinism: identical seed -> identical chart across all 3 modes
+  for (const mode of ["easy", "standard", "challenge"]) {
+    const a = new PulseRingEngine({ mode, seed: 0x20270101 });
+    const b = new PulseRingEngine({ mode, seed: 0x20270101 });
+    assert.equal(a.nodeCount, b.nodeCount, `${mode} same seed must match nodeCount`);
+    assert.deepEqual(Array.from(a.nodeBeat.slice(0, a.nodeCount)), Array.from(b.nodeBeat.slice(0, b.nodeCount)));
+    assert.deepEqual(Array.from(a.nodeTime.slice(0, a.nodeCount)), Array.from(b.nodeTime.slice(0, b.nodeCount)));
+    assert.deepEqual(Array.from(a.nodeAngle.slice(0, a.nodeCount)), Array.from(b.nodeAngle.slice(0, b.nodeCount)));
+    assert.deepEqual(Array.from(a.nodeKind.slice(0, a.nodeCount)), Array.from(b.nodeKind.slice(0, b.nodeCount)));
+  }
+
+  // 2) Distinct seeds produce distinct syncopation charts on standard & challenge
+  for (const mode of ["standard", "challenge"]) {
+    const a = new PulseRingEngine({ mode, seed: 0x20270101 });
+    const c = new PulseRingEngine({ mode, seed: 0x98765432 });
+    const differs =
+      a.nodeCount !== c.nodeCount ||
+      Array.from(a.nodeTime.slice(0, a.nodeCount)).some((t, i) => Math.abs(t - c.nodeTime[i]) > 1e-4) ||
+      Array.from(a.nodeKind.slice(0, a.nodeCount)).some((k, i) => k !== c.nodeKind[i]);
+    assert.equal(differs, true, `${mode} distinct seeds must produce distinct syncopation charts`);
+  }
+
+  // 3) STATUS_READY non-advancing step invariant & anti-inflation rank
+  const readyEng = new PulseRingEngine({ mode: "challenge", seed: 0x20270101 });
+  assert.equal(readyEng.status, STATUS_READY);
+  for (let i = 0; i < 30; i++) readyEng.step(1 / 60, 0);
+  assert.equal(readyEng.elapsedSec, 0, "STATUS_READY step() must not advance elapsedSec");
+  assert.equal(readyEng.nodeState[0], NODE_PENDING, "STATUS_READY step() must keep nodes pending");
+  assert.ok(["S", "A", "B", "C"].includes(readyEng.getRank()));
+
+  // 4) Static A11y, dailySeed, lifecycle, no duplicate fanfare/lead, comfortMode & teardown audit on pulse-ring/index.js
+  const uiSrc = fs.readFileSync("src/games/pulse-ring/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "pulse-ring/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("resolveRunSeed()"), "pulse-ring/index.js must resolve daily/normal run seed");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "pulse-ring/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "pulse-ring/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes("RESUME_GUARD_MS = 180"), "pulse-ring/index.js must guard resume taps with RESUME_GUARD_MS");
+  assert.ok(uiSrc.includes("visibilitychange") && uiSrc.includes('"blur"'), "pulse-ring/index.js must auto-pause on visibilitychange and blur");
+  assert.ok(uiSrc.includes("preventScroll: true"), "pulse-ring modals must focus primary button with { preventScroll: true }");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "pulse-ring/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!uiSrc.includes("audio?.playLead?.("), "pulse-ring/index.js must not double-fire playLead alongside playHitFeedback");
+  assert.ok(!/ctx\.setLineDash\(\s*\[/.test(uiSrc), "pulse-ring/index.js must not allocate setLineDash array per frame");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "pulse-ring/index.js must have zero timer leaks");
+  assert.ok(uiSrc.includes("hitFlashAlpha * (comfort ?"), "pulse-ring/index.js must attenuate hit flash in comfortMode");
+
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onHudClick(e)");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "pulse-ring/index.js must define onKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "pulse-ring onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "pulse-ring onKeyDown must guard interactive controls");
+
+  const restartStart = uiSrc.indexOf("function restartGame(");
+  const restartEnd = uiSrc.indexOf("function resumeGame()");
+  assert.ok(restartStart > 0 && restartEnd > restartStart);
+  const restartBody = uiSrc.slice(restartStart, restartEnd);
+  const pIdx = restartBody.indexOf("persistScore()");
+  const rIdx = restartBody.indexOf("scorePersisted = false");
+  assert.ok(pIdx >= 0 && rIdx > pIdx, "restartGame() must persistScore() before resetting scorePersisted");
+
+  const destroyStart = uiSrc.indexOf("return function destroy()");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore()"), "pulse-ring destroy() must persist pending score");
+  assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradH = -1") && destroyBody.includes("bgGradComfort = null"), "pulse-ring destroy() must clear gradient cache");
+  assert.ok(destroyBody.includes('window.removeEventListener("blur", onWindowBlur)'), "pulse-ring destroy() must detach blur listener");
+  assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "pulse-ring destroy() must detach visibilitychange");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "pulse-ring destroy() must detach modeBar listener");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

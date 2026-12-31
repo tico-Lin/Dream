@@ -8,7 +8,7 @@
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { loadState, recordGameResult } from "../../core/storage.js";
+import { recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -81,7 +81,22 @@ const COMFORT = {
   panelBg: "rgba(24, 32, 48, 0.76)",
 };
 
-export function mountPulseRing(container, { audio, getSettings, onExit, onScoreSaved }) {
+const RESUME_GUARD_MS = 180;
+
+function isInteractiveControl(el) {
+  if (!el || typeof el.tagName !== "string") return false;
+  const tag = el.tagName.toUpperCase();
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "BUTTON" ||
+    Boolean(el.isContentEditable) ||
+    Boolean(el.closest?.('[data-ui-control="1"]'))
+  );
+}
+
+export function mountPulseRing(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -124,6 +139,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay";
+  overlay.setAttribute("aria-label", "光環節拍彈窗覆蓋層");
   overlay.hidden = true;
   container.appendChild(overlay);
 
@@ -131,7 +147,13 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
   const comboEl = hud.querySelector('[data-field="combo"]');
   const modeBtns = [...modeBar.querySelectorAll(".pb-mode-btn")];
 
-  const engine = new PulseRingEngine({ mode: "standard" });
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return ((Math.random() * 0x7fffffff) | 0) + 1;
+  }
+
+  const engine = new PulseRingEngine({ mode: "standard", seed: resolveRunSeed() });
   const feel = new FeelKit();
 
   const ctx = canvas.getContext("2d");
@@ -144,6 +166,9 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
   let destroyed = false;
   let paused = false;
   let scorePersisted = false;
+  let resumeGuardUntil = 0;
+  let lastHudScore = -1;
+  let lastHudCombo = -1;
 
   // Cached background gradient (rebuilt only on height or comfort change)
   let bgGrad = null;
@@ -160,12 +185,6 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   function getOffsetMs() {
     return Number(getSettings?.().audioOffsetMs) || 0;
-  }
-
-  function getBestForMode(modeId) {
-    const st = loadState();
-    const rec = st.records?.["pulse-ring"];
-    return rec?.tracks?.[modeId]?.bestScore || rec?.bestScore || 0;
   }
 
   function resize() {
@@ -192,14 +211,19 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
   }
 
   function syncHud() {
-    scoreEl.textContent = String(engine.score);
-    comboEl.textContent = String(engine.combo);
+    if (engine.score !== lastHudScore) {
+      lastHudScore = engine.score;
+      scoreEl.textContent = String(engine.score);
+    }
+    if (engine.combo !== lastHudCombo) {
+      lastHudCombo = engine.combo;
+      comboEl.textContent = String(engine.combo);
+    }
   }
 
   function persistScore() {
     if (scorePersisted || engine.score <= 0) return;
     scorePersisted = true;
-    const prevBest = getBestForMode(engine.mode);
     const saved = recordGameResult("pulse-ring", {
       score: engine.score,
       combo: engine.maxCombo,
@@ -207,19 +231,17 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
       rank: engine.getRank(),
       trackId: engine.mode,
     });
-    if (engine.score > prevBest) {
-      audio?.playNewBestFanfare?.();
-    }
     onScoreSaved?.(saved);
   }
 
   function showPauseModal() {
     paused = true;
     overlay.hidden = false;
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
     overlay.innerHTML = `
       <div class="bd-modal" role="dialog" aria-modal="true" aria-label="光環節拍暫停選單">
         <div class="bd-modal-title">已暫停</div>
-        <div class="bd-modal-sub">${engine.getModeConfig().label}模式 ・ ${engine.bpm} BPM</div>
+        <div class="bd-modal-sub">${engine.getModeConfig().label}模式 ・ ${engine.bpm} BPM${dailyTag}</div>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續演奏</button>
           <button type="button" class="bd-btn-secondary" data-action="restart" data-ui-control="1">重新開始</button>
@@ -227,18 +249,19 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector('[data-action="resume"]')?.focus?.();
+    overlay.querySelector('[data-action="resume"]')?.focus?.({ preventScroll: true });
   }
 
   function showResultModal() {
     persistScore();
     const rank = engine.getRank();
     const acc = engine.getAccuracy();
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
     overlay.hidden = false;
     overlay.innerHTML = `
       <div class="bd-modal" role="dialog" aria-modal="true" aria-label="光環節拍結算視窗">
         <div class="bd-modal-title">演奏完成 ・ 評價 ${rank}</div>
-        <div class="bd-modal-sub">${engine.getModeConfig().label} ${engine.bpm} BPM ・ 準確度 ${acc}% ・ 最大連擊 ${engine.maxCombo}</div>
+        <div class="bd-modal-sub">${engine.getModeConfig().label} ${engine.bpm} BPM${dailyTag} ・ 準確度 ${acc}% ・ 最大連擊 ${engine.maxCombo}</div>
         <div class="bd-modal-score">${engine.score}</div>
         <div class="bd-modal-sub">PERFECT ${engine.perfectCount} ・ GREAT ${engine.greatCount} ・ GOOD ${engine.goodCount} ・ MISS ${engine.missCount}</div>
         <div class="bd-modal-actions">
@@ -247,14 +270,16 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
     `;
-    overlay.querySelector('[data-action="restart"]')?.focus?.();
+    overlay.querySelector('[data-action="restart"]')?.focus?.({ preventScroll: true });
   }
 
   function restartGame(modeId = engine.mode) {
+    persistScore();
     paused = false;
     scorePersisted = false;
     hitFlashAlpha = 0;
-    engine.setMode(modeId);
+    resumeGuardUntil = performance.now() + RESUME_GUARD_MS;
+    engine.setMode(modeId, resolveRunSeed());
     overlay.hidden = true;
     syncModeButtons();
     syncHud();
@@ -265,6 +290,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
     if (!paused) return;
     paused = false;
     lastFrameMs = 0;
+    resumeGuardUntil = performance.now() + RESUME_GUARD_MS;
     overlay.hidden = true;
     audio?.playUiClick?.(760);
   }
@@ -302,6 +328,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   function handleTapAction() {
     if (paused || engine.status === STATUS_FINISHED) return;
+    if (performance.now() < resumeGuardUntil) return;
     audio?.unlock?.();
     const comfort = isComfort();
     const wasReady = engine.status === STATUS_READY;
@@ -315,7 +342,6 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
     if (grade === GRADE_PERFECT) {
       const note = LEAD_SCALE[engine.combo % LEAD_SCALE.length];
       audio?.playHitFeedback?.("PERFECT", engine.combo, note);
-      audio?.playLead?.(0, note, 0.16, 0.18, false);
       feel.addShake(0.24, comfort);
       feel.vibrate(14, comfort);
       hitFlashAlpha = 1.0;
@@ -340,12 +366,16 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   function onKeyDown(e) {
     if (e.repeat) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Escape") {
       if (engine.status === STATUS_PLAYING) {
         e.preventDefault();
         if (paused) resumeGame();
         else showPauseModal();
       }
+      return;
+    }
+    if (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
       return;
     }
     if (e.key === " " || e.key === "Enter" || e.key === "j" || e.key === "J" || e.key === "f" || e.key === "F") {
@@ -394,6 +424,12 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   function onVisibilityChange() {
     if (document.hidden && engine.status === STATUS_PLAYING && !paused) {
+      showPauseModal();
+    }
+  }
+
+  function onWindowBlur() {
+    if (engine.status === STATUS_PLAYING && !paused) {
       showPauseModal();
     }
   }
@@ -465,7 +501,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
         ctx.beginPath();
         ctx.arc(nx, ny, approachR, 0, Math.PI * 2);
         ctx.strokeStyle = fill;
-        ctx.globalAlpha = Math.max(0.15, 1 - beatsAhead / 3.2);
+        ctx.globalAlpha = Math.max(0.15, 1 - beatsAhead / 3.2) * (comfort ? 0.55 : 1);
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.globalAlpha = 1;
@@ -497,7 +533,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
       const fx = RING_CX + Math.cos(hitFlashAngle) * RING_R;
       const fy = RING_CY + Math.sin(hitFlashAngle) * RING_R;
       ctx.save();
-      ctx.globalAlpha = hitFlashAlpha;
+      ctx.globalAlpha = hitFlashAlpha * (comfort ? 0.45 : 1);
       ctx.beginPath();
       ctx.arc(fx, fy, 14 + (1 - hitFlashAlpha) * 28, 0, Math.PI * 2);
       ctx.strokeStyle = theme.hitRing;
@@ -574,7 +610,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
     ctx.fill();
 
     // Live judgment or concise hint
-    let msg = "指針重合圓點／菱形時點擊任意處";
+    let msg = hasDailySeed ? "每日同盤 ・ 指針重合節點時點擊" : "指針重合圓點／菱形時點擊任意處";
     let msgColor = theme.textSub;
     if (engine.lastJudgeTimer > 0) {
       if (engine.lastGrade === GRADE_PERFECT) {
@@ -632,6 +668,7 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
 
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
   canvas.addEventListener("pointerdown", onPointerDown);
   hud.addEventListener("click", onHudClick);
@@ -645,8 +682,11 @@ export function mountPulseRing(container, { audio, getSettings, onExit, onScoreS
     persistScore();
     if (rafId) cancelAnimationFrame(rafId);
     bgGrad = null;
+    bgGradH = -1;
+    bgGradComfort = null;
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("pointerdown", onPointerDown);
     hud.removeEventListener("click", onHudClick);
