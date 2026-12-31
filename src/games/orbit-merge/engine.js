@@ -1,6 +1,8 @@
 /**
- * Dream 2.0 — ORBIT MERGE Headless 2D Circle Physics & Merge Engine
+ * Dream 2.0 — ORBIT MERGE Headless 2D Circle Physics & Merge Engine (v2.89.0)
  * Zero external dependencies, fixed-pool zero-GC TypedArray SoA solver,
+ * 3-tier objective difficulty (easy / standard / challenge), deterministic
+ * mulberry32 PRNG for dailySeed parity, anti-inflation rawScore ranking,
  * 6-substep collision + Baumgarte position correction, triple-merge lock,
  * danger-line grace timer, drop cooldown, and supernova max-tier resolution.
  */
@@ -40,9 +42,87 @@ export const EVT_SUPERNOVA = 2;
 export const EVT_DROP = 3;
 export const EVT_GAME_OVER = 4;
 
+export const ORBIT_MERGE_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+
+export const ORBIT_MERGE_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    dangerLimitSec: 3.6,
+    dropCooldownSec: 0.36,
+    gravity: 1200,
+    maxDroppableTier: 3,
+    dropWeightExp: 1.55,
+    comboWindowSec: 1.55,
+    scoreMult: 0.85,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    dangerLimitSec: DANGER_LIMIT_SEC,
+    dropCooldownSec: DROP_COOLDOWN_SEC,
+    gravity: GRAVITY,
+    maxDroppableTier: MAX_DROPPABLE_TIER,
+    dropWeightExp: 1.35,
+    comboWindowSec: COMBO_WINDOW_SEC,
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    dangerLimitSec: 1.7,
+    dropCooldownSec: 0.48,
+    gravity: 1460,
+    maxDroppableTier: MAX_DROPPABLE_TIER,
+    dropWeightExp: 1.12,
+    comboWindowSec: 1.0,
+    scoreMult: 1.25,
+  }),
+});
+
+export function normalizeOrbitMergeMode(mode) {
+  return typeof mode === "string" && Object.prototype.hasOwnProperty.call(ORBIT_MERGE_MODES, mode)
+    ? mode
+    : "standard";
+}
+
+export function makeMulberry32(seed = 2026) {
+  let a = (Number(seed) >>> 0) || 1;
+  return function nextRand() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function computeOrbitMergeRank(rawScore, maxTierReached = 0) {
+  if (rawScore >= 3000 || maxTierReached >= 8) return "S";
+  if (rawScore >= 1400 || maxTierReached >= 6) return "A";
+  if (rawScore >= 500 || maxTierReached >= 4) return "B";
+  return "C";
+}
+
 export class OrbitMergeEngine {
-  constructor(rng = Math.random) {
-    this._rng = rng;
+  constructor(rngOrOpts = Math.random, options = {}) {
+    let initialRng = Math.random;
+    let initialMode = "standard";
+
+    if (typeof rngOrOpts === "function") {
+      initialRng = rngOrOpts;
+      initialMode = options?.mode;
+    } else if (rngOrOpts && typeof rngOrOpts === "object") {
+      if (typeof rngOrOpts.rng === "function") {
+        initialRng = rngOrOpts.rng;
+      } else if (Number.isFinite(rngOrOpts.seed)) {
+        initialRng = makeMulberry32(rngOrOpts.seed);
+      }
+      initialMode = rngOrOpts.mode;
+    }
+
+    this._rng = initialRng;
+    this.mode = normalizeOrbitMergeMode(initialMode);
+    this.modeSpec = ORBIT_MERGE_MODES[this.mode];
 
     // Pre-allocated SoA entity pool (zero GC during gameplay)
     this.active = new Uint8Array(MAX_BODIES);
@@ -76,13 +156,26 @@ export class OrbitMergeEngine {
     this.reset();
   }
 
-  reset() {
+  setMode(mode, nextRng = null) {
+    this.mode = normalizeOrbitMergeMode(mode);
+    this.modeSpec = ORBIT_MERGE_MODES[this.mode];
+    this.reset(nextRng);
+  }
+
+  reset(nextRng = null) {
+    if (typeof nextRng === "function") {
+      this._rng = nextRng;
+    } else if (Number.isFinite(nextRng)) {
+      this._rng = makeMulberry32(nextRng);
+    }
+
     this.active.fill(0);
     this.settled.fill(0);
     this.merging.fill(0);
     this.evtCount = 0;
 
     this.bodyCount = 0;
+    this.rawScore = 0;
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -103,10 +196,10 @@ export class OrbitMergeEngine {
 
   _rollNextTier() {
     if (this.dropCount < 2) return 0;
-    const cap = Math.min(MAX_DROPPABLE_TIER, Math.max(2, this.maxTierReached + 1));
+    const cap = Math.min(this.modeSpec.maxDroppableTier, Math.max(2, this.maxTierReached + 1));
     const u = this._rng();
     // Weighted toward smaller planets for satisfying stacking
-    const weighted = Math.floor(Math.pow(u, 1.35) * (cap + 1));
+    const weighted = Math.floor(Math.pow(u, this.modeSpec.dropWeightExp) * (cap + 1));
     return Math.max(0, Math.min(cap, weighted));
   }
 
@@ -180,7 +273,7 @@ export class OrbitMergeEngine {
     if (slot === -1) return -1;
 
     this.dropCount += 1;
-    this.cooldown = DROP_COOLDOWN_SEC;
+    this.cooldown = this.modeSpec.dropCooldownSec;
     this.currentTier = this.nextTier;
     this.nextTier = this._rollNextTier();
     this.setAimX(this.aimX);
@@ -229,7 +322,7 @@ export class OrbitMergeEngine {
 
     if (anyOverDanger) {
       this.dangerTimer += dt;
-      if (this.dangerTimer >= DANGER_LIMIT_SEC) {
+      if (this.dangerTimer >= this.modeSpec.dangerLimitSec) {
         this.gameOver = true;
         this._pushEvent(EVT_GAME_OVER, WORLD_W * 0.5, DANGER_Y, this.maxTierReached, this.maxCombo, 0, this.score);
       }
@@ -243,11 +336,12 @@ export class OrbitMergeEngine {
     const stepScale = subDt * 360;
     const airDamp = Math.pow(AIR_DAMP, stepScale);
     const floorDamp = Math.pow(0.6, stepScale);
+    const gravity = this.modeSpec.gravity;
     for (let i = 0; i < MAX_BODIES; i++) {
       if (!this.active[i]) continue;
 
       let vx = this.vx[i] * airDamp;
-      let vy = (this.vy[i] + GRAVITY * subDt) * airDamp;
+      let vy = (this.vy[i] + gravity * subDt) * airDamp;
 
       const spSq = vx * vx + vy * vy;
       if (spSq > MAX_SPEED * MAX_SPEED) {
@@ -390,18 +484,22 @@ export class OrbitMergeEngine {
 
       this.combo = Math.min(12, this.combo + 1);
       if (this.combo > this.maxCombo) this.maxCombo = this.combo;
-      this.comboTimer = COMBO_WINDOW_SEC;
+      this.comboTimer = this.modeSpec.comboWindowSec;
       const comboMult = 1 + Math.min(this.combo - 1, 8) * 0.25;
 
       if (t >= MAX_TIER) {
         // Max-tier supernova annihilation: clears space + massive bonus + gentle radial wave
-        const gain = Math.round(SUPERNOVA_BONUS * comboMult);
+        const rawGain = Math.round(SUPERNOVA_BONUS * comboMult);
+        const gain = Math.round(rawGain * this.modeSpec.scoreMult);
+        this.rawScore += rawGain;
         this.score += gain;
         this._applySupernovaPush(mx, my);
         this._pushEvent(EVT_SUPERNOVA, mx, my, MAX_TIER, this.combo, getMergeMidi(MAX_TIER, this.combo), gain);
       } else {
         const nextTier = t + 1;
-        const gain = Math.round(PLANETS[nextTier].score * comboMult);
+        const rawGain = Math.round(PLANETS[nextTier].score * comboMult);
+        const gain = Math.round(rawGain * this.modeSpec.scoreMult);
+        this.rawScore += rawGain;
         this.score += gain;
         this.spawnBody(nextTier, mx, my, mvx, mvy, 1);
         this._pushEvent(EVT_MERGE, mx, my, nextTier, this.combo, getMergeMidi(nextTier, this.combo), gain);
@@ -425,19 +523,18 @@ export class OrbitMergeEngine {
   }
 
   getRank() {
-    if (this.score >= 3000 || this.maxTierReached >= 8) return "S";
-    if (this.score >= 1400 || this.maxTierReached >= 6) return "A";
-    if (this.score >= 500 || this.maxTierReached >= 4) return "B";
-    return "C";
+    return computeOrbitMergeRank(this.rawScore, this.maxTierReached);
   }
 
   getSummary() {
     return {
       score: this.score,
+      rawScore: this.rawScore,
       combo: this.maxCombo,
       rank: this.getRank(),
       accuracy: Math.min(100, Math.round(((this.maxTierReached + 1) / PLANETS.length) * 100)),
       maxTier: this.maxTierReached,
+      trackId: this.mode,
     };
   }
 }

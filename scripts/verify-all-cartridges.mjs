@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.88.0 / Phase D — NEON SLICE dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.89.0 / Phase D — ORBIT MERGE 3-Tier + dailySeed + Per-Tier DRM2- Tracks & Anti-Inflation Rank)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1835,6 +1835,159 @@ test("22. Phase D: NEON SLICE dailySeed determinism, zero-GC switch, anti-inflat
   const destroyBody = uiSrc.slice(destroyStart);
   assert.ok(destroyBody.includes("saveFinalScore()"), "destroy() must persist pending score");
   assert.ok(destroyBody.includes("bgGrad = null"), "destroy() must clear cached bgGrad");
+});
+
+
+// ─── Test 23: Phase D — ORBIT MERGE 3-Tier Difficulty, dailySeed Determinism, Zero-GC Switch, Anti-Inflation Rank, Evolution Strip & A11y ───
+const orbitMergeMod = await import("../src/games/orbit-merge/engine.js");
+const orbitPlanetsMod = await import("../src/games/orbit-merge/planets.js");
+test("23. Phase D: ORBIT MERGE 3-tier difficulty, dailySeed determinism, zero-GC switch, anti-inflation rank & A11y", () => {
+  const {
+    OrbitMergeEngine,
+    ORBIT_MERGE_MODES,
+    ORBIT_MERGE_MODE_ORDER,
+    normalizeOrbitMergeMode,
+    makeMulberry32,
+    computeOrbitMergeRank,
+    EVT_SUPERNOVA,
+    EVT_GAME_OVER,
+  } = orbitMergeMod;
+  const {
+    WORLD_W,
+    WORLD_H,
+    DROP_Y,
+    DANGER_Y,
+    DANGER_LIMIT_SEC,
+    MAX_DROPPABLE_TIER,
+    MAX_TIER,
+    PLANETS,
+    SUPERNOVA_BONUS,
+  } = orbitPlanetsMod;
+
+  assert.equal(WORLD_W, 400);
+  assert.equal(WORLD_H, 600);
+  assert.ok(DANGER_Y > DROP_Y && MAX_DROPPABLE_TIER < MAX_TIER && PLANETS.length === 10);
+  assert.deepEqual([...ORBIT_MERGE_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(ORBIT_MERGE_MODES.easy.label, "輕鬆");
+  assert.equal(ORBIT_MERGE_MODES.standard.label, "標準");
+  assert.equal(ORBIT_MERGE_MODES.challenge.label, "挑戰");
+  assert.equal(ORBIT_MERGE_MODES.standard.dangerLimitSec, DANGER_LIMIT_SEC);
+  assert.equal(normalizeOrbitMergeMode("__proto__"), "standard");
+  assert.equal(normalizeOrbitMergeMode(null), "standard");
+
+  // Backward-compatible constructor forms + Zero-GC TypedArray reuse across mode switches
+  const engObj = new OrbitMergeEngine({ rng: () => 0.25, mode: "easy" });
+  assert.equal(engObj.mode, "easy");
+  const eng = new OrbitMergeEngine(makeMulberry32(0x20261231), { mode: "standard" });
+  const refs = [eng.active, eng.tier, eng.settled, eng.merging, eng.x, eng.y, eng.vx, eng.vy, eng._pairA, eng.evtType];
+  for (const m of ["easy", "challenge", "standard"]) {
+    eng.setMode(m, makeMulberry32(0x20261231));
+    assert.equal(eng.mode, m);
+    assert.equal(eng.active, refs[0], "setMode must reuse active TypedArray (zero GC)");
+    assert.equal(eng.tier, refs[1], "setMode must reuse tier TypedArray (zero GC)");
+    assert.equal(eng.settled, refs[2], "setMode must reuse settled TypedArray (zero GC)");
+    assert.equal(eng.merging, refs[3], "setMode must reuse merging TypedArray (zero GC)");
+    assert.equal(eng.x, refs[4], "setMode must reuse x TypedArray (zero GC)");
+    assert.equal(eng.y, refs[5], "setMode must reuse y TypedArray (zero GC)");
+    assert.equal(eng.vx, refs[6], "setMode must reuse vx TypedArray (zero GC)");
+    assert.equal(eng.vy, refs[7], "setMode must reuse vy TypedArray (zero GC)");
+    assert.equal(eng._pairA, refs[8], "setMode must reuse _pairA TypedArray (zero GC)");
+    assert.equal(eng.evtType, refs[9], "setMode must reuse evtType TypedArray (zero GC)");
+  }
+
+  // dailySeed determinism: identical seed -> identical drop sequence & physics state
+  const a = new OrbitMergeEngine(makeMulberry32(0x20261231), { mode: "standard" });
+  const b = new OrbitMergeEngine(makeMulberry32(0x20261231), { mode: "standard" });
+  const seqA = [];
+  const seqB = [];
+  for (let d = 0; d < 8; d++) {
+    a.drop(120 + d * 22);
+    b.drop(120 + d * 22);
+    seqA.push(a.nextTier);
+    seqB.push(b.nextTier);
+    for (let s = 0; s < 30; s++) {
+      a.step(1 / 60);
+      b.step(1 / 60);
+    }
+  }
+  assert.deepEqual(seqA, seqB, "Identical dailySeed must produce identical planet drop queue");
+  assert.equal(a.score, b.score, "Identical dailySeed must keep score deterministic");
+
+  const c = new OrbitMergeEngine(makeMulberry32(0x98765432), { mode: "standard" });
+  const seqC = [];
+  for (let d = 0; d < 8; d++) {
+    c.drop(120 + d * 22);
+    seqC.push(c.nextTier);
+    for (let s = 0; s < 30; s++) c.step(1 / 60);
+  }
+  assert.ok(seqA.some((v, i) => v !== seqC[i]), "Distinct seeds must produce distinct drop sequences");
+
+  // Anti-inflation rawScore ranking + supernova + pause invariant
+  const ch = new OrbitMergeEngine(makeMulberry32(7), { mode: "challenge" });
+  ch.spawnBody(MAX_TIER, 200, 400, 0, 0, 1);
+  ch.spawnBody(MAX_TIER, 205, 400, 0, 0, 1);
+  ch.step(1 / 60);
+  assert.equal(ch.rawScore, SUPERNOVA_BONUS);
+  assert.equal(ch.score, Math.round(SUPERNOVA_BONUS * ORBIT_MERGE_MODES.challenge.scoreMult));
+  assert.equal(ch.bodyCount, 0, "Supernova must annihilate max-tier pair");
+  assert.ok(Array.from(ch.evtType.slice(0, ch.evtCount)).includes(EVT_SUPERNOVA));
+  assert.equal(computeOrbitMergeRank(480, 3), "C", "Anti-inflation rank must evaluate rawScore");
+  assert.equal(computeOrbitMergeRank(500, 3), "B");
+  assert.equal(computeOrbitMergeRank(3000, 3), "S");
+
+  // Pause invariant & danger-line game over
+  const pEng = new OrbitMergeEngine(makeMulberry32(11), { mode: "challenge" });
+  pEng.paused = true;
+  pEng.spawnBody(2, 200, DANGER_Y - 10, 0, 0, 1);
+  for (let i = 0; i < 120; i++) pEng.step(1 / 60);
+  assert.equal(pEng.gameOver, false, "Paused engine must not trigger danger-line gameOver");
+  pEng.paused = false;
+  for (let i = 0; i < 160; i++) {
+    pEng.y[0] = DANGER_Y - 10;
+    pEng.vy[0] = 0;
+    pEng.step(1 / 60);
+  }
+  assert.equal(pEng.gameOver, true, "Unpaused danger-line violation must trigger gameOver");
+  assert.ok(Array.from(pEng.evtType.slice(0, pEng.evtCount)).includes(EVT_GAME_OVER));
+  assert.equal(pEng.getSummary().trackId, "challenge");
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("orbit-merge", { score: 1200, combo: 4, rank: "B", accuracy: 60, trackId: "easy" });
+  recordGameResult("orbit-merge", { score: 3400, combo: 7, rank: "S", accuracy: 90, trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["orbit-merge"].tracks.easy.bestScore, 1200);
+  assert.equal(rt.state.records["orbit-merge"].tracks.challenge.bestScore, 3400);
+  assert.equal(rt.state.records["orbit-merge"].bestScore, 3400);
+
+  // Static A11y, dailySeed, trackId, evolution strip bugfix, auto-pause & teardown audit
+  const uiSrc = fs.readFileSync("src/games/orbit-merge/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "orbit-merge/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "orbit-merge/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes("engine.maxTierReached"), "orbit-merge/index.js must use engine.maxTierReached for evolution strip");
+  assert.ok(!uiSrc.includes("engine.maxTier;") && !uiSrc.includes("engine.maxTier "), "orbit-merge/index.js must not reference undefined engine.maxTier");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "orbit-merge/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "orbit-merge/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes("preventScroll: true"), "orbit-merge/index.js must focus modal primary button with preventScroll");
+  assert.ok(uiSrc.includes("visibilitychange") && uiSrc.includes('"blur"'), "orbit-merge/index.js must auto-pause on visibilitychange and blur");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "orbit-merge/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "orbit-merge/index.js must have zero timer leaks");
+
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf('canvas.addEventListener("pointerdown"');
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "orbit-merge onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "orbit-merge onKeyDown must guard interactive controls");
+
+  const destroyStart = uiSrc.indexOf("return function destroy()");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore("), "orbit-merge destroy() must persist pending score");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "orbit-merge destroy() must detach modeBar listener");
+  assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "orbit-merge destroy() must detach visibilitychange");
+  assert.ok(destroyBody.includes("bgGrad = null"), "orbit-merge destroy() must clear bgGrad");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

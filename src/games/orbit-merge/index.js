@@ -1,6 +1,7 @@
 /**
- * Dream 2.0 — ORBIT MERGE Cartridge (All-Ages Physics Merge & Pentatonic Chime)
+ * Dream 2.0 — ORBIT MERGE Cartridge (3-Tier Physics Merge & Pentatonic Chime, v2.89.0)
  * Zero-text 3-second onboarding, thumb-safe aiming, triple-coded planets,
+ * 3-tier objective difficulty (.pb-mode-bar), dailySeed parity, per-tier DRM2- trackId,
  * throttled pentatonic synth chimes, and isolated cartridge teardown.
  */
 
@@ -11,11 +12,14 @@ import {
   WORLD_H,
   DROP_Y,
   DANGER_Y,
-  DANGER_LIMIT_SEC,
   PLANETS,
 } from "./planets.js";
 import {
   OrbitMergeEngine,
+  ORBIT_MERGE_MODES,
+  ORBIT_MERGE_MODE_ORDER,
+  normalizeOrbitMergeMode,
+  makeMulberry32,
   MAX_BODIES,
   EVT_MERGE,
   EVT_SUPERNOVA,
@@ -30,44 +34,104 @@ const DROP_PENTATONIC_MIDI = Object.freeze([52, 54, 56, 59, 61]);
 const PLANET_FONT_BY_TIER = Object.freeze(
   PLANETS.map((p) => `800 ${Math.max(10, Math.round(p.r * 0.48))}px system-ui, sans-serif`)
 );
+const TIER_LABELS = Object.freeze(PLANETS.map((_, i) => String(i + 1)));
 
-export function mountOrbitMerge(container, { audio, getSettings, onExit, onScoreSaved }) {
+function isInteractiveControl(el) {
+  if (!el) return false;
+  if (
+    el.tagName === "INPUT" ||
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "SELECT" ||
+    el.tagName === "BUTTON" ||
+    el.isContentEditable
+  ) {
+    return true;
+  }
+  return Boolean(el.closest && el.closest("[data-ui-control]"));
+}
+
+export function mountOrbitMerge(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage orbit-merge-stage";
 
+  const hasDailySeed = Number.isFinite(dailySeed);
+  let selectedMode = "standard";
+
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+  }
+
+  function readTierBest(mode) {
+    const rec = loadState().records?.["orbit-merge"];
+    if (rec?.tracks?.[mode]?.bestScore != null) {
+      return rec.tracks[mode].bestScore;
+    }
+    return mode === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  canvas.setAttribute("aria-label", "星際合成彈珠 ORBIT MERGE 遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <button class="pill-btn" data-ui-control="1" id="omBackBtn" aria-label="返回大廳">← 大廳</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="omBackBtn" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box">
       <div class="bd-score-val" id="omScore">0</div>
       <div class="bd-stems"><span class="on" id="omBest">最佳 0</span></div>
     </div>
-    <button class="pill-btn" data-ui-control="1" id="omRestartBtn" aria-label="重新開始">↻</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="omRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
+
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "選擇難度");
+  modeBar.setAttribute("data-ui-control", "1");
+  modeBar.innerHTML = ORBIT_MERGE_MODE_ORDER.map((id) => {
+    const spec = ORBIT_MERGE_MODES[id];
+    const active = id === selectedMode;
+    return `<button type="button" class="pb-mode-btn${active ? " is-active" : ""}" data-mode="${id}" data-ui-control="1" aria-pressed="${active ? "true" : "false"}">${spec.label}</button>`;
+  }).join("");
+  container.appendChild(modeBar);
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "星際合成彈珠 結算");
   container.appendChild(overlay);
 
-  const engine = new OrbitMergeEngine();
+  const engine = new OrbitMergeEngine(makeMulberry32(resolveRunSeed()), { mode: selectedMode });
   const feel = new FeelKit(140, 20);
 
   const scoreEl = hud.querySelector("#omScore");
   const bestEl = hud.querySelector("#omBest");
   const backBtn = hud.querySelector("#omBackBtn");
   const restartBtn = hud.querySelector("#omRestartBtn");
+  const modeBtns = Array.from(modeBar.querySelectorAll(".pb-mode-btn"));
 
-  let bestScore = loadState().records["orbit-merge"]?.bestScore || 0;
-  bestEl.textContent = `最佳 ${bestScore.toLocaleString()}`;
+  let bestScore = readTierBest(selectedMode);
+  let resultSaved = false;
+
+  function renderBestText() {
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
+    bestEl.textContent = `最佳 ${bestScore.toLocaleString()}${dailyTag}`;
+  }
+  renderBestText();
+
+  function syncModeButtons() {
+    for (const btn of modeBtns) {
+      const active = btn.dataset.mode === selectedMode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
 
   let rafId = 0;
   let lastFrameMs = 0;
@@ -103,14 +167,15 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     canvas.width = Math.floor(viewW * dpr);
     canvas.height = Math.floor(viewH * dpr);
 
-    // Clear #stageQuickControls (y: 66..162, right edge) on narrow viewports + bottom room for 1->10 strip
+    // Clear #stageQuickControls (y: 66..162, right edge) & .pb-mode-bar (y: 78..132) + bottom room for 1->10 strip
     const topPad = viewW < 500 ? 116 : 78;
+    const stageTopPad = viewW < 500 ? topPad : Math.max(topPad, 118);
     const botPad = 34;
-    const availH = Math.max(300, viewH - topPad - botPad);
+    const availH = Math.max(300, viewH - stageTopPad - botPad);
     const availW = Math.max(240, viewW - 24);
     scale = Math.min(availW / WORLD_W, availH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
-    offsetY = topPad + (availH - WORLD_H * scale) * 0.5;
+    offsetY = stageTopPad + (availH - WORLD_H * scale) * 0.5;
     canvasRect = canvas.getBoundingClientRect();
   }
 
@@ -120,31 +185,63 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     return (clientX - left - offsetX) / safeScale;
   }
 
+  function persistScore(notifyHub = true) {
+    if (resultSaved || engine.score <= 0) return null;
+    resultSaved = true;
+    const summary = engine.getSummary();
+    const saved = recordGameResult("orbit-merge", summary);
+    bestScore = readTierBest(selectedMode);
+    renderBestText();
+    if (notifyHub && onScoreSaved) onScoreSaved(saved);
+    return saved;
+  }
+
   function startNewRun() {
+    persistScore(false);
     audio.unlock();
-    engine.reset();
+    engine.setMode(selectedMode, makeMulberry32(resolveRunSeed()));
     feel.reset();
+    resultSaved = false;
     floatTimer = 0;
+    bestScore = readTierBest(selectedMode);
+    renderBestText();
     overlay.classList.add("hidden");
     scoreEl.textContent = "0";
   }
 
+  function onModeClick(e) {
+    const btn = e.target && e.target.closest ? e.target.closest(".pb-mode-btn") : null;
+    if (!btn) return;
+    if (e.detail > 0) btn.blur();
+    const nextMode = normalizeOrbitMergeMode(btn.dataset.mode);
+    if (nextMode === selectedMode && !engine.gameOver) return;
+    const modeIdx = ORBIT_MERGE_MODE_ORDER.indexOf(nextMode);
+    audio.playUiClick(modeIdx === 0 ? 640 : modeIdx === 2 ? 780 : 700);
+    persistScore(false);
+    selectedMode = nextMode;
+    syncModeButtons();
+    startNewRun();
+  }
+
   function showGameOver(summary, isNewBest) {
+    const modeLabel = ORBIT_MERGE_MODES[selectedMode].label;
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
+    overlay.setAttribute("aria-label", `星際合成彈珠 ${modeLabel} 結算`);
     overlay.classList.remove("hidden");
     const maxPlanet = PLANETS[summary.maxTier];
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
-        <h2 class="bd-title">星際合成彈珠</h2>
+        <h2 class="bd-title">星際合成彈珠 ・ ${modeLabel}${dailyTag}</h2>
         <div class="bd-big-score">${summary.score.toLocaleString()}</div>
         <div class="bd-stats-grid">
           <div><span>最高星球</span><strong>${maxPlanet.name} (Lv.${summary.maxTier + 1})</strong></div>
           <div><span>最高連鎖</span><strong>${summary.combo}x</strong></div>
         </div>
         <div class="bd-actions">
-          <button class="primary-cta" data-ui-control="1" id="omPlayAgain">再玩一局</button>
-          <button class="secondary-cta" data-ui-control="1" id="omReturnHub">返回大廳</button>
+          <button type="button" class="primary-cta" data-ui-control="1" id="omPlayAgain">再玩一局</button>
+          <button type="button" class="secondary-cta" data-ui-control="1" id="omReturnHub">返回大廳</button>
         </div>
       </div>
     `;
@@ -160,7 +257,9 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       audio.playUiClick(520);
       onExit();
     });
-    if (playAgainBtn && typeof playAgainBtn.focus === "function") playAgainBtn.focus();
+    if (playAgainBtn && typeof playAgainBtn.focus === "function") {
+      playAgainBtn.focus({ preventScroll: true });
+    }
   }
 
   function onPointerDown(e) {
@@ -168,6 +267,10 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     if (engine.gameOver || isDragging) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (e.cancelable) e.preventDefault();
+    if (engine.paused) {
+      engine.paused = false;
+      lastFrameMs = 0;
+    }
     audio.unlock();
     canvasRect = canvas.getBoundingClientRect();
     isDragging = true;
@@ -200,12 +303,33 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
 
   function onWindowBlur() {
     onPointerCancel(null);
+    engine.paused = true;
+  }
+
+  function onWindowFocus() {
+    if (!document.hidden && !engine.gameOver) {
+      engine.paused = false;
+      lastFrameMs = 0;
+    }
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden) {
+      onPointerCancel(null);
+      engine.paused = true;
+    } else if (!engine.gameOver) {
+      engine.paused = false;
+      lastFrameMs = 0;
+    }
   }
 
   function onKeyDown(e) {
     if (engine.gameOver || e.metaKey || e.ctrlKey || e.altKey) return;
-    const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (isInteractiveControl(e.target)) return;
+    if (engine.paused) {
+      engine.paused = false;
+      lastFrameMs = 0;
+    }
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
       e.preventDefault();
       engine.setAimX(engine.aimX - 24);
@@ -217,16 +341,20 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
       audio.unlock();
       engine.drop(engine.aimX);
     } else if (e.code === "KeyR" && !e.repeat) {
+      e.preventDefault();
       startNewRun();
     }
   }
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("lostpointercapture", onPointerCancel);
+  modeBar.addEventListener("click", onModeClick);
   window.addEventListener("pointermove", onPointerMove, { passive: false });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
   window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("focus", onWindowFocus);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("keydown", onKeyDown);
 
   backBtn.addEventListener("click", (e) => {
@@ -297,11 +425,8 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
         scoreEl.textContent = engine.score.toLocaleString();
       } else if (type === EVT_GAME_OVER) {
         const summary = engine.getSummary();
-        const saved = recordGameResult("orbit-merge", summary);
-        bestScore = saved.record.bestScore;
-        bestEl.textContent = `最佳 ${bestScore.toLocaleString()}`;
-        if (onScoreSaved) onScoreSaved(saved);
-        showGameOver(summary, saved.isNewBest);
+        const saved = persistScore(true);
+        showGameOver(summary, Boolean(saved && (saved.isNewBest || saved.isTrackBest)));
       }
     }
     engine.clearEvents();
@@ -385,7 +510,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     ctx.font = PLANET_FONT_BY_TIER[tierIdx];
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(String(tierIdx + 1), 0, 1);
+    ctx.fillText(TIER_LABELS[tierIdx], 0, 1);
 
     ctx.restore();
   }
@@ -448,12 +573,14 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     ctx.stroke();
 
     // Danger line with smooth grace-timer warning bar
-    const dangerRatio = Math.min(1, engine.dangerTimer / DANGER_LIMIT_SEC);
+    const dangerRatio = Math.min(1, engine.dangerTimer / engine.modeSpec.dangerLimitSec);
     ctx.save();
     ctx.setLineDash(DASH_DANGER);
     ctx.strokeStyle =
       dangerRatio > 0.05
-        ? `rgba(251, 113, 133, ${0.5 + dangerRatio * 0.5})`
+        ? comfort
+          ? `rgba(226, 132, 148, ${(0.4 + dangerRatio * 0.35).toFixed(2)})`
+          : `rgba(251, 113, 133, ${(0.5 + dangerRatio * 0.5).toFixed(2)})`
         : "rgba(148, 163, 184, 0.28)";
     ctx.lineWidth = dangerRatio > 0.05 ? 2.5 : 1.5;
     ctx.beginPath();
@@ -463,7 +590,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     ctx.restore();
 
     if (dangerRatio > 0.02) {
-      ctx.fillStyle = "rgba(251, 113, 133, 0.85)";
+      ctx.fillStyle = comfort ? "rgba(226, 132, 148, 0.65)" : "rgba(251, 113, 133, 0.85)";
       ctx.fillRect(0, DANGER_Y - 5, WORLD_W * dangerRatio, 4);
     }
 
@@ -534,7 +661,7 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
     for (let t = 0; t < PLANETS.length; t++) {
       const cx = 24 + t * 39;
       const dotR = 5.2 + t * 0.36;
-      const unlocked = t <= engine.maxTier;
+      const unlocked = t <= engine.maxTierReached;
       ctx.globalAlpha = unlocked ? 0.95 : 0.32;
       ctx.fillStyle = PLANETS[t].color;
       ctx.beginPath();
@@ -590,16 +717,23 @@ export function mountOrbitMerge(container, { audio, getSettings, onExit, onScore
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    persistScore(false);
     destroyed = true;
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("lostpointercapture", onPointerCancel);
+    modeBar.removeEventListener("click", onModeClick);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("focus", onWindowFocus);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("keydown", onKeyDown);
+    bgGrad = null;
+    bgGradComfort = null;
+    bgGradH = 0;
     container.innerHTML = "";
   };
 }
