@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.76.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.77.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.77.0**：主軸 A.2 / D 第五波 — 全館 42/42 零每幀漸層 GC 漏水真正閉環：修復 `sky-glide`（2 處）、`prism-match`、`prism-lights`、`neon-billiards`、`neon-chop`、`prism-sort` 共 6 款卡帶 7 處未快取漸層（依 `comfortMode`／視窗高度快取並於 `destroy()` 釋放），並將 `verify-all-cartridges.mjs` Test 5 升級為全檔平衡括號守衛掃描（涵蓋 `Linear`/`Radial`/`Conic` 漸層，根除名稱自撞與 120 行視窗盲點）。
 - **v2.76.0**：主軸 D 第四波 — 《稜鏡掃雷 PRISM SWEEP》補齊「輕鬆（6×8 / 6 雷）／標準（7×9 / 10 雷）／挑戰（7×9 / 15 雷）」三檔客觀難度、零 GC 預配置陣列切換、桌面頂部安全區防遮擋（`topSafe = 148px`）與 `DRM2-` 分級 `trackId` 最佳成績存檔，並新增 `verify-all-cartridges.mjs` Test 11。
 - **v2.75.0**：主軸 D 第三波 — 全館 42 卡帶 `FeelKit` 契約清零：修復 `neon-bastion` 與 `neon-whack` 誤接 `feel.step()` 回傳值導致主迴圈凍結之 P0 缺陷、將 14 款卡帶 31 處超標 `addShake(1.2–8.5)` 正規化至 `0.10–0.60` trauma 分級、補齊 16 款卡帶 `comfortMode` 漏傳（`addShake`/`step`/`triggerHitStop`/`vibrate`）與 `neon-tris` 背景漸層快取，並新增 `verify-all-cartridges.mjs` Test 10 全館靜態防呆守門。
 - **v2.74.0**：主軸 D 第二波 — 《光稜打磚塊 PRISM BREAKER》補齊「輕鬆／標準／挑戰」三檔難度（板寬、球速、生命與裝甲磚比例分級並以 `trackId` 寫入 `DRM2-`），同步補齊 `FeelKit` 擊碎震動／觸覺回饋、Web Audio 和弦／重拍／破紀錄號角與凍結虛線零 GC 優化，新增 `verify-all-cartridges.mjs` Test 9。

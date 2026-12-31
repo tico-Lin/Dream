@@ -414,6 +414,10 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
     engine.clearEvents();
   }
 
+  let cachedBgGrad = null;
+  let cachedBgComfort = null;
+  let cachedBgH = -1;
+
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
     const ui = comfort ? COMFORT_UI : VIVID_UI;
@@ -422,10 +426,15 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, ui.bgTop);
-    bgGrad.addColorStop(1, ui.bgBottom);
-    ctx.fillStyle = bgGrad;
+    if (!cachedBgGrad || cachedBgComfort !== comfort || cachedBgH !== viewH) {
+      const g = ctx.createLinearGradient(0, 0, 0, viewH);
+      g.addColorStop(0, ui.bgTop);
+      g.addColorStop(1, ui.bgBottom);
+      cachedBgGrad = g;
+      cachedBgComfort = comfort;
+      cachedBgH = viewH;
+    }
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
     const shake = { x: feel.shakeX, y: feel.shakeY };
@@ -798,6 +807,7 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
       canvas.removeEventListener("lostpointercapture", onPointerCancel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", computeLayout);
+      cachedBgGrad = null;
       feel.reset();
       container.innerHTML = "";
     },

@@ -484,6 +484,9 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     ctx.restore();
   }
 
+  let cachedBgGrad = null;
+  let cachedBgComfort = null;
+
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
     ctx.save();
@@ -497,16 +500,20 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
-    // Subtle vertical lane backdrop
-    const bgGrad = ctx.createLinearGradient(0, SAFE_TOP_Y, 0, WORLD_H);
-    if (comfort) {
-      bgGrad.addColorStop(0, "#101827");
-      bgGrad.addColorStop(1, "#0d1421");
-    } else {
-      bgGrad.addColorStop(0, "#0b1326");
-      bgGrad.addColorStop(1, "#070c18");
+    // Subtle vertical lane backdrop (cached per comfortMode)
+    if (!cachedBgGrad || cachedBgComfort !== comfort) {
+      const g = ctx.createLinearGradient(0, SAFE_TOP_Y, 0, WORLD_H);
+      if (comfort) {
+        g.addColorStop(0, "#101827");
+        g.addColorStop(1, "#0d1421");
+      } else {
+        g.addColorStop(0, "#0b1326");
+        g.addColorStop(1, "#070c18");
+      }
+      cachedBgGrad = g;
+      cachedBgComfort = comfort;
     }
-    ctx.fillStyle = bgGrad;
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
     // Tap feedback glow on left/right half
@@ -702,6 +709,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       window.removeEventListener("resize", resize);
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      cachedBgGrad = null;
       container.innerHTML = "";
     },
   };

@@ -372,6 +372,12 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     engine.clearEvents();
   }
 
+  let cachedBgGrad = null;
+  let cachedBgComfort = null;
+  let cachedBgH = -1;
+  let cachedGroundGrad = null;
+  let cachedGroundComfort = null;
+
   function render() {
     const comfort = Boolean(getSettings?.().comfortMode);
     const pal = comfort ? COMFORT_PALETTE : VIVID_PALETTE;
@@ -379,11 +385,16 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Letterbox backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, pal.bgTop);
-    bgGrad.addColorStop(1, pal.bgBottom);
-    ctx.fillStyle = bgGrad;
+    // Letterbox backdrop (cached per viewport height & comfortMode)
+    if (!cachedBgGrad || cachedBgComfort !== comfort || cachedBgH !== viewH) {
+      const g = ctx.createLinearGradient(0, 0, 0, viewH);
+      g.addColorStop(0, pal.bgTop);
+      g.addColorStop(1, pal.bgBottom);
+      cachedBgGrad = g;
+      cachedBgComfort = comfort;
+      cachedBgH = viewH;
+    }
+    ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
     const shake = { x: feel.shakeX, y: feel.shakeY };
@@ -502,11 +513,15 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       }
     }
 
-    // Ground & bottom tap zone
-    const gGrad = ctx.createLinearGradient(0, GROUND_Y, 0, WORLD_H);
-    gGrad.addColorStop(0, pal.groundTop);
-    gGrad.addColorStop(1, pal.groundBottom);
-    ctx.fillStyle = gGrad;
+    // Ground & bottom tap zone (cached per comfortMode)
+    if (!cachedGroundGrad || cachedGroundComfort !== comfort) {
+      const g = ctx.createLinearGradient(0, GROUND_Y, 0, WORLD_H);
+      g.addColorStop(0, pal.groundTop);
+      g.addColorStop(1, pal.groundBottom);
+      cachedGroundGrad = g;
+      cachedGroundComfort = comfort;
+    }
+    ctx.fillStyle = cachedGroundGrad;
     ctx.fillRect(0, GROUND_Y, WORLD_W, WORLD_H - GROUND_Y);
 
     ctx.strokeStyle = pal.groundLine;
@@ -774,6 +789,8 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       window.removeEventListener("resize", computeLayout);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
+      cachedBgGrad = null;
+      cachedGroundGrad = null;
       feel.reset();
       container.innerHTML = "";
     },
