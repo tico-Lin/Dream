@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.78.0 / Phase D Wave 6)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.79.0 / Phase D Wave 7)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -826,6 +826,87 @@ test("12. Phase D Wave 6: SKY GLIDE 3-tier difficulty, zero-GC switch, DRM2- rou
   const destroyBody = sgSrc.slice(destroyIdx);
   assert.ok(destroyBody.includes("persistScore()"), "sky-glide destroy() must persistScore()");
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "sky-glide destroy() must detach modeBar listener");
+});
+
+// ─── Test 13: Phase D Wave 7 — 42/42 Cartridge Button CSS Parity, >=44px Touch Targets, Comfort CSS & Zero Listener Leaks ───
+test("13. Phase D Wave 7: 42/42 button CSS coverage, >=44px touch targets, comfortMode CSS & zero global listener leaks", () => {
+  const hubCssRaw = fs.readFileSync("styles/hub.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const selectorBlocks = hubCssRaw.replace(/\{[^}]*\}/g, "\n");
+  const hubClasses = new Set(
+    [...selectorBlocks.matchAll(/\.([a-zA-Z_][a-zA-Z0-9_-]*)/g)].map((m) => m[1])
+  );
+
+  // 1) All interactive button selectors in styles/hub.css declaring min-height must meet >= 44px
+  for (const m of hubCssRaw.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    const sel = m[1].trim().replace(/\s+/g, " ");
+    if (!/\.(?:[a-z0-9-]+-)?(?:btn|cta|chip|tap|clear)\b/i.test(sel)) continue;
+    for (const h of m[2].matchAll(/\bmin-height\s*:\s*(\d+)px/gi)) {
+      assert.ok(
+        Number(h[1]) >= 44,
+        `styles/hub.css selector "${sel}" has min-height ${h[1]}px (< 44px WCAG touch target)`
+      );
+    }
+  }
+
+  // 2) Core shared cartridge button & layout classes must exist in styles/hub.css
+  const REQUIRED_CORE_CLASSES = [
+    "primary-btn",
+    "ghost-btn",
+    "bd-btn-icon",
+    "bd-btn-primary",
+    "bd-btn-secondary",
+    "bd-btn-ghost",
+    "bd-btn",
+    "bd-hud-left",
+    "bd-hud-right",
+    "bd-hud-center",
+    "bd-result-card",
+    "bd-result-actions",
+    "bd-result-rank",
+    "bd-result-stats",
+    "bd-modal",
+    "bd-modal-actions",
+  ];
+  const missingCore = REQUIRED_CORE_CLASSES.filter((c) => !hubClasses.has(c));
+  assert.deepEqual(missingCore, [], `styles/hub.css missing required UI classes: ${missingCore.join(", ")}`);
+
+  // 3) body.comfort overrides must cover shared cartridge buttons
+  for (const cls of ["primary-btn", "ghost-btn", "bd-btn-icon", "bd-btn-primary", "bd-btn-secondary", "bd-btn-ghost"]) {
+    assert.ok(
+      hubCssRaw.includes(`body.comfort .${cls}`),
+      `styles/hub.css missing body.comfort override for .${cls}`
+    );
+  }
+
+  // 4) Zero unstyled <button> across all 42 playable cartridges & zero window/document listener leaks
+  const buttonViolations = [];
+  const winLeakViolations = [];
+  for (const g of playable) {
+    const src = fs.readFileSync(path.join("src/games", g.id, "index.js"), "utf8");
+    for (const bm of src.matchAll(/<button\b([^>]*)>/g)) {
+      const cleanAttrs = bm[1].replace(/\$\{[^}]*\}/g, " ");
+      const cm = cleanAttrs.match(/\bclass\s*=\s*["'`]([^"'`]+)["'`]/);
+      const raw = cm ? cm[1] : "";
+      const tokens = raw.split(/\s+/).filter((t) => /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(t));
+      if (!tokens.some((t) => hubClasses.has(t))) {
+        buttonViolations.push(`${g.id}: unstyled <button> (${tokens.join(".") || "no-class"})`);
+      }
+    }
+
+    const wAdd = [...src.matchAll(/\b(window|document)\.addEventListener\(\s*["']([^"']+)["']/g)].map(
+      (m) => `${m[1]}.${m[2]}`
+    );
+    const wRem = [...src.matchAll(/\b(window|document)\.removeEventListener\(\s*["']([^"']+)["']/g)].map(
+      (m) => `${m[1]}.${m[2]}`
+    );
+    for (const ev of wAdd) {
+      const idx = wRem.indexOf(ev);
+      if (idx >= 0) wRem.splice(idx, 1);
+      else winLeakViolations.push(`${g.id}: unremoved ${ev}`);
+    }
+  }
+  assert.deepEqual(buttonViolations, [], `Unstyled browser-default buttons:\n${buttonViolations.join("\n")}`);
+  assert.deepEqual(winLeakViolations, [], `Global window/document listener leaks:\n${winLeakViolations.join("\n")}`);
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
