@@ -592,5 +592,6 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
     cachedBgGrad = null;
+    container.innerHTML = "";
   };
 }

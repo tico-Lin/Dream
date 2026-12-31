@@ -619,5 +619,6 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     window.removeEventListener("resize", resize);
     window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    container.innerHTML = "";
   };
 }
