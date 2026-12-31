@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.91.0 / Phase D — PULSE RING dailySeed (5/5 Quadrant Coverage) + A11y, Lifecycle & Comfort Guardrails)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.92.0 / Phase D — PRISM SUDOKU dailySeed, Per-Tier DRM2- trackId, Zero-GC Dash & A11y Guardrails)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2221,6 +2221,83 @@ test("25. PULSE RING dailySeed (5/5 quadrants), A11y focus guards, lifecycle & c
   assert.ok(destroyBody.includes('window.removeEventListener("blur", onWindowBlur)'), "pulse-ring destroy() must detach blur listener");
   assert.ok(destroyBody.includes('document.removeEventListener("visibilitychange", onVisibilityChange)'), "pulse-ring destroy() must detach visibilitychange");
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "pulse-ring destroy() must detach modeBar listener");
+});
+
+// 26. PRISM SUDOKU dailySeed determinism, 100% unique solution, per-tier DRM2- trackId, zero-GC dash, Test 59 zero-pressure & A11y contract (v2.92.0)
+const prismSudokuMod = await import("../src/games/prism-sudoku/engine.js");
+test("26. PRISM SUDOKU dailySeed, unique solution, per-tier DRM2- trackId, zero-GC dash & A11y contract", () => {
+  const {
+    WORLD_W,
+    WORLD_H,
+    SAFE_TOP_Y,
+    SUDOKU_MODES,
+    countSolutions,
+    PrismSudokuEngine,
+  } = prismSudokuMod;
+
+  assert.equal(WORLD_W, 360);
+  assert.equal(WORLD_H, 640);
+  assert.ok(SAFE_TOP_Y >= 166);
+  assert.deepEqual(Object.keys(SUDOKU_MODES), ["relaxed", "standard", "challenge"]);
+
+  // 1) dailySeed determinism + 100% unique solution across all 3 modes
+  for (const mode of ["relaxed", "standard", "challenge"]) {
+    const a = new PrismSudokuEngine(mode, 0x20270101);
+    const b = new PrismSudokuEngine(mode, 0x20270101);
+    const total = a.size * a.size;
+    assert.deepEqual(Array.from(a.board.slice(0, total)), Array.from(b.board.slice(0, total)), `${mode} same seed must produce identical board`);
+    assert.deepEqual(Array.from(a.solution.slice(0, total)), Array.from(b.solution.slice(0, total)), `${mode} same seed must produce identical solution`);
+    assert.equal(countSolutions(a.board, a.size, a.boxR, a.boxC, 2), 1, `${mode} generated puzzle must have 100% unique solution`);
+  }
+
+  // 2) Distinct seeds produce distinct opening boards on standard & challenge
+  for (const mode of ["standard", "challenge"]) {
+    const a = new PrismSudokuEngine(mode, 0x20270101);
+    const c = new PrismSudokuEngine(mode, 0x98765432);
+    const total = a.size * a.size;
+    const differs = Array.from(a.board.slice(0, total)).some((v, i) => v !== c.board[i]);
+    assert.equal(differs, true, `${mode} distinct seeds must produce distinct opening puzzles`);
+  }
+
+  // 3) Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("prism-sudoku", { score: 480, combo: 2, rank: "B", trackId: "relaxed" });
+  recordGameResult("prism-sudoku", { score: 1850, combo: 3, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["prism-sudoku"].tracks.relaxed.bestScore, 480);
+  assert.equal(rt.state.records["prism-sudoku"].tracks.challenge.bestScore, 1850);
+  assert.equal(rt.state.records["prism-sudoku"].bestScore, 1850);
+
+  // 4) Static A11y, dailySeed, per-tier trackId, zero-GC dash, Test 59 zero-pressure & teardown audit
+  const uiSrc = fs.readFileSync("src/games/prism-sudoku/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "prism-sudoku/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("resolveRunSeed()"), "prism-sudoku/index.js must resolve daily/normal run seed");
+  assert.ok(uiSrc.includes("trackId: engine.modeId"), "prism-sudoku/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes("const CONFLICT_DASH = Object.freeze([4, 3])"), "prism-sudoku/index.js must hoist CONFLICT_DASH for zero-GC render");
+  assert.ok(!/ctx\.setLineDash\(\s*\[/.test(uiSrc), "prism-sudoku/index.js must not allocate setLineDash array per frame");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "prism-sudoku/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('role="group" aria-label="難度選擇"'), "prism-sudoku/index.js must expose mode bar group ARIA");
+  assert.ok(uiSrc.includes("aria-pressed"), "prism-sudoku/index.js must maintain aria-pressed on mode buttons");
+  assert.ok(uiSrc.includes("preventScroll: true"), "prism-sudoku/index.js must focus nextBtn with { preventScroll: true }");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "prism-sudoku/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!/addEventListener\(\s*["']visibilitychange["']/.test(uiSrc), "prism-sudoku/index.js must preserve Test 59 zero-pressure turn-based compliance");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "prism-sudoku/index.js must have zero timer leaks");
+
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function advanceNextStage()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "prism-sudoku/index.js must define onKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "prism-sudoku onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "prism-sudoku onKeyDown must guard interactive controls");
+
+  const destroyStart = uiSrc.indexOf("destroy() {");
+  assert.ok(destroyStart > 0, "prism-sudoku/index.js must define destroy()");
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistProgress()"), "prism-sudoku destroy() must persist pending score");
+  assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradComfort = null"), "prism-sudoku destroy() must clear bgGrad & bgGradComfort");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeBarClick)'), "prism-sudoku destroy() must detach modeBar listener");
+  assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "prism-sudoku destroy() must detach backBtn listener");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

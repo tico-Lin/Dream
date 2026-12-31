@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.91.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.92.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.92.0**：主軸 D 王牌深化《光稜數獨 PRISM SUDOKU》接入 `dailySeed` 每日同盤（全館第 8 款）× 分檔 `DRM2-` `trackId` 與零 GC／無障礙升級 — 保留 `engine.js` 4×4／6×6 100% 唯一解生成器零變動，修復三檔分數混榜改寫為 `trackId` 分檔與 `S/A/B/C` 評價（含 `standard` 舊存檔相容與中途重開／切檔／離場自動存分），提升 `CONFLICT_DASH` 消除每幀陣列配置、快取 `viewDpr`、補齊 `role="group"`/`aria-pressed`/`aria-label`/`onKeyDown` 焦點守衛與 `bgGradComfort` 清理，嚴守 Test 59 零壓力回合制慣例，新增 Test 26（26/26 PASS）。
 - **v2.91.0**：主軸 D 王牌深化《光環節拍 PULSE RING》節奏音樂象限首款 `dailySeed` 接線（全館第 7 款，正式達成 **5/5 象限每日同盤全覆蓋**）— 於 `pulse-ring/index.js` 接入 `dailySeed`／隨機雙軌種子與 `每日同盤` 標示（`engine.js` 零變動保留 100% 基準與零 GC TypedArray 譜面池），移除重複 `playNewBestFanfare` 與 `playLead` 疊音、修正跨檔位 `getBestForMode` 誤判、補齊 `syncHud` 髒標記、中途重開／切檔先落盤、`RESUME_GUARD_MS` 防誤觸、`window.blur` 自動暫停、`comfortMode` 擴散環柔化、完整 A11y 焦點守衛與 `README.md` 歷史折疊瘦身，新增 Test 25（25/25 PASS）。
 - **v2.90.0**：主軸 D 王牌深化《星盾攔截 NEON BASTION》策略對弈象限首款 `dailySeed` 接線（全館第 6 款）× 分檔 `DRM2-` `trackId` 與防膨脹評價 — 保留原 `relaxed`/`standard`/`challenge` 基準與零 GC TypedArray SoA 池，修復 `recordGameResult` 欄位錯配（`bestCombo`/`detail` -> `combo`/`rank`/`trackId`）與重複新紀錄號角、補齊 `rawScore` 防膨脹評價、中途存分、常數化 `ENEMY_DASH` 消除每幀 GC、`comfortMode` 靜態待命環、完整 A11y 鍵盤與 teardown 清理，新增 Test 24（24/24 PASS）。
 - **v2.89.0**：主軸 D 王牌深化《星際合成彈珠 ORBIT MERGE》三檔客觀難度 × 物理彈射象限首款 `dailySeed` 接線（全館第 5 款）— 導入「輕鬆／標準／挑戰」三檔重力、危險線寬限、冷卻與倍率分級（`standard` 100% 保留原物理基準，零 GC 複用與共用 `.pb-mode-bar`）、防膨脹 `rawScore` 評價與分檔 `DRM2-` `trackId` 存檔，同步修復 1→10 演化列 `engine.maxTier` 欄位筆誤、補齊中途存分、`visibilitychange`/`blur` 自動暫停與無障礙鍵盤守衛，並收斂舊里程碑釋出 `README.md` 空間，新增 Test 23（23/23 PASS）。

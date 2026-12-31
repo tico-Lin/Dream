@@ -25,6 +25,7 @@ import {
 const DIGIT_MIDI = [0, 60, 62, 64, 67, 69, 72];
 const CHORD_UNIT = [64, 67, 71, 76];
 const CHORD_CLEAR = [60, 64, 67, 72, 76];
+const CONFLICT_DASH = Object.freeze([4, 3]);
 
 const PALETTE = {
   vivid: {
@@ -69,13 +70,42 @@ const PALETTE = {
   },
 };
 
-export function mountPrismSudoku(container, { audio, getSettings, onExit, onScoreSaved }) {
+function computeSudokuRank(clears, score) {
+  if (clears >= 5 || score >= 3600) return "S";
+  if (clears >= 3 || score >= 1800) return "A";
+  if (clears >= 1 || score >= 600) return "B";
+  return "C";
+}
+
+function isInteractiveControl(el) {
+  if (!el || typeof el !== "object") return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON";
+}
+
+export function mountPrismSudoku(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
   container.style.touchAction = "none";
 
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 26601;
+  }
+
+  function readTierBest(modeId) {
+    const rec = loadState().records["prism-sudoku"];
+    if (!rec) return 0;
+    const tierRec = rec.tracks?.[modeId];
+    if (tierRec && Number.isFinite(tierRec.bestScore)) return tierRec.bestScore;
+    return modeId === "standard" ? rec.bestScore || 0 : 0;
+  }
+
   const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", "光稜數獨 PRISM SUDOKU 盤面");
   canvas.style.width = "100%";
   canvas.style.height = "100%";
   canvas.style.display = "block";
@@ -83,10 +113,11 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-  const engine = new PrismSudokuEngine("standard", (Date.now() & 0xffff) || 26601);
+  const engine = new PrismSudokuEngine("standard", resolveRunSeed());
   const feel = new FeelKit();
 
-  let bestScore = loadState().records["prism-sudoku"]?.bestScore || 0;
+  let bestScore = readTierBest(engine.modeId);
+  let lastSavedScore = 0;
   let bannerText = "";
   let bannerColor = "#00f5d4";
   let bannerTimer = 0;
@@ -97,7 +128,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     "position:absolute;top:0;left:0;right:0;z-index:5;padding:10px 12px 6px;display:flex;flex-direction:column;gap:6px;pointer-events:none;";
   hud.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:auto;">
-      <button type="button" data-ui-control="1" id="psBackBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 12px;">← 大廳</button>
+      <button type="button" data-ui-control="1" id="psBackBtn" class="ghost-btn" aria-label="返回大廳" style="min-height:44px;min-width:44px;padding:0 12px;">← 大廳</button>
       <div style="display:flex;gap:14px;align-items:baseline;font-variant-numeric:tabular-nums;">
         <div style="text-align:center;">
           <div style="font-size:10px;opacity:0.72;letter-spacing:0.08em;">SCORE</div>
@@ -117,11 +148,11 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
         <button type="button" data-ui-control="1" id="psRestartBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 10px;" aria-label="重開本關">↻</button>
       </div>
     </div>
-    <div style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
+    <div id="psModeBar" role="group" aria-label="難度選擇" style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
       ${Object.values(SUDOKU_MODES)
         .map(
           (m) =>
-            `<button type="button" data-ui-control="1" data-mode="${m.id}" class="ghost-btn ps-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`
+            `<button type="button" data-ui-control="1" data-mode="${m.id}" aria-pressed="${m.id === engine.modeId ? "true" : "false"}" class="ghost-btn ps-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`
         )
         .join("")}
     </div>
@@ -139,6 +170,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   clearOverlay.setAttribute("role", "dialog");
   clearOverlay.setAttribute("aria-modal", "true");
   clearOverlay.setAttribute("aria-labelledby", "psudClearTitle");
+  clearOverlay.setAttribute("aria-label", "關卡完成視窗");
   clearOverlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.74);backdrop-filter:blur(4px);padding:20px;";
   clearOverlay.innerHTML = `
@@ -156,6 +188,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   const backBtn = hud.querySelector("#psBackBtn");
   const undoBtn = hud.querySelector("#psUndoBtn");
   const restartBtn = hud.querySelector("#psRestartBtn");
+  const modeBar = hud.querySelector("#psModeBar");
   const modeBtns = Array.from(hud.querySelectorAll(".ps-mode-btn"));
   const clearBody = clearOverlay.querySelector("#psClearBody");
   const nextBtn = clearOverlay.querySelector("#psNextBtn");
@@ -163,6 +196,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   function syncModeButtons() {
     for (const btn of modeBtns) {
       const active = btn.dataset.mode === engine.modeId;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
       btn.style.color = active ? "#00f5d4" : "#cbd5e1";
       btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.55)";
@@ -213,8 +247,8 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     stageEl.textContent = String(engine.stage);
     if (engine.score > bestScore) {
       bestScore = engine.score;
-      bestEl.textContent = String(bestScore);
     }
+    bestEl.textContent = String(bestScore);
   }
 
   // Board geometry inside 360x640 (strictly y >= 166, clear above keypad)
@@ -237,18 +271,18 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     };
   }
 
-  function saveProgress() {
-    const prevBest = loadState().records["prism-sudoku"]?.bestScore || 0;
+  function persistProgress() {
+    if (engine.score <= 0 || engine.score === lastSavedScore) return;
+    lastSavedScore = engine.score;
     const res = recordGameResult("prism-sudoku", {
       score: engine.score,
-      bestCombo: engine.clears,
-      detail: `第 ${engine.stage} 關・${engine.cfg.label}`,
+      combo: engine.clears,
+      rank: computeSudokuRank(engine.clears, engine.score),
+      trackId: engine.modeId,
+      detail: `第 ${engine.stage} 關・${engine.cfg.label}${hasDailySeed ? "・每日同盤" : ""}`,
     });
-    bestScore = res?.bestScore ?? Math.max(bestScore, engine.score);
+    bestScore = Math.max(readTierBest(engine.modeId), engine.score);
     bestEl.textContent = String(bestScore);
-    if (engine.score > prevBest && engine.score > 0) {
-      audio?.playNewBestFanfare?.();
-    }
     onScoreSaved?.(res);
   }
 
@@ -309,28 +343,30 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
           3.6,
           comfort
         );
-        saveProgress();
+        persistProgress();
         const bonusNote = engine.mistakes === 0 ? "・零失誤獎勵 +60" : "";
-        clearBody.textContent = `第 ${engine.stage} 關完成（${engine.moves} 步${bonusNote}）・總分 ${engine.score}`;
+        const dailyNote = hasDailySeed ? "・每日同盤" : "";
+        clearBody.textContent = `第 ${engine.stage} 關完成（${engine.moves} 步${bonusNote}）・總分 ${engine.score}${dailyNote}`;
         clearOverlay.style.display = "flex";
-        nextBtn?.focus?.();
+        nextBtn?.focus?.({ preventScroll: true });
       }
     }
     syncHud();
   }
 
   // Coordinate mapping (letterboxed 360x640 centered inside viewport)
+  let viewDpr = 1;
   let viewScale = 1;
   let viewOffsetX = 0;
   let viewOffsetY = 0;
 
   function resize() {
     const rect = container.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    viewDpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.floor(rect.width));
     const h = Math.max(1, Math.floor(rect.height));
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
+    canvas.width = Math.floor(w * viewDpr);
+    canvas.height = Math.floor(h * viewDpr);
 
     viewScale = Math.min(w / WORLD_W, h / WORLD_H);
     viewOffsetX = (w - WORLD_W * viewScale) * 0.5;
@@ -367,11 +403,14 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
   }
 
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
+      persistProgress();
       onExit?.();
       return;
     }
+    if (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) return;
     if (engine.state === "stage_clear") {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -413,6 +452,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
       }
     } else if (e.key === "r" || e.key === "R") {
       e.preventDefault();
+      persistProgress();
       engine.loadStage(engine.stage);
       clearOverlay.style.display = "none";
       syncHud();
@@ -425,40 +465,55 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     syncHud();
   }
 
-  backBtn.addEventListener("click", () => {
+  function onBackClick() {
     backBtn.blur();
     audio?.playUiClick?.(520);
+    persistProgress();
     onExit?.();
-  });
-  undoBtn.addEventListener("click", () => {
+  }
+
+  function onUndoClick() {
     undoBtn.blur();
     if (engine.undo()) {
       processEngineEvents(Boolean(getSettings?.()?.comfortMode));
     }
-  });
-  restartBtn.addEventListener("click", () => {
+  }
+
+  function onRestartClick() {
     restartBtn.blur();
     audio?.playUiClick?.(640);
+    persistProgress();
     clearOverlay.style.display = "none";
     engine.loadStage(engine.stage);
     syncHud();
-  });
-  for (const btn of modeBtns) {
-    btn.addEventListener("click", () => {
-      btn.blur();
-      audio?.playUiClick?.(680);
-      clearOverlay.style.display = "none";
-      engine.setMode(btn.dataset.mode, (Date.now() & 0xffff) || 26601);
-      syncModeButtons();
-      rebuildKeypad();
-      syncHud();
-    });
   }
-  nextBtn.addEventListener("click", () => {
+
+  function onModeBarClick(e) {
+    const btn = e.target?.closest?.(".ps-mode-btn");
+    if (!btn || !modeBar.contains(btn)) return;
+    btn.blur();
+    audio?.playUiClick?.(680);
+    persistProgress();
+    clearOverlay.style.display = "none";
+    engine.setMode(btn.dataset.mode, resolveRunSeed());
+    lastSavedScore = 0;
+    bestScore = readTierBest(engine.modeId);
+    syncModeButtons();
+    rebuildKeypad();
+    syncHud();
+  }
+
+  function onNextClick() {
     nextBtn.blur();
     audio?.playUiClick?.(720);
     advanceNextStage();
-  });
+  }
+
+  backBtn.addEventListener("click", onBackClick);
+  undoBtn.addEventListener("click", onUndoClick);
+  restartBtn.addEventListener("click", onRestartClick);
+  modeBar.addEventListener("click", onModeBarClick);
+  nextBtn.addEventListener("click", onNextClick);
 
   canvas.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("resize", resize);
@@ -470,7 +525,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
 
   function render(comfort) {
     const pal = comfort ? PALETTE.comfort : PALETTE.vivid;
-    const dpr = canvas.width / Math.max(1, container.clientWidth || WORLD_W);
+    const dpr = viewDpr;
     const cw = canvas.width / dpr;
     const ch = canvas.height / dpr;
 
@@ -550,7 +605,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
         if (isConflict) {
           ctx.save();
           ctx.strokeStyle = pal.conflictBorder;
-          ctx.setLineDash([4, 3]);
+          ctx.setLineDash(CONFLICT_DASH);
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 3, y + 3, cellPx - 6, cellPx - 6);
           ctx.fillStyle = pal.conflictBorder;
@@ -621,8 +676,9 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const rem = engine.getEmptyCount();
+    const dailyTag = hasDailySeed ? "・每日同盤" : "";
     ctx.fillText(
-      rem > 0 ? `剩餘 ${rem} 格・每行／每列／每宮填入 1–${n} 不重複` : "全盤完成",
+      rem > 0 ? `剩餘 ${rem} 格・每行／每列／每宮填入 1–${n} 不重複${dailyTag}` : `全盤完成${dailyTag}`,
       WORLD_W * 0.5,
       boardY + boardPx + 24
     );
@@ -665,7 +721,14 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      persistProgress();
       bgGrad = null;
+      bgGradComfort = null;
+      backBtn.removeEventListener("click", onBackClick);
+      undoBtn.removeEventListener("click", onUndoClick);
+      restartBtn.removeEventListener("click", onRestartClick);
+      modeBar.removeEventListener("click", onModeBarClick);
+      nextBtn.removeEventListener("click", onNextClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onKeyDown);
