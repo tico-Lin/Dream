@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.86.0 / Phase D — NEON SNAKE 3-Tier Difficulty + dailySeed Determinism)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.87.0 / Phase D — GRID 2048 3-Tier Difficulty + dailySeed Determinism)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1557,6 +1557,146 @@ test("20. Phase D: NEON SNAKE 3-tier difficulty, dailySeed determinism, zero-GC 
   const destroyBody = uiSrc.slice(destroyStart);
   assert.ok(destroyBody.includes("persistScore()"), "neon-snake destroy() must call persistScore()");
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "neon-snake destroy() must detach modeBar listener");
+});
+
+
+// ─── Test 21: Phase D — GRID 2048 3-Tier Difficulty, dailySeed Determinism, Zero-GC Switch, Anti-Inflation Rank & A11y ───
+const grid2048Mod = await import("../src/games/grid-2048/engine.js");
+test("21. Phase D: GRID 2048 3-tier difficulty, dailySeed determinism, zero-GC switch, DRM2- tracks, teardown & A11y", () => {
+  const {
+    Grid2048Engine,
+    GRID_2048_MODES,
+    GRID_2048_MODE_ORDER,
+    DIR_LEFT,
+    DIR_RIGHT,
+    DIR_UP,
+    DIR_DOWN,
+    EVT_WIN,
+    EVT_GAME_OVER,
+    makeMulberry32,
+    normalizeGrid2048Mode,
+  } = grid2048Mod;
+
+  assert.deepEqual([...GRID_2048_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(GRID_2048_MODES.easy.label, "輕鬆");
+  assert.equal(GRID_2048_MODES.standard.label, "標準");
+  assert.equal(GRID_2048_MODES.challenge.label, "挑戰");
+  assert.equal(normalizeGrid2048Mode("__proto__"), "standard");
+  assert.equal(normalizeGrid2048Mode(null), "standard");
+
+  // Standard preserves classic baseline; monotonic prob4 & scoreMult
+  const { easy, standard, challenge } = GRID_2048_MODES;
+  assert.equal(standard.prob4, 0.1);
+  assert.equal(standard.targetExp, 11);
+  assert.equal(standard.scoreMult, 1.0);
+  assert.ok(easy.prob4 < standard.prob4 && standard.prob4 < challenge.prob4);
+  assert.ok(easy.scoreMult < standard.scoreMult && standard.scoreMult < challenge.scoreMult);
+
+  // Backward-compatible positional rng constructor + zero-GC TypedArray reuse across mode switches
+  const eng = new Grid2048Engine(makeMulberry32(0x20261231));
+  const refs = [
+    eng.grid,
+    eng._nextGrid,
+    eng._freeCells,
+    eng.animExp,
+    eng.cellPopTimer,
+    eng.cellSpawnTimer,
+  ];
+  for (const m of ["easy", "challenge", "standard"]) {
+    eng.setMode(m, makeMulberry32(0x20261231));
+    assert.equal(eng.mode, m);
+    assert.equal(eng.grid, refs[0], "setMode must reuse grid TypedArray (zero GC)");
+    assert.equal(eng._nextGrid, refs[1], "setMode must reuse _nextGrid TypedArray (zero GC)");
+    assert.equal(eng._freeCells, refs[2], "setMode must reuse _freeCells TypedArray (zero GC)");
+    assert.equal(eng.animExp, refs[3], "setMode must reuse animExp TypedArray (zero GC)");
+    assert.equal(eng.cellPopTimer, refs[4], "setMode must reuse cellPopTimer TypedArray (zero GC)");
+    assert.equal(eng.cellSpawnTimer, refs[5], "setMode must reuse cellSpawnTimer TypedArray (zero GC)");
+    assert.equal(eng.score, 0);
+    assert.equal(eng.rawScore, 0);
+    assert.equal(eng.moves, 0);
+    assert.ok(["S", "A", "B", "C"].includes(eng.getRank()));
+  }
+
+  // Easy tier spawns 100% 2-tiles (prob4 = 0) & reaches milestone at 1024
+  const ez = new Grid2048Engine(makeMulberry32(999), { mode: "easy" });
+  for (let i = 0; i < 16; i++) {
+    assert.ok(ez.grid[i] === 0 || ez.grid[i] === 1, "easy mode initial tiles must be 2 only");
+  }
+  ez.loadBoard([512, 512, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+  assert.equal(ez.move(DIR_LEFT), true);
+  assert.equal(ez.won, true, "easy mode must reach win milestone at 1024");
+  assert.ok((ez.consumeEvents() & EVT_WIN) !== 0);
+  assert.equal(ez.move(DIR_RIGHT), false, "moves must pause on milestone until continueEndless()");
+  assert.equal(ez.continueEndless(), true);
+  ez.finishRun();
+  assert.ok((ez.consumeEvents() & EVT_GAME_OVER) !== 0);
+
+  // Anti-inflation getRank(): challenge scoreMult=1.3 must NOT inflate rawScore=1600 to B
+  const ch = new Grid2048Engine(makeMulberry32(123), { mode: "challenge" });
+  ch.loadBoard([128, 64, 32, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1600);
+  assert.equal(ch.score, Math.round(1600 * 1.3));
+  assert.equal(ch.getRank(), "C", "challenge scoreMult must not inflate rank beyond rawScore thresholds");
+
+  // Single-merge rule: [2, 2, 2, 2] -> [4, 4, 0, 0]
+  const sm = new Grid2048Engine(makeMulberry32(42));
+  sm.loadBoard([2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+  assert.equal(sm.move(DIR_LEFT), true);
+  assert.equal(sm.getTileValue(0), 4);
+  assert.equal(sm.getTileValue(1), 4);
+  assert.equal(sm.rawScore, 8);
+
+  // dailySeed determinism: identical initial board + 5-move sequence for same seed
+  const a = new Grid2048Engine(makeMulberry32(0x20261231), { mode: "standard" });
+  const b = new Grid2048Engine(makeMulberry32(0x20261231), { mode: "standard" });
+  assert.deepEqual(Array.from(a.grid), Array.from(b.grid), "Identical dailySeed must produce identical opening board");
+  const dirs = [DIR_LEFT, DIR_DOWN, DIR_RIGHT, DIR_UP, DIR_LEFT];
+  for (const d of dirs) {
+    a.move(d);
+    b.move(d);
+    assert.deepEqual(Array.from(a.grid), Array.from(b.grid), "Identical dailySeed must stay deterministic across moves");
+  }
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("grid-2048", { score: 3200, maxTile: 512, moves: 90, combo: 3, rank: "A", trackId: "easy" });
+  recordGameResult("grid-2048", { score: 9800, maxTile: 1024, moves: 210, combo: 5, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["grid-2048"].tracks.easy.bestScore, 3200);
+  assert.equal(rt.state.records["grid-2048"].tracks.challenge.bestScore, 9800);
+  assert.equal(rt.state.records["grid-2048"].bestScore, 9800);
+
+  // Static A11y, teardown & zero-GC audit on grid-2048/index.js
+  const uiSrc = fs.readFileSync("src/games/grid-2048/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "grid-2048/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "grid-2048/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes("topSafe = 168"), "grid-2048/index.js must preserve topSafe = 168");
+  assert.ok(uiSrc.includes("trackId: engine.mode"), "grid-2048/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "grid-2048/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "grid-2048/index.js must set overlay aria-label");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "grid-2048/index.js must have zero timer leaks");
+
+  // Precise onKeyDown body inspection
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onVisibilityOrBlur()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "grid-2048/index.js must define onKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "grid-2048 onKeyDown must ignore modifier shortcuts");
+  assert.ok(
+    kdBody.includes('el.tagName === "INPUT"') &&
+      kdBody.includes('el.tagName === "SELECT"') &&
+      kdBody.includes('el.tagName === "BUTTON"') &&
+      kdBody.includes("el.isContentEditable"),
+    "grid-2048 onKeyDown must guard interactive controls before preventDefault()"
+  );
+
+  // Destroy teardown audit
+  const destroyStart = uiSrc.indexOf("return function destroy()");
+  assert.ok(destroyStart > 0, "grid-2048/index.js must return destroy()");
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore()"), "grid-2048 destroy() must call persistScore()");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "grid-2048 destroy() must detach modeBar listener");
+  assert.ok(destroyBody.includes("cachedBgGrad = null"), "grid-2048 destroy() must clear cachedBgGrad");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
