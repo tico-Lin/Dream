@@ -34,6 +34,8 @@ export const EVT_GAME_OVER = 7;
 export const EVT_NO_ENERGY = 8;
 export const EVT_DOME_REPAIR = 9;
 
+export const BASTION_MODE_ORDER = Object.freeze(["relaxed", "standard", "challenge"]);
+
 export const BASTION_MODES = {
   relaxed: {
     id: "relaxed",
@@ -87,6 +89,20 @@ export const BASTION_MODES = {
     scoreMult: 1.6,
   },
 };
+
+export function normalizeBastionMode(raw) {
+  return typeof raw === "string" && Object.prototype.hasOwnProperty.call(BASTION_MODES, raw)
+    ? raw
+    : "standard";
+}
+
+export function computeBastionRank(rawScore) {
+  const s = Number.isFinite(rawScore) ? rawScore : 0;
+  if (s >= 4000) return "S";
+  if (s >= 2000) return "A";
+  if (s >= 800) return "B";
+  return "C";
+}
 
 const DOME_LAYOUTS = {
   3: [68, 180, 292],
@@ -159,6 +175,7 @@ export class NeonBastionEngine {
     this.cfg = BASTION_MODES.standard;
     this.state = "ready"; // ready | playing | paused | gameover
     this.score = 0;
+    this.rawScore = 0;
     this.wave = 1;
     this.combo = 0;
     this.maxChain = 0;
@@ -193,7 +210,7 @@ export class NeonBastionEngine {
   }
 
   reset(modeId = this.modeId, seed = this.seed) {
-    this.modeId = BASTION_MODES[modeId] ? modeId : "standard";
+    this.modeId = normalizeBastionMode(modeId);
     this.cfg = BASTION_MODES[this.modeId];
     this.seed = seed >>> 0;
     this.rng = createRng(this.seed);
@@ -215,6 +232,7 @@ export class NeonBastionEngine {
 
     this.state = "ready";
     this.score = 0;
+    this.rawScore = 0;
     this.wave = 1;
     this.combo = 0;
     this.maxChain = 0;
@@ -530,7 +548,9 @@ export class NeonBastionEngine {
           this.intercepts += 1;
           this.combo += 1;
           if (nextChain > this.maxChain) this.maxChain = nextChain;
-          const pts = Math.round((25 + (nextChain - 1) * 20) * this.cfg.scoreMult);
+          const rawPts = 25 + (nextChain - 1) * 20;
+          this.rawScore += rawPts;
+          const pts = Math.round(rawPts * this.cfg.scoreMult);
           this.score += pts;
 
           this._emit(nextChain >= 2 ? EVT_CHAIN : EVT_INTERCEPT, this.enemyX[i], this.enemyY[i], nextChain);
@@ -576,7 +596,9 @@ export class NeonBastionEngine {
       this.getActiveBlastCount() === 0
     ) {
       const alive = this.getAliveDomeCount();
-      const waveBonus = Math.round((alive * 80 + this.wave * 40) * this.cfg.scoreMult);
+      const rawBonus = alive * 80 + this.wave * 40;
+      this.rawScore += rawBonus;
+      const waveBonus = Math.round(rawBonus * this.cfg.scoreMult);
       this.score += waveBonus;
       this.energy = this.cfg.energyMax;
 
@@ -595,5 +617,22 @@ export class NeonBastionEngine {
       this._emit(EVT_WAVE_CLEAR, WORLD_W * 0.5, 310, this.wave);
       this.waveDelayTimer = 1.35;
     }
+  }
+
+  getRank() {
+    return computeBastionRank(this.rawScore);
+  }
+
+  getSummary() {
+    return {
+      score: this.score,
+      rawScore: this.rawScore,
+      rank: this.getRank(),
+      wave: this.wave,
+      intercepts: this.intercepts,
+      maxChain: this.maxChain,
+      modeId: this.modeId,
+      trackId: this.modeId,
+    };
   }
 }

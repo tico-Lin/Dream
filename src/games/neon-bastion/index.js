@@ -30,13 +30,16 @@ import {
   EVT_GAME_OVER,
   EVT_NO_ENERGY,
   EVT_DOME_REPAIR,
+  BASTION_MODE_ORDER,
   BASTION_MODES,
+  normalizeBastionMode,
   NeonBastionEngine,
 } from "./engine.js";
 
 const CHAIN_SCALE = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86];
 const CHORD_WAVE = [60, 64, 67, 72];
 const CHORD_OVER = [57, 60, 63];
+const ENEMY_DASH = [5, 4];
 
 const PALETTE = {
   vivid: {
@@ -92,13 +95,14 @@ for (let i = 0; i < STAR_COUNT; i++) {
   STAR_R[i] = (i % 3 === 0) ? 1.5 : 1.0;
 }
 
-export function mountNeonBastion(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonBastion(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
   container.style.touchAction = "none";
 
   const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", "星盾攔截遊玩畫布");
   canvas.style.width = "100%";
   canvas.style.height = "100%";
   canvas.style.display = "block";
@@ -106,10 +110,23 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-  const engine = new NeonBastionEngine("standard", (Date.now() & 0xffff) || 26501);
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return (dailySeed >>> 0) || 1;
+    return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+  }
+  function readTierBest(modeId) {
+    const rec = loadState().records?.["neon-bastion"];
+    if (rec?.tracks?.[modeId]?.bestScore != null) {
+      return rec.tracks[modeId].bestScore;
+    }
+    return modeId === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
+  const engine = new NeonBastionEngine("standard", resolveRunSeed());
   const feel = new FeelKit();
 
-  let bestScore = loadState().records["neon-bastion"]?.bestScore || 0;
+  let bestScore = readTierBest("standard");
   let scoreSavedForRun = false;
   let resumeGraceUntil = 0;
   let elapsed = 0;
@@ -137,19 +154,17 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
           <div id="nbWave" style="font-size:16px;font-weight:700;color:#f8fafc;">1</div>
         </div>
         <div style="text-align:center;">
-          <div style="font-size:10px;opacity:0.72;letter-spacing:0.08em;">BEST</div>
+          <div style="font-size:10px;opacity:0.72;letter-spacing:0.08em;">${hasDailySeed ? "BEST・每日同盤" : "BEST"}</div>
           <div id="nbBest" style="font-size:16px;font-weight:700;color:#fbbf24;">${bestScore}</div>
         </div>
       </div>
       <button type="button" data-ui-control="1" id="nbRestartBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 12px;" aria-label="重新開始">↻</button>
     </div>
-    <div style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
-      ${Object.values(BASTION_MODES)
-        .map(
-          (m) =>
-            `<button type="button" data-ui-control="1" data-mode="${m.id}" class="ghost-btn nb-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`
-        )
-        .join("")}
+    <div role="group" aria-label="選擇難度" style="display:flex;justify-content:center;gap:6px;pointer-events:auto;">
+      ${BASTION_MODE_ORDER.map((id) => {
+        const m = BASTION_MODES[id];
+        return `<button type="button" data-ui-control="1" data-mode="${m.id}" aria-pressed="${m.id === "standard" ? "true" : "false"}" class="ghost-btn nb-mode-btn" style="min-height:44px;padding:0 11px;font-size:12px;">${m.label}</button>`;
+      }).join("")}
     </div>
   `;
   container.appendChild(hud);
@@ -158,6 +173,7 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
   const overlay = document.createElement("div");
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "星盾攔截狀態視窗");
   overlay.setAttribute("aria-labelledby", "nbOvTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.78);backdrop-filter:blur(4px);padding:20px;";
@@ -187,6 +203,7 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
   function syncModeButtons() {
     for (const btn of modeBtns) {
       const active = btn.dataset.mode === engine.modeId;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
       btn.style.color = active ? "#00f5d4" : "#cbd5e1";
       btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.55)";
@@ -204,45 +221,48 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
   }
 
   function showOverlay(mode) {
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
     if (mode === "paused") {
       ovTitle.textContent = "已暫停";
       ovTitle.style.color = "#38bdf8";
-      ovBody.textContent = `波次 ${engine.wave} ・ 分數 ${engine.score}`;
+      ovBody.textContent = `波次 ${engine.wave} ・ 分數 ${engine.score}${dailyTag}`;
       ovPrimary.textContent = "繼續守護";
       overlay.style.display = "flex";
-      ovPrimary?.focus?.();
+      ovPrimary?.focus?.({ preventScroll: true });
     } else if (mode === "gameover") {
       ovTitle.textContent = "防線失守";
       ovTitle.style.color = "#fb7185";
-      ovBody.textContent = `波次 ${engine.wave} ・ 攔截 ${engine.intercepts} 枚 ・ 最高連鎖 ×${Math.max(1, engine.maxChain)} ・ 分數 ${engine.score}`;
-      ovPrimary.textContent = "再戰一局";
+      ovBody.textContent = `評價 ${engine.getRank()} ・ 波次 ${engine.wave} ・ 攔截 ${engine.intercepts} 枚 ・ 最高連鎖 ×${Math.max(1, engine.maxChain)} ・ 分數 ${engine.score}（${engine.cfg.label}${dailyTag}）`;
+      ovPrimary.textContent = hasDailySeed ? "同盤再戰" : "再戰一局";
       overlay.style.display = "flex";
-      ovPrimary?.focus?.();
+      ovPrimary?.focus?.({ preventScroll: true });
     } else {
       overlay.style.display = "none";
     }
   }
 
-  function saveFinalScore() {
-    if (scoreSavedForRun) return;
+  function persistScore() {
+    if (scoreSavedForRun || engine.score <= 0) return;
     scoreSavedForRun = true;
-    const prevBest = loadState().records["neon-bastion"]?.bestScore || 0;
+    const summary = engine.getSummary();
     const res = recordGameResult("neon-bastion", {
-      score: engine.score,
-      bestCombo: engine.maxChain,
-      detail: `波次 ${engine.wave}・${engine.cfg.label}`,
+      score: summary.score,
+      combo: summary.maxChain,
+      rank: summary.rank,
+      trackId: summary.trackId,
     });
-    bestScore = res?.bestScore ?? Math.max(bestScore, engine.score);
+    bestScore = res?.record?.tracks?.[summary.trackId]?.bestScore ?? Math.max(bestScore, summary.score);
     bestEl.textContent = String(bestScore);
-    if (engine.score > prevBest && engine.score > 0) {
-      audio?.playNewBestFanfare?.();
-    }
     onScoreSaved?.(res);
   }
 
   function resetRun(nextMode = engine.modeId) {
+    persistScore();
     scoreSavedForRun = false;
-    engine.reset(nextMode, (Date.now() & 0xffff) || 26501);
+    const resolvedMode = normalizeBastionMode(nextMode);
+    engine.reset(resolvedMode, resolveRunSeed());
+    bestScore = readTierBest(engine.modeId);
+    bestEl.textContent = String(bestScore);
     feel.reset?.();
     bannerText = "";
     bannerTimer = 0;
@@ -316,7 +336,7 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
         feel.spawnBurst(x, y, comfort ? 5 : 10, col, 70, 210, 3.2, comfort);
         feel.spawnRing(x, y, 10, comfort ? 32 : 46, col, 0.30, 2.8, comfort);
         if (!comfort && val >= 2) {
-          feel.hitStopSec = 0.022;
+          feel.triggerHitStop(0.022, comfort);
           feel.addShake(Math.min(0.48, 0.14 + val * 0.07), comfort);
         }
       } else if (type === EVT_DOME_HIT) {
@@ -326,12 +346,13 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
         triggerBanner("護盾受創", pal.enemyNormal, 0.9);
       } else if (type === EVT_DOME_REPAIR) {
         feel.spawnRing(x, y, 8, 38, pal.domeStroke, 0.4, 3, comfort);
+        triggerBanner("護盾修復", pal.domeStroke, 0.9);
       } else if (type === EVT_WAVE_CLEAR) {
         audio?.playChord?.(now, CHORD_WAVE, 0.46, 0.18, true);
         triggerBanner(`WAVE ${val} CLEAR`, pal.domeStroke, 1.3);
       } else if (type === EVT_GAME_OVER) {
         audio?.playChord?.(now, CHORD_OVER, 0.52, 0.2, true);
-        saveFinalScore();
+        persistScore();
         showOverlay("gameover");
       } else if (type === EVT_NO_ENERGY) {
         audio?.playUiClick?.(280);
@@ -352,11 +373,24 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
     engine.fireAt(pt.x, pt.y);
   }
 
+  function isInteractiveControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return true;
+    if (el.isContentEditable) return true;
+    return Boolean(el.closest?.('[data-ui-control="1"]'));
+  }
+
   // Keyboard handler (full desktop parity)
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
+      persistScore();
       onExit?.();
+      return;
+    }
+    if (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
       return;
     }
     if (e.key === "r" || e.key === "R") {
@@ -428,25 +462,28 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
     if (document.hidden) onAutoPause();
   }
 
-  // UI button bindings
-  backBtn.addEventListener("click", () => {
+  // UI button bindings (named references for clean teardown)
+  function onBackClick() {
     backBtn.blur();
     audio?.playUiClick?.(520);
+    persistScore();
     onExit?.();
-  });
-  restartBtn.addEventListener("click", () => {
+  }
+  function onRestartClick() {
     restartBtn.blur();
     audio?.playUiClick?.(640);
     resetRun();
-  });
-  for (const btn of modeBtns) {
-    btn.addEventListener("click", () => {
+  }
+  const modeHandlers = modeBtns.map((btn) => {
+    const handler = () => {
       btn.blur();
       audio?.playUiClick?.(680);
       resetRun(btn.dataset.mode);
-    });
-  }
-  ovPrimary.addEventListener("click", () => {
+    };
+    btn.addEventListener("click", handler);
+    return [btn, handler];
+  });
+  function onOvPrimaryClick() {
     ovPrimary.blur();
     audio?.playUiClick?.(720);
     if (engine.state === "paused") {
@@ -454,12 +491,17 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
     } else {
       resetRun();
     }
-  });
-  ovExit.addEventListener("click", () => {
+  }
+  function onOvExitClick() {
     ovExit.blur();
     audio?.playUiClick?.(520);
+    persistScore();
     onExit?.();
-  });
+  }
+  backBtn.addEventListener("click", onBackClick);
+  restartBtn.addEventListener("click", onRestartClick);
+  ovPrimary.addEventListener("click", onOvPrimaryClick);
+  ovExit.addEventListener("click", onOvExitClick);
 
   canvas.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("resize", resize);
@@ -620,7 +662,7 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
 
     // Enemy dashed warning trails + dual-coded warheads
     ctx.save();
-    ctx.setLineDash([5, 4]);
+    ctx.setLineDash(ENEMY_DASH);
     ctx.lineWidth = 1.6;
     for (let i = 0; i < MAX_ENEMIES; i++) {
       if (!engine.enemyActive[i]) continue;
@@ -722,7 +764,7 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
 
     // Minimal 3-second zero-text ready pulse cue
     if (engine.state === "ready") {
-      const pulse = 1 + Math.sin(elapsed * 4.5) * 0.14;
+      const pulse = comfort ? 1 : 1 + Math.sin(elapsed * 4.5) * 0.14;
       ctx.save();
       ctx.strokeStyle = pal.blastPlayer;
       ctx.globalAlpha = 0.72;
@@ -791,8 +833,18 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
   return {
     destroy() {
       destroyed = true;
+      persistScore();
       cancelAnimationFrame(rafId);
+      feel.reset?.();
       bgGrad = null;
+      bgGradComfort = null;
+      backBtn.removeEventListener("click", onBackClick);
+      restartBtn.removeEventListener("click", onRestartClick);
+      for (const [btn, handler] of modeHandlers) {
+        btn.removeEventListener("click", handler);
+      }
+      ovPrimary.removeEventListener("click", onOvPrimaryClick);
+      ovExit.removeEventListener("click", onOvExitClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onKeyDown);
