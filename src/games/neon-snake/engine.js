@@ -3,7 +3,7 @@
  * Zero external dependencies, zero per-tick allocations,
  * 16x16 grid with dual-buffer prev/curr TypedArrays for 60/120Hz smooth interpolation,
  * 2-slot direction input buffer preventing 180-degree self-collision,
- * safe tail-chasing semantics, O(N) guaranteed food spawn, and logistic S-curve speed ramp.
+ * safe tail-chasing semantics, O(N) guaranteed food spawn, and 3-tier logistic S-curve speed ramps.
  */
 
 export const GRID_SIZE = 16;
@@ -22,9 +22,48 @@ export const EVT_TURN = 1 << 4;
 
 const DX = new Int8Array([0, 1, 0, -1]);
 const DY = new Int8Array([-1, 0, 1, 0]);
+const START_X = new Int8Array([7, 6, 5]);
+const START_Y = new Int8Array([8, 8, 8]);
 
-export const MAX_STEP_SEC = 0.175; // ~5.7 tiles/sec initial
-export const MIN_STEP_SEC = 0.078; // ~12.8 tiles/sec cap
+export const MAX_STEP_SEC = 0.175; // ~5.7 tiles/sec initial (standard baseline)
+export const MIN_STEP_SEC = 0.078; // ~12.8 tiles/sec cap (standard baseline)
+
+export const NEON_SNAKE_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+export const NEON_SNAKE_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    maxStepSec: 0.22,
+    minStepSec: 0.118,
+    slope: 0.12,
+    midpoint: 18,
+    scoreMult: 0.85,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    maxStepSec: MAX_STEP_SEC,
+    minStepSec: MIN_STEP_SEC,
+    slope: 0.14,
+    midpoint: 14,
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    maxStepSec: 0.145,
+    minStepSec: 0.062,
+    slope: 0.16,
+    midpoint: 10,
+    scoreMult: 1.35,
+  }),
+});
+
+export function normalizeNeonSnakeMode(mode) {
+  return typeof mode === "string" && Object.prototype.hasOwnProperty.call(NEON_SNAKE_MODES, mode)
+    ? mode
+    : "standard";
+}
 
 export function makeMulberry32(seed = 1337) {
   let a = seed >>> 0;
@@ -38,8 +77,23 @@ export function makeMulberry32(seed = 1337) {
 }
 
 export class NeonSnakeEngine {
-  constructor(rng = makeMulberry32(1337)) {
-    this.rng = rng;
+  constructor(rngOrOpts = makeMulberry32(1337), options = {}) {
+    let initialRng = makeMulberry32(1337);
+    let initialMode = "standard";
+    if (typeof rngOrOpts === "function") {
+      initialRng = rngOrOpts;
+      initialMode = options?.mode;
+    } else if (rngOrOpts && typeof rngOrOpts === "object") {
+      initialRng =
+        typeof rngOrOpts.rng === "function"
+          ? rngOrOpts.rng
+          : makeMulberry32(rngOrOpts.seed ?? 1337);
+      initialMode = rngOrOpts.mode;
+    }
+
+    this.rng = initialRng;
+    this.mode = normalizeNeonSnakeMode(initialMode);
+    this.modeSpec = NEON_SNAKE_MODES[this.mode];
 
     // Head is index 0, tail is index length - 1
     this.segX = new Uint8Array(CELL_COUNT);
@@ -62,7 +116,7 @@ export class NeonSnakeEngine {
     this.score = 0;
     this.eaten = 0;
     this.stepAccum = 0;
-    this.stepSec = MAX_STEP_SEC;
+    this.stepSec = this.modeSpec.maxStepSec;
     this.wavePos = -1; // Energy wave traveling 0 -> length on eat
     this.waitingForInput = true;
     this.paused = false;
@@ -70,26 +124,28 @@ export class NeonSnakeEngine {
     this.gameOver = false;
     this._events = 0;
 
+    this.reset(this.rng);
+  }
+
+  setMode(mode, rng = this.rng) {
+    this.mode = normalizeNeonSnakeMode(mode);
+    this.modeSpec = NEON_SNAKE_MODES[this.mode];
     this.reset(rng);
+    return this.mode;
   }
 
   reset(rng = this.rng) {
-    this.rng = rng;
+    this.rng = typeof rng === "function" ? rng : makeMulberry32(rng ?? 1337);
     this.occ.fill(0);
     this.qHead = 0;
     this.qLen = 0;
 
-    // Spawn centered away from walls, facing RIGHT
+    // Spawn centered away from walls, facing RIGHT (zero-GC)
     this.length = 3;
     this.dir = DIR_RIGHT;
-    const startCoords = [
-      [7, 8],
-      [6, 8],
-      [5, 8],
-    ];
     for (let i = 0; i < 3; i++) {
-      const x = startCoords[i][0];
-      const y = startCoords[i][1];
+      const x = START_X[i];
+      const y = START_Y[i];
       this.segX[i] = x;
       this.segY[i] = y;
       this.prevX[i] = x;
@@ -133,7 +189,7 @@ export class NeonSnakeEngine {
     this.foodX = foodX;
     this.foodY = foodY;
     this.eaten = Math.max(0, eaten);
-    this.score = this.eaten * 100;
+    this.score = Math.round(this.eaten * 100 * this.modeSpec.scoreMult);
     this.stepAccum = 0;
     this.stepSec = this._computeStepSec(this.eaten);
     this.wavePos = -1;
@@ -145,9 +201,9 @@ export class NeonSnakeEngine {
   }
 
   _computeStepSec(eaten) {
-    // Logistic S-curve: brisk start (~5.7 -> 8/s), smooth ramp, bounded cap (~12.8/s)
-    const sig = 1 / (1 + Math.exp(0.14 * (eaten - 14)));
-    return MIN_STEP_SEC + (MAX_STEP_SEC - MIN_STEP_SEC) * sig;
+    const spec = this.modeSpec;
+    const sig = 1 / (1 + Math.exp(spec.slope * (eaten - spec.midpoint)));
+    return spec.minStepSec + (spec.maxStepSec - spec.minStepSec) * sig;
   }
 
   _spawnFood() {
@@ -283,7 +339,8 @@ export class NeonSnakeEngine {
 
     if (willEat) {
       this.eaten += 1;
-      this.score += 100 + Math.min(200, Math.floor(this.eaten / 5) * 20);
+      const basePts = 100 + Math.min(200, Math.floor(this.eaten / 5) * 20);
+      this.score += Math.round(basePts * this.modeSpec.scoreMult);
       this.stepSec = this._computeStepSec(this.eaten);
       this.wavePos = 0;
       this._events |= EVT_EAT;
@@ -293,7 +350,7 @@ export class NeonSnakeEngine {
         // Full-board victory!
         this.won = true;
         this.gameOver = true;
-        this.score += 5000;
+        this.score += Math.round(5000 * this.modeSpec.scoreMult);
         this._events |= EVT_WIN | EVT_GAME_OVER;
       }
     }
@@ -332,9 +389,10 @@ export class NeonSnakeEngine {
   }
 
   getRank() {
-    if (this.won || this.eaten >= 45 || this.score >= 6000) return "S";
-    if (this.eaten >= 25 || this.score >= 3000) return "A";
-    if (this.eaten >= 12 || this.score >= 1300) return "B";
+    const m = this.modeSpec.scoreMult;
+    if (this.won || this.eaten >= 45 || this.score >= 6000 * m) return "S";
+    if (this.eaten >= 25 || this.score >= 3000 * m) return "A";
+    if (this.eaten >= 12 || this.score >= 1300 * m) return "B";
     return "C";
   }
 
@@ -346,6 +404,7 @@ export class NeonSnakeEngine {
       combo: this.eaten,
       won: this.won,
       rank: this.getRank(),
+      trackId: this.mode,
     };
   }
 }

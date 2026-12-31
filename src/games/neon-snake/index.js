@@ -1,6 +1,7 @@
 /**
  * Dream 2.0 — NEON SNAKE Cartridge (Classic 60/120Hz Smooth-Glide Arcade Snake)
  * Zero external dependencies, continuous rounded-polyline 60/120Hz interpolation,
+ * 3-tier objective speed curves (輕鬆／標準／挑戰), deterministic dailySeed wiring,
  * first-input start (zero spawn-death), continuous L-swipe mobile control + WASD/Arrows,
  * 2-slot direction buffer, pentatonic eat audio, dual-coded diamond food & directional eyes,
  * comfortMode softened palette, and Test 58 real-time auto-pause on blur/visibilitychange.
@@ -18,6 +19,9 @@ import {
   EVT_CRASH,
   EVT_WIN,
   EVT_GAME_OVER,
+  NEON_SNAKE_MODES,
+  NEON_SNAKE_MODE_ORDER,
+  normalizeNeonSnakeMode,
   makeMulberry32,
   NeonSnakeEngine,
 } from "./engine.js";
@@ -30,17 +34,31 @@ const CHORD_OVER = [55, 58, 62];
 const SWIPE_THRESHOLD_PX = 20;
 const DIAGONAL_DEADZONE_PX = 5;
 
-export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonSnake(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage neon-snake-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹貪吃蛇 NEON SNAKE 遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["neon-snake"]?.bestScore || 0;
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return dailySeed >>> 0;
+    return (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  }
+
+  function readTierBest(mode) {
+    const rec = loadState().records["neon-snake"];
+    if (rec?.tracks?.[mode]?.bestScore != null) return rec.tracks[mode].bestScore;
+    return mode === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
+  let selectedMode = "standard";
+  const initialBest = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
@@ -57,13 +75,26 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   `;
   container.appendChild(hud);
 
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "選擇蛇行節奏");
+  modeBar.setAttribute("data-ui-control", "1");
+  modeBar.innerHTML = NEON_SNAKE_MODE_ORDER.map((id) => {
+    const spec = NEON_SNAKE_MODES[id];
+    const active = id === selectedMode;
+    return `<button type="button" class="pb-mode-btn${active ? " is-active" : ""}" data-mode="${id}" data-ui-control="1" aria-pressed="${active ? "true" : "false"}">${spec.label}</button>`;
+  }).join("");
+  container.appendChild(modeBar);
+
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "對局彈窗");
   container.appendChild(overlay);
 
-  const engine = new NeonSnakeEngine(makeMulberry32((Date.now() ^ 0x5aa7e123) >>> 0));
+  const engine = new NeonSnakeEngine(makeMulberry32(resolveRunSeed()), { mode: selectedMode });
   const feel = new FeelKit(100, 16);
 
   const scoreEl = hud.querySelector("#nsScore");
@@ -77,6 +108,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   let elapsedSec = 0;
   let destroyed = false;
   let resultShown = false;
+  let scoreSaved = false;
   let bestScoreCache = initialBest;
 
   // HUD dirty-check cache
@@ -111,7 +143,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     canvas.width = Math.floor(viewW * dpr);
     canvas.height = Math.floor(viewH * dpr);
 
-    // Clear #stageQuickControls (y <= 162) on 360x640 portrait
+    // Clear #stageQuickControls (y <= 162) & .pb-mode-bar on 360x640 portrait
     const sideMargin = Math.max(14, Math.min(viewW * 0.045, 28));
     const topSafe = 168;
     const bottomSafe = 44;
@@ -145,7 +177,26 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function persistScore() {
+    if (scoreSaved || engine.score <= 0) return null;
+    scoreSaved = true;
+    const summary = engine.getSummary();
+    const saved = recordGameResult("neon-snake", {
+      ...summary,
+      trackId: engine.mode,
+    });
+    const tierBest = saved?.record?.tracks?.[engine.mode]?.bestScore ?? saved?.record?.bestScore ?? 0;
+    if (tierBest > bestScoreCache) bestScoreCache = tierBest;
+    if (onScoreSaved) {
+      onScoreSaved(saved);
+    } else if (saved?.isNewBest && audio?.ctx) {
+      audio.playNewBestFanfare?.();
+    }
+    return { summary, saved };
+  }
+
   function renderPauseOverlay() {
+    overlay.setAttribute("aria-label", "遊戲暫停");
     overlay.classList.remove("hidden");
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
@@ -165,18 +216,19 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
 
     resumeBtn.addEventListener("click", (e) => {
       if (e.detail > 0) resumeBtn.blur();
-      audio.playUiClick(720);
+      audio?.playUiClick?.(720);
       setPaused(false);
     });
     pauseRestartBtn.addEventListener("click", (e) => {
       if (e.detail > 0) pauseRestartBtn.blur();
-      audio.playUiClick(660);
+      audio?.playUiClick?.(660);
       startNewRun();
     });
     pauseExitBtn.addEventListener("click", (e) => {
       if (e.detail > 0) pauseExitBtn.blur();
-      audio.playUiClick(520);
-      onExit();
+      audio?.playUiClick?.(520);
+      persistScore();
+      onExit?.();
     });
     if (resumeBtn && typeof resumeBtn.focus === "function") {
       resumeBtn.focus({ preventScroll: true });
@@ -205,11 +257,43 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   }
 
   function startNewRun() {
-    audio.unlock();
-    engine.reset(makeMulberry32((Date.now() ^ 0x9e3779b9) >>> 0));
+    audio?.unlock?.();
+    persistScore();
+    engine.reset(makeMulberry32(resolveRunSeed()));
     feel.reset();
     clearPointerState();
     resultShown = false;
+    scoreSaved = false;
+    bestScoreCache = readTierBest(selectedMode);
+    lastFrameMs = 0;
+    overlay.classList.add("hidden");
+    lastHudScore = -1;
+    lastHudLength = -1;
+    lastHudBest = -1;
+    updateHud();
+  }
+
+  function onModeClick(e) {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    btn.blur();
+    const nextMode = normalizeNeonSnakeMode(btn.dataset.mode);
+    if (nextMode === selectedMode && engine.waitingForInput && !engine.gameOver) return;
+    audio?.unlock?.();
+    audio?.playUiClick?.(560);
+    persistScore();
+    selectedMode = nextMode;
+    bestScoreCache = readTierBest(selectedMode);
+    for (const b of modeBar.querySelectorAll("button[data-mode]")) {
+      const isAct = b.dataset.mode === selectedMode;
+      b.classList.toggle("is-active", isAct);
+      b.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+    engine.setMode(selectedMode, makeMulberry32(resolveRunSeed()));
+    feel.reset();
+    clearPointerState();
+    resultShown = false;
+    scoreSaved = false;
     lastFrameMs = 0;
     overlay.classList.add("hidden");
     lastHudScore = -1;
@@ -219,7 +303,9 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   }
 
   function showResults(summary, isNewBest) {
+    overlay.setAttribute("aria-label", "對局結算");
     overlay.classList.remove("hidden");
+    const tierBest = Math.max(readTierBest(selectedMode), summary.score);
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
@@ -230,7 +316,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
           <div><span>最終長度</span><strong>${summary.length}</strong></div>
           <div><span>吃下能量</span><strong>${summary.eaten} 顆</strong></div>
           <div><span>評價等級</span><strong>${summary.rank}</strong></div>
-          <div><span>最高紀錄</span><strong>${(loadState().records["neon-snake"]?.bestScore || summary.score).toLocaleString()}</strong></div>
+          <div><span>最高紀錄</span><strong>${tierBest.toLocaleString()}</strong></div>
         </div>
         <div class="bd-actions">
           <button class="primary-cta" data-ui-control="1" id="nsPlayAgain" type="button">再玩一局</button>
@@ -242,13 +328,13 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     const returnHubBtn = overlay.querySelector("#nsReturnHub");
     playAgainBtn.addEventListener("click", (e) => {
       if (e.detail > 0) playAgainBtn.blur();
-      audio.playUiClick(720);
+      audio?.playUiClick?.(720);
       startNewRun();
     });
     returnHubBtn.addEventListener("click", (e) => {
       if (e.detail > 0) returnHubBtn.blur();
-      audio.playUiClick(520);
-      onExit();
+      audio?.playUiClick?.(520);
+      onExit?.();
     });
     if (playAgainBtn && typeof playAgainBtn.focus === "function") {
       playAgainBtn.focus({ preventScroll: true });
@@ -257,9 +343,9 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
 
   function handleEvents(evt) {
     if (!evt) return;
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     const gainScale = comfort ? 0.74 : 1.0;
-    const now = audio.currentTime;
+    const now = audio?.currentTime ?? 0;
 
     if (evt & EVT_EAT) {
       const hx = boardX + (engine.segX[0] + 0.5) * cellSize;
@@ -270,7 +356,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
       feel.addShake(0.12, comfort);
       feel.vibrate(8, comfort);
 
-      if (audio.ctx) {
+      if (audio?.ctx) {
         const midi = PENTATONIC[(engine.eaten - 1) % PENTATONIC.length];
         audio.playLead(now, midi, 0.14, 0.22 * gainScale);
         if (engine.eaten % 5 === 0) {
@@ -287,7 +373,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
       feel.spawnRing(hx, hy, cellSize * 0.4, cellSize * 2.4, crashColor, 0.38, 3.5, comfort);
       feel.addShake(0.42, comfort);
       feel.vibrate([22, 30, 22], comfort);
-      if (audio.ctx) {
+      if (audio?.ctx) {
         audio.playKick(now, 0.55 * gainScale);
         audio.playHitFeedback("MISS");
       }
@@ -296,19 +382,17 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     if ((evt & EVT_GAME_OVER) && !resultShown) {
       resultShown = true;
       clearPointerState();
-      const summary = engine.getSummary();
-      const saved = recordGameResult("neon-snake", summary);
-      if (audio.ctx) {
-        if (saved.isNewBest) {
-          audio.playNewBestFanfare();
-        } else if (evt & EVT_WIN) {
+      const persisted = persistScore();
+      const summary = persisted?.summary ?? engine.getSummary();
+      const isNewBest = Boolean(persisted?.saved?.isNewBest || persisted?.saved?.isTrackBest);
+      if (audio?.ctx && !isNewBest) {
+        if (evt & EVT_WIN) {
           audio.playChord(now, CHORD_WIN, 0.55, 0.2 * gainScale, true);
         } else {
           audio.playChord(now, CHORD_OVER, 0.4, 0.14 * gainScale);
         }
       }
-      if (onScoreSaved) onScoreSaved(saved);
-      showResults(summary, saved.isNewBest);
+      showResults(summary, isNewBest);
     }
 
     updateHud();
@@ -316,7 +400,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
 
   function submitDirection(dir) {
     if (destroyed || engine.gameOver || engine.paused) return;
-    audio.unlock();
+    audio?.unlock?.();
     engine.queueDirection(dir);
   }
 
@@ -329,7 +413,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     if (activePointerId !== -1) return;
 
     if (e.cancelable) e.preventDefault();
-    audio.unlock();
+    audio?.unlock?.();
     activePointerId = e.pointerId;
     swipeOriginX = e.clientX;
     swipeOriginY = e.clientY;
@@ -370,8 +454,21 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   function onKeyDown(e) {
     if (destroyed) return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    const target = e.target;
+    const active = document.activeElement;
+    const isInteractive = (el) =>
+      Boolean(
+        el &&
+          (el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            el.tagName === "SELECT" ||
+            el.tagName === "BUTTON" ||
+            el.isContentEditable ||
+            (typeof el.closest === "function" && el.closest("[data-ui-control]")))
+      );
+    if (e.code !== "Escape" && (isInteractive(target) || isInteractive(active))) {
+      return;
+    }
 
     if (e.code === "Escape" || e.code === "KeyP") {
       if (!engine.gameOver && !engine.waitingForInput) {
@@ -382,8 +479,6 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     }
 
     if (engine.gameOver || engine.paused) return;
-    const activeEl = document.activeElement;
-    if (activeEl && activeEl.tagName === "BUTTON") return;
 
     let dir = -1;
     if (e.code === "ArrowUp" || e.code === "KeyW") dir = DIR_UP;
@@ -409,7 +504,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   }
 
   function render() {
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     ctx.save();
     ctx.scale(dpr, dpr);
 
@@ -611,7 +706,7 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
     const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     if (!engine.paused) {
       elapsedSec += rawDt;
       engine.step(rawDt);
@@ -624,16 +719,18 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
 
   backBtn.addEventListener("click", (e) => {
     if (e.detail > 0) backBtn.blur();
-    audio.playUiClick(520);
-    onExit();
+    audio?.playUiClick?.(520);
+    persistScore();
+    onExit?.();
   });
 
   restartBtn.addEventListener("click", (e) => {
     if (e.detail > 0) restartBtn.blur();
-    audio.playUiClick(680);
+    audio?.playUiClick?.(680);
     startNewRun();
   });
 
+  modeBar.addEventListener("click", onModeClick);
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("lostpointercapture", onPointerEnd);
   window.addEventListener("pointermove", onPointerMove);
@@ -651,6 +748,8 @@ export function mountNeonSnake(container, { audio, getSettings, onExit, onScoreS
   return function destroy() {
     destroyed = true;
     cancelAnimationFrame(rafId);
+    persistScore();
+    modeBar.removeEventListener("click", onModeClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("lostpointercapture", onPointerEnd);
     window.removeEventListener("pointermove", onPointerMove);
