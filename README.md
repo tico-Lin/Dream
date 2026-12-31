@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.78.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.79.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.79.0**：主軸 D 第七波 — 全館 42/42 卡帶共用按鈕、HUD 與結算面板樣式契約清零：單檔補齊 `styles/hub.css` 缺失之 `.primary-btn`／`.ghost-btn`／`.bd-btn-*`／`.bd-hud-*`／`.bd-result-*`／`.bd-modal*` 樣式與 `body.comfort` 降動效規則（一次修復 30/42 款卡帶裸按鈕與 55 處觸控熱區，並將 `.bd-lane-btn` 升至 `44px`），零更動卡帶 JS；新增 `verify-all-cartridges.mjs` Test 13 守門全館按鈕樣式覆蓋、44px 熱區與全域監聽零洩漏。
 - **v2.78.0**：主軸 D 第六波 — 《霓虹滑翔 SKY GLIDE》補齊「輕鬆／標準／挑戰」三檔客觀節奏與光閘物理曲線（`standard` 100% 保留原手感）、零 CSS 改動複用 `.pb-mode-bar`、零 GC 陣列重用與 `DRM2-` 分級 `trackId` 最佳成績存檔，同步消除 `render()` 逐幀震動物件配置與補齊 `destroy()` 自動存分，並新增 `verify-all-cartridges.mjs` Test 12。
 - **v2.77.0**：主軸 A.2 / D 第五波 — 全館 42/42 零每幀漸層 GC 漏水真正閉環：修復 `sky-glide`（2 處）、`prism-match`、`prism-lights`、`neon-billiards`、`neon-chop`、`prism-sort` 共 6 款卡帶 7 處未快取漸層（依 `comfortMode`／視窗高度快取並於 `destroy()` 釋放），並將 `verify-all-cartridges.mjs` Test 5 升級為全檔平衡括號守衛掃描（涵蓋 `Linear`/`Radial`/`Conic` 漸層，根除名稱自撞與 120 行視窗盲點）。
 - **v2.76.0**：主軸 D 第四波 — 《稜鏡掃雷 PRISM SWEEP》補齊「輕鬆（6×8 / 6 雷）／標準（7×9 / 10 雷）／挑戰（7×9 / 15 雷）」三檔客觀難度、零 GC 預配置陣列切換、桌面頂部安全區防遮擋（`topSafe = 148px`）與 `DRM2-` 分級 `trackId` 最佳成績存檔，並新增 `verify-all-cartridges.mjs` Test 11。

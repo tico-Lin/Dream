@@ -475,7 +475,7 @@ input:focus-visible {
 }
 
 .bd-lane-btn {
-  min-height: 38px;
+  min-height: 44px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
@@ -1141,4 +1141,273 @@ body.comfort .bd-calib-tap {
 
 body.comfort .pb-mode-btn {
   transition: none;
+}
+
+/* Phase D Wave 7 — Unified Cartridge Button, HUD & Result/Modal Contract (42/42 Coverage, >=44px WCAG) */
+.primary-btn,
+.ghost-btn,
+.bd-btn-icon,
+.bd-btn-primary,
+.bd-btn-secondary,
+.bd-btn-ghost,
+.bd-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.primary-btn,
+.bd-btn-primary {
+  border: none;
+  font-weight: 800;
+  color: #080a12;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.ghost-btn,
+.bd-btn-secondary,
+.bd-btn-ghost,
+.bd-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-0);
+}
+
+.bd-btn-icon {
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-0);
+  backdrop-filter: blur(8px);
+}
+
+.ghost-btn:hover:not(:disabled),
+.bd-btn-secondary:hover:not(:disabled),
+.bd-btn-ghost:hover:not(:disabled),
+.bd-btn:hover:not(:disabled),
+.bd-btn-icon:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.primary-btn:active:not(:disabled),
+.ghost-btn:active:not(:disabled),
+.bd-btn-icon:active:not(:disabled),
+.bd-btn-primary:active:not(:disabled),
+.bd-btn-secondary:active:not(:disabled),
+.bd-btn-ghost:active:not(:disabled),
+.bd-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.primary-btn:disabled,
+.ghost-btn:disabled,
+.bd-btn-icon:disabled,
+.bd-btn-primary:disabled,
+.bd-btn-secondary:disabled,
+.bd-btn-ghost:disabled,
+.bd-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bd-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.bd-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.bd-hud-left,
+.bd-hud-center,
+.bd-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bd-hud-center {
+  flex-direction: column;
+  text-align: center;
+  gap: 2px;
+}
+
+.bd-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+}
+
+.bd-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-1);
+  text-transform: uppercase;
+}
+
+.bd-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--text-0);
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text-0);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bd-sub {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-1);
+}
+
+.bd-result-card,
+.bd-modal {
+  width: 100%;
+  max-width: 360px;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 22px 20px;
+  border-radius: 22px;
+  background: #131728;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+}
+
+.bd-result-rank {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 10px;
+  border-radius: 18px;
+  font-size: 34px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 245, 212, 0.16);
+  color: var(--accent);
+}
+
+.bd-result-stats,
+.bd-results {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 16px;
+}
+
+.bd-result-stats > div {
+  padding: 8px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bd-result-stats span {
+  font-size: 11px;
+  color: var(--text-1);
+}
+
+.bd-result-stats strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-0);
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-result-actions,
+.bd-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.bd-result-actions > button,
+.bd-modal-actions > button {
+  flex: 1 1 120px;
+}
+
+.bd-modal-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--text-0);
+}
+
+.bd-modal-sub {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-1);
+}
+
+.bd-modal-score {
+  margin: 6px 0 14px;
+  font-size: 32px;
+  font-weight: 900;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+body.comfort .primary-btn,
+body.comfort .ghost-btn,
+body.comfort .bd-btn-icon,
+body.comfort .bd-btn-primary,
+body.comfort .bd-btn-secondary,
+body.comfort .bd-btn-ghost,
+body.comfort .bd-btn,
+body.comfort .primary-cta,
+body.comfort .secondary-cta {
+  transition: none;
+  box-shadow: none;
+}
+
+body.comfort .primary-btn,
+body.comfort .bd-btn-primary,
+body.comfort .primary-cta {
+  background: var(--accent);
+  color: #0b0e14;
 }

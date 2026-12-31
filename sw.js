@@ -1,4 +1,4 @@
-const CACHE_NAME = "dream-arcade-v2.78.0";
+const CACHE_NAME = "dream-arcade-v2.79.0";
 
 /**
  * Core Shell & Hub precache only (11 entries).
