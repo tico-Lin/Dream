@@ -2,7 +2,8 @@
  * Dream 2.0 — GRID 2048 Pure Deterministic Engine
  * Zero external dependencies, zero per-move object allocations,
  * fixed-pool TypedArray slide & pop animation buffers, strict single-merge rules,
- * 2048 milestone with optional endless continuation, and full Node headless testability.
+ * 3-tier objective spawn/milestone curves (輕鬆／標準／挑戰), anti-inflation rawScore ranking,
+ * milestone with optional endless continuation, and full Node headless testability.
  */
 
 export const GRID_SIZE = 4;
@@ -23,6 +24,37 @@ export const EVT_INVALID = 1 << 5;
 export const SLIDE_SEC = 0.11;
 export const POP_SEC = 0.14;
 export const SPAWN_SEC = 0.14;
+
+export const GRID_2048_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+export const GRID_2048_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    prob4: 0.0,
+    targetExp: 10, // 1024 milestone (with endless continuation to 2048+)
+    scoreMult: 0.8,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    prob4: 0.1, // 90% 2 / 10% 4 (100% classic baseline)
+    targetExp: 11, // 2048
+    scoreMult: 1.0,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    prob4: 0.25, // 75% 2 / 25% 4 (higher early fragmentation pressure)
+    targetExp: 11, // 2048
+    scoreMult: 1.3,
+  }),
+});
+
+export function normalizeGrid2048Mode(mode) {
+  return typeof mode === "string" && Object.prototype.hasOwnProperty.call(GRID_2048_MODES, mode)
+    ? mode
+    : "standard";
+}
 
 export const TILE_LABELS = Object.freeze([
   "",
@@ -68,8 +100,24 @@ function valueToExp(val) {
 }
 
 export class Grid2048Engine {
-  constructor(rng = makeMulberry32(2048)) {
-    this.rng = rng;
+  constructor(rngOrOpts = makeMulberry32(2048), options = {}) {
+    let initialRng = makeMulberry32(2048);
+    let initialMode = "standard";
+    if (typeof rngOrOpts === "function") {
+      initialRng = rngOrOpts;
+      initialMode = options?.mode;
+    } else if (rngOrOpts && typeof rngOrOpts === "object") {
+      initialRng =
+        typeof rngOrOpts.rng === "function"
+          ? rngOrOpts.rng
+          : makeMulberry32(rngOrOpts.seed ?? 2048);
+      initialMode = rngOrOpts.mode;
+    }
+
+    this.rng = initialRng;
+    this.mode = normalizeGrid2048Mode(initialMode);
+    this.modeSpec = GRID_2048_MODES[this.mode];
+
     this.grid = new Uint8Array(CELL_COUNT);
     this._nextGrid = new Uint8Array(CELL_COUNT);
     this._freeCells = new Uint8Array(CELL_COUNT);
@@ -100,6 +148,7 @@ export class Grid2048Engine {
     this.lastInvalidDir = -1;
     this.invalidShakeTimer = 0;
 
+    this.rawScore = 0;
     this.score = 0;
     this.moves = 0;
     this.maxExp = 0;
@@ -110,11 +159,26 @@ export class Grid2048Engine {
     this.gameOver = false;
     this._events = 0;
 
+    this.reset(this.rng);
+  }
+
+  get targetExp() {
+    return this.modeSpec.targetExp;
+  }
+
+  get targetTile() {
+    return 1 << this.modeSpec.targetExp;
+  }
+
+  setMode(mode, rng = this.rng) {
+    this.mode = normalizeGrid2048Mode(mode);
+    this.modeSpec = GRID_2048_MODES[this.mode];
     this.reset(rng);
+    return this.mode;
   }
 
   reset(rng = this.rng) {
-    this.rng = rng;
+    this.rng = typeof rng === "function" ? rng : makeMulberry32(rng ?? 2048);
     this.grid.fill(0);
     this._nextGrid.fill(0);
     this.cellPopTimer.fill(0);
@@ -127,6 +191,7 @@ export class Grid2048Engine {
     this.lastInvalidDir = -1;
     this.invalidShakeTimer = 0;
 
+    this.rawScore = 0;
     this.score = 0;
     this.moves = 0;
     this.maxExp = 0;
@@ -154,7 +219,8 @@ export class Grid2048Engine {
     this.lastMergeCount = 0;
     this.lastMaxMergedExp = 0;
     this.lastSpawnCell = -1;
-    this.score = Math.max(0, Math.floor(score));
+    this.rawScore = Math.max(0, Math.floor(score));
+    this.score = Math.round(this.rawScore * this.modeSpec.scoreMult);
     this.moves = 0;
     this.mergeCombo = 0;
     this.maxCombo = 0;
@@ -166,7 +232,7 @@ export class Grid2048Engine {
       this.grid[i] = valueToExp(values[i]);
     }
     this._recomputeMaxExp();
-    if (this.maxExp >= 11) this.won = true;
+    if (this.maxExp >= this.modeSpec.targetExp) this.won = true;
     this.gameOver = !this.hasMoves();
   }
 
@@ -191,7 +257,8 @@ export class Grid2048Engine {
     }
     const pick = Math.min(freeLen - 1, Math.floor(this.rng() * freeLen));
     const idx = this._freeCells[pick];
-    const exp = this.rng() < 0.9 ? 1 : 2;
+    const r = this.rng();
+    const exp = r < 1 - this.modeSpec.prob4 ? 1 : 2;
     this.grid[idx] = exp;
     this.cellSpawnTimer[idx] = SPAWN_SEC;
     this.lastSpawnCell = idx;
@@ -369,7 +436,8 @@ export class Grid2048Engine {
     this.slideTimer = SLIDE_SEC;
     this.lastMergeCount = mergeCount;
     this.lastMaxMergedExp = maxMergedExp;
-    this.score += gainedScore;
+    this.rawScore += gainedScore;
+    this.score = Math.round(this.rawScore * this.modeSpec.scoreMult);
     this.moves += 1;
 
     this.cellPopTimer.fill(0);
@@ -392,7 +460,7 @@ export class Grid2048Engine {
       this._events |= EVT_SPAWN;
     }
 
-    if (!this.won && this.maxExp >= 11) {
+    if (!this.won && this.maxExp >= this.modeSpec.targetExp) {
       this.won = true;
       this._events |= EVT_WIN;
     }
@@ -429,11 +497,12 @@ export class Grid2048Engine {
     return e;
   }
 
+  // Anti-inflation: evaluate rank against unmultiplied rawScore & maxTile
   getRank() {
     const maxTile = this.getMaxTile();
-    if (maxTile >= 2048 || this.score >= 16000) return "S";
-    if (maxTile >= 512 || this.score >= 5000) return "A";
-    if (maxTile >= 256 || this.score >= 2000) return "B";
+    if (maxTile >= 2048 || this.rawScore >= 16000) return "S";
+    if (maxTile >= 512 || this.rawScore >= 5000) return "A";
+    if (maxTile >= 256 || this.rawScore >= 2000) return "B";
     return "C";
   }
 
@@ -444,6 +513,7 @@ export class Grid2048Engine {
       moves: this.moves,
       combo: this.maxCombo,
       rank: this.getRank(),
+      trackId: this.mode,
     };
   }
 }

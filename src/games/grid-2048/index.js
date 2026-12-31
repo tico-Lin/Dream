@@ -1,6 +1,7 @@
 /**
  * Dream 2.0 — GRID 2048 Cartridge (Classic 4x4 Sliding Number Merge)
  * Zero external dependencies, silky 110ms cubic slide interpolation,
+ * 3-tier objective spawn/milestone curves (輕鬆／標準／挑戰), deterministic dailySeed wiring,
  * pentatonic ascending merge synth, high-contrast dual-coded tiles,
  * comfortMode softened palette, safe mobile swipe (24px threshold + diagonal guard),
  * and zero-pressure turn-based flow (no intrusive blur pause modal).
@@ -24,6 +25,9 @@ import {
   POP_SEC,
   SPAWN_SEC,
   TILE_LABELS,
+  GRID_2048_MODES,
+  GRID_2048_MODE_ORDER,
+  normalizeGrid2048Mode,
   makeMulberry32,
   Grid2048Engine,
 } from "./engine.js";
@@ -88,22 +92,36 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountGrid2048(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage grid-2048-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹 2048 GRID 2048 遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["grid-2048"]?.bestScore || 0;
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    if (hasDailySeed) return dailySeed >>> 0;
+    return (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  }
+
+  function readTierBest(mode) {
+    const rec = loadState().records["grid-2048"];
+    if (rec?.tracks?.[mode]?.bestScore != null) return rec.tracks[mode].bestScore;
+    return mode === "standard" ? rec?.bestScore || 0 : 0;
+  }
+
+  let selectedMode = "standard";
+  const initialBest = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <button class="pill-btn" data-ui-control="1" id="g2048BackBtn" aria-label="返回大廳">← 大廳</button>
+    <button class="pill-btn" data-ui-control="1" id="g2048BackBtn" type="button" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box" aria-live="polite">
       <div class="bd-score-val" id="g2048Score">0</div>
       <div class="bd-stems">
@@ -111,17 +129,30 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
         <span class="on" id="g2048MaxTile">最大 2</span>
       </div>
     </div>
-    <button class="pill-btn" data-ui-control="1" id="g2048RestartBtn" aria-label="重新開始">↻</button>
+    <button class="pill-btn" data-ui-control="1" id="g2048RestartBtn" type="button" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
+
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "選擇合併難度");
+  modeBar.setAttribute("data-ui-control", "1");
+  modeBar.innerHTML = GRID_2048_MODE_ORDER.map((id) => {
+    const spec = GRID_2048_MODES[id];
+    const active = id === selectedMode;
+    return `<button type="button" class="pb-mode-btn${active ? " is-active" : ""}" data-mode="${id}" data-ui-control="1" aria-pressed="${active ? "true" : "false"}">${spec.label}</button>`;
+  }).join("");
+  container.appendChild(modeBar);
 
   const overlay = document.createElement("div");
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "對局彈窗");
   container.appendChild(overlay);
 
-  const engine = new Grid2048Engine(makeMulberry32((Date.now() ^ 0x2048beef) >>> 0));
+  const engine = new Grid2048Engine(makeMulberry32(resolveRunSeed()), { mode: selectedMode });
   const feel = new FeelKit(96, 16);
 
   const scoreEl = hud.querySelector("#g2048Score");
@@ -135,6 +166,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   let destroyed = false;
   let resultShown = false;
   let winPromptShown = false;
+  let scoreSaved = false;
   let bestScoreCache = initialBest;
 
   // HUD dirty-check cache (zero redundant DOM writes)
@@ -173,7 +205,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     canvas.width = Math.floor(viewW * dpr);
     canvas.height = Math.floor(viewH * dpr);
 
-    // Safe portrait & desktop square board clearing #stageQuickControls (y <= 162)
+    // Safe portrait & desktop square board clearing #stageQuickControls (y <= 162) & .pb-mode-bar
     const sideMargin = Math.max(14, Math.min(viewW * 0.045, 28));
     const topSafe = 168;
     const bottomSafe = 44;
@@ -221,13 +253,63 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     }
   }
 
+  function persistScore() {
+    if (scoreSaved || engine.score <= 0) return null;
+    scoreSaved = true;
+    const summary = engine.getSummary();
+    const saved = recordGameResult("grid-2048", {
+      ...summary,
+      trackId: engine.mode,
+    });
+    const tierBest = saved?.record?.tracks?.[engine.mode]?.bestScore ?? saved?.record?.bestScore ?? 0;
+    if (tierBest > bestScoreCache) bestScoreCache = tierBest;
+    if (onScoreSaved) {
+      onScoreSaved(saved);
+    } else if (saved?.isNewBest && audio?.ctx) {
+      audio.playNewBestFanfare?.();
+    }
+    return { summary, saved };
+  }
+
   function startNewRun() {
-    audio.unlock();
-    engine.reset(makeMulberry32((Date.now() ^ 0x9e3779b9) >>> 0));
+    audio?.unlock?.();
+    persistScore();
+    engine.reset(makeMulberry32(resolveRunSeed()));
     feel.reset();
     clearPointerState();
     resultShown = false;
     winPromptShown = false;
+    scoreSaved = false;
+    bestScoreCache = readTierBest(selectedMode);
+    overlay.classList.add("hidden");
+    lastHudScore = -1;
+    lastHudBest = -1;
+    lastHudMaxTile = -1;
+    updateHud();
+  }
+
+  function onModeClick(e) {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    btn.blur();
+    const nextMode = normalizeGrid2048Mode(btn.dataset.mode);
+    if (nextMode === selectedMode && engine.moves === 0 && !engine.gameOver) return;
+    audio?.unlock?.();
+    audio?.playUiClick?.(560);
+    persistScore();
+    selectedMode = nextMode;
+    bestScoreCache = readTierBest(selectedMode);
+    for (const b of modeBar.querySelectorAll("button[data-mode]")) {
+      const isAct = b.dataset.mode === selectedMode;
+      b.classList.toggle("is-active", isAct);
+      b.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+    engine.setMode(selectedMode, makeMulberry32(resolveRunSeed()));
+    feel.reset();
+    clearPointerState();
+    resultShown = false;
+    winPromptShown = false;
+    scoreSaved = false;
     overlay.classList.add("hidden");
     lastHudScore = -1;
     lastHudBest = -1;
@@ -236,15 +318,17 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function showWinPrompt() {
+    const targetTile = engine.targetTile;
+    overlay.setAttribute("aria-label", `達成 ${targetTile} 里程碑`);
     overlay.classList.remove("hidden");
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
-        <div class="bd-rank-badge rank-S">2048</div>
-        <h2 class="bd-title">達成 2048！</h2>
+        <div class="bd-rank-badge rank-S">${targetTile}</div>
+        <h2 class="bd-title">達成 ${targetTile}！</h2>
         <div class="bd-big-score">${Math.floor(engine.score).toLocaleString()}</div>
         <div class="bd-actions">
-          <button class="primary-cta" data-ui-control="1" id="g2048ContinueBtn">無盡續玩</button>
-          <button class="secondary-cta" data-ui-control="1" id="g2048FinishBtn">立即結算</button>
+          <button class="primary-cta" data-ui-control="1" id="g2048ContinueBtn" type="button">無盡續玩</button>
+          <button class="secondary-cta" data-ui-control="1" id="g2048FinishBtn" type="button">立即結算</button>
         </div>
       </div>
     `;
@@ -252,14 +336,14 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     const finishBtn = overlay.querySelector("#g2048FinishBtn");
     continueBtn.addEventListener("click", (e) => {
       if (e.detail > 0) continueBtn.blur();
-      audio.playUiClick(760);
+      audio?.playUiClick?.(760);
       engine.continueEndless();
       overlay.classList.add("hidden");
       clearPointerState();
     });
     finishBtn.addEventListener("click", (e) => {
       if (e.detail > 0) finishBtn.blur();
-      audio.playUiClick(580);
+      audio?.playUiClick?.(580);
       engine.finishRun();
       handleEvents(engine.consumeEvents());
     });
@@ -269,7 +353,9 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function showResults(summary, isNewBest) {
+    overlay.setAttribute("aria-label", "對局結算");
     overlay.classList.remove("hidden");
+    const tierBest = Math.max(readTierBest(selectedMode), summary.score);
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
@@ -280,11 +366,11 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
           <div><span>最大方塊</span><strong>${summary.maxTile}</strong></div>
           <div><span>總步數</span><strong>${summary.moves} 步</strong></div>
           <div><span>最高連併</span><strong>${summary.combo}</strong></div>
-          <div><span>最高紀錄</span><strong>${(loadState().records["grid-2048"]?.bestScore || summary.score).toLocaleString()}</strong></div>
+          <div><span>最高紀錄</span><strong>${tierBest.toLocaleString()}</strong></div>
         </div>
         <div class="bd-actions">
-          <button class="primary-cta" data-ui-control="1" id="g2048PlayAgain">再玩一局</button>
-          <button class="secondary-cta" data-ui-control="1" id="g2048ReturnHub">返回大廳</button>
+          <button class="primary-cta" data-ui-control="1" id="g2048PlayAgain" type="button">再玩一局</button>
+          <button class="secondary-cta" data-ui-control="1" id="g2048ReturnHub" type="button">返回大廳</button>
         </div>
       </div>
     `;
@@ -292,13 +378,14 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     const returnHubBtn = overlay.querySelector("#g2048ReturnHub");
     playAgainBtn.addEventListener("click", (e) => {
       if (e.detail > 0) playAgainBtn.blur();
-      audio.playUiClick(720);
+      audio?.playUiClick?.(720);
       startNewRun();
     });
     returnHubBtn.addEventListener("click", (e) => {
       if (e.detail > 0) returnHubBtn.blur();
-      audio.playUiClick(520);
-      onExit();
+      audio?.playUiClick?.(520);
+      persistScore();
+      onExit?.();
     });
     if (playAgainBtn && typeof playAgainBtn.focus === "function") {
       playAgainBtn.focus({ preventScroll: true });
@@ -307,18 +394,18 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
 
   function handleEvents(evt) {
     if (!evt) return;
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     const gainScale = comfort ? 0.74 : 1.0;
-    const now = audio.currentTime;
+    const now = audio?.currentTime ?? 0;
 
     if (evt & EVT_INVALID) {
-      if (audio.ctx) audio.playHitFeedback("MISS");
+      if (audio?.ctx) audio.playHitFeedback("MISS");
       feel.vibrate(8, comfort);
       return;
     }
 
     if ((evt & EVT_MOVE) && !(evt & EVT_MERGE)) {
-      if (audio.ctx) audio.playUiClick(480);
+      if (audio?.ctx) audio.playUiClick(480);
     }
 
     if (evt & EVT_MERGE) {
@@ -332,7 +419,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
         const cy = cellY(row) + cellSize * 0.5;
         const st = getTileStyle(exp, comfort);
 
-        if (audio.ctx) {
+        if (audio?.ctx) {
           const noteIdx = Math.min(
             MERGE_PENTATONIC.length - 1,
             Math.max(0, exp - 2 + Math.min(3, i))
@@ -347,7 +434,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
       }
 
       if (engine.lastMaxMergedExp >= 8) {
-        if (audio.ctx) audio.playChord(now, CHORD_MILESTONE, 0.42, 0.16 * gainScale);
+        if (audio?.ctx) audio.playChord(now, CHORD_MILESTONE, 0.42, 0.16 * gainScale);
         feel.addShake(0.28, comfort);
         feel.vibrate(14, comfort);
       } else {
@@ -358,13 +445,13 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
 
     if ((evt & EVT_WIN) && !winPromptShown) {
       winPromptShown = true;
-      if (audio.ctx) audio.playChord(now, CHORD_WIN, 0.55, 0.2 * gainScale, true);
+      if (audio?.ctx) audio.playChord(now, CHORD_WIN, 0.55, 0.2 * gainScale, true);
       feel.spawnRing(
         boardX + boardSize * 0.5,
         boardY + boardSize * 0.5,
         boardSize * 0.15,
         boardSize * 0.65,
-        "#00f5d4",
+        comfort ? "#6bc2b5" : "#00f5d4",
         0.5,
         4,
         comfort
@@ -376,17 +463,14 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
 
     if ((evt & EVT_GAME_OVER) && !resultShown) {
       resultShown = true;
-      const summary = engine.getSummary();
-      const saved = recordGameResult("grid-2048", summary);
-      if (audio.ctx) {
-        if (saved.isNewBest) {
-          audio.playNewBestFanfare();
-        } else {
-          audio.playChord(now, CHORD_OVER, 0.42, 0.16 * gainScale);
-        }
+      clearPointerState();
+      const persisted = persistScore();
+      const summary = persisted?.summary ?? engine.getSummary();
+      const isNewBest = Boolean(persisted?.saved?.isNewBest || persisted?.saved?.isTrackBest);
+      if (audio?.ctx && !isNewBest) {
+        audio.playChord(now, CHORD_OVER, 0.42, 0.16 * gainScale);
       }
-      if (onScoreSaved) onScoreSaved(saved);
-      showResults(summary, saved.isNewBest);
+      showResults(summary, isNewBest);
     }
 
     updateHud();
@@ -394,7 +478,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
 
   function triggerDirection(dir) {
     if (destroyed || !overlay.classList.contains("hidden")) return;
-    audio.unlock();
+    audio?.unlock?.();
     engine.move(dir);
     handleEvents(engine.consumeEvents());
   }
@@ -439,7 +523,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function onPointerEnd(e) {
-    if (e.pointerId === activePointerId) {
+    if (!e || e.pointerId === activePointerId) {
       clearPointerState();
     }
   }
@@ -447,13 +531,19 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   function onKeyDown(e) {
     if (destroyed) return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const activeEl = document.activeElement;
-    if (
-      activeEl &&
-      (activeEl.tagName === "INPUT" ||
-        activeEl.tagName === "TEXTAREA" ||
-        activeEl.tagName === "BUTTON")
-    ) {
+    const target = e.target;
+    const active = document.activeElement;
+    const isInteractive = (el) =>
+      Boolean(
+        el &&
+          (el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            el.tagName === "SELECT" ||
+            el.tagName === "BUTTON" ||
+            el.isContentEditable ||
+            (typeof el.closest === "function" && el.closest("[data-ui-control]")))
+      );
+    if (isInteractive(target) || isInteractive(active)) {
       return;
     }
     if (!overlay.classList.contains("hidden")) return;
@@ -523,7 +613,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function render() {
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     ctx.save();
     ctx.scale(dpr, dpr);
 
@@ -636,7 +726,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
-    const comfort = Boolean(getSettings().comfortMode);
+    const comfort = Boolean(getSettings?.().comfortMode);
     engine.step(rawDt);
     feel.step(rawDt, comfort);
     render();
@@ -645,16 +735,18 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
 
   backBtn.addEventListener("click", (e) => {
     if (e.detail > 0) backBtn.blur();
-    audio.playUiClick(520);
-    onExit();
+    audio?.playUiClick?.(520);
+    persistScore();
+    onExit?.();
   });
 
   restartBtn.addEventListener("click", (e) => {
     if (e.detail > 0) restartBtn.blur();
-    audio.playUiClick(680);
+    audio?.playUiClick?.(680);
     startNewRun();
   });
 
+  modeBar.addEventListener("click", onModeClick);
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("lostpointercapture", onPointerEnd);
   window.addEventListener("pointermove", onPointerMove);
@@ -672,6 +764,8 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
   return function destroy() {
     destroyed = true;
     cancelAnimationFrame(rafId);
+    persistScore();
+    modeBar.removeEventListener("click", onModeClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("lostpointercapture", onPointerEnd);
     window.removeEventListener("pointermove", onPointerMove);
@@ -681,6 +775,7 @@ export function mountGrid2048(container, { audio, getSettings, onExit, onScoreSa
     window.removeEventListener("resize", resize);
     window.removeEventListener("blur", onVisibilityOrBlur);
     document.removeEventListener("visibilitychange", onVisibilityOrBlur);
+    cachedBgGrad = null;
     container.innerHTML = "";
   };
 }
