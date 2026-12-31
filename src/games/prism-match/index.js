@@ -398,7 +398,7 @@ export function mountPrismMatch(container, { audio, getSettings, onExit, onScore
           toastText = `連消 ×${depth}！`;
           toastTimer = 0.85;
         }
-        feel.vibrate?.(10);
+        feel.vibrate?.(10, comfort);
       } else if (type === EVT_BONUS_MOVE) {
         toastText = "+1 獎勵步數！";
         toastTimer = 0.9;

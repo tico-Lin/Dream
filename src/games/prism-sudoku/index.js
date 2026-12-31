@@ -277,7 +277,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
         audio?.playUiClick?.(440);
       } else if (type === EVT_CONFLICT) {
         audio?.playBass?.(now, 41, 0.18, 0.28);
-        if (!comfort) feel.addShake(4.5);
+        if (!comfort) feel.addShake(0.22, comfort);
         triggerBanner("行列宮重複", pal.conflictBorder, 0.85);
       } else if (type === EVT_UNIT_CLEAR) {
         audio?.playChord?.(now, CHORD_UNIT, 0.34, 0.14);
@@ -650,7 +650,7 @@ export function mountPrismSudoku(container, { audio, getSettings, onExit, onScor
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - rawDt);
 
     const comfort = Boolean(getSettings?.()?.comfortMode);
-    feel.step(rawDt);
+    feel.step(rawDt, comfort);
     render(comfort);
     rafId = requestAnimationFrame(frame);
   }

@@ -345,7 +345,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       const evt = engine.events[i];
       if (evt === EVT_FLIP) {
         if (audio) audio.playUiClick(engine.track === TRACK_INNER ? 540 : 760);
-        feel.addShake(1.2, comfort);
+        feel.addShake(0.1, comfort);
       } else if (evt === EVT_PASS) {
         if (audio && now - lastLeadAudioMs >= 55) {
           lastLeadAudioMs = now;
@@ -357,15 +357,15 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
           const midi = PENTATONIC[(engine.combo + 2) % PENTATONIC.length] + 12;
           audio.playLead(0, Math.min(93, midi), 0.11, 0.22);
         }
-        feel.addShake(2.2, comfort);
+        feel.addShake(0.2, comfort);
       } else if (evt === EVT_MILESTONE) {
         if (audio) audio.playChord(0, CHORD_MILESTONE, 0.24, 0.20, false);
-        feel.addShake(3.0, comfort);
+        feel.addShake(0.34, comfort);
       } else if (evt === EVT_NEW_RECORD) {
         if (audio) audio.playChord(0, CHORD_RECORD, 0.30, 0.24, true);
       } else if (evt === EVT_GAME_OVER) {
         if (audio) audio.playChord(0, CHORD_OVER, 0.34, 0.26, true);
-        feel.addShake(8.0, comfort);
+        feel.addShake(0.58, comfort);
         saveFinalResult();
         showGameOverOverlay();
       }

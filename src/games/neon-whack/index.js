@@ -269,14 +269,14 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
         feel.spawnRing(pt.x, pt.y, 14, comfort ? 42 : 56, pal.gold, 0.32, 3.0, comfort);
         if (!comfort) {
           feel.hitStopSec = 0.02;
-          feel.addShake(3.5);
+          feel.addShake(0.28, comfort);
         }
         triggerBanner(`+${val} ★`, pal.gold, 0.7);
       } else if (type === EVT_HIT_HAZARD) {
         audio?.playBass?.(now, 38, 0.24, 0.34);
         const pt = cellCenter(cell);
         feel.spawnBurst(pt.x, pt.y, comfort ? 6 : 12, pal.hazard, 70, 210, 3.5, comfort);
-        feel.addShake(comfort ? 2.5 : 7.5);
+        feel.addShake(0.5, comfort);
         triggerBanner("避開紅刺 -15", pal.hazard, 0.85);
       } else if (type === EVT_MISS_EMPTY) {
         audio?.playUiClick?.(300);
@@ -650,7 +650,8 @@ export function mountNeonWhack(container, { audio, getSettings, onExit, onScoreS
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - rawDt);
 
     const comfort = Boolean(getSettings?.()?.comfortMode);
-    const simDt = feel.step(rawDt);
+    feel.step(rawDt, comfort);
+    const simDt = feel.hitStopSec > 0 ? 0 : rawDt;
     if (simDt > 0) {
       engine.step(simDt);
       processEngineEvents(comfort);

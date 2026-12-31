@@ -341,16 +341,16 @@ export function mountNeonSlice(container, { audio, getSettings, onExit, onScoreS
       if (type === EVT_SLICE) {
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, val - 1))];
         audio?.playLead?.(0, midi, 0.11, 0.24);
-        feel.addShake(1.6, comfort);
+        feel.addShake(0.14, comfort);
       } else if (type === EVT_COMBO) {
         audio?.playChord?.(0, CHORD_COMBO, 0.26, 0.26, true);
-        feel.addShake(4.2, comfort);
+        feel.addShake(0.32, comfort);
       } else if (type === EVT_MINE_HIT) {
         audio?.playChord?.(0, CHORD_MINE, 0.28, 0.28, true);
-        feel.addShake(6.5, comfort);
+        feel.addShake(0.55, comfort);
       } else if (type === EVT_MISS) {
         audio?.playLead?.(0, 48, 0.16, 0.2);
-        feel.addShake(3.0, comfort);
+        feel.addShake(0.26, comfort);
       } else if (type === EVT_GAME_OVER) {
         audio?.playChord?.(0, CHORD_OVER, 0.36, 0.24, true);
         saveFinalScore();

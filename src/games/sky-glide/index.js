@@ -354,7 +354,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
         audio?.playChord?.(0, CHORD_PERFECT, 0.18, 0.11);
         feel.spawnBurst(ex, ey, pal.perfectColor, comfort ? 6 : 12);
         feel.spawnRing(ex, ey, pal.perfectColor, comfort ? 34 : 52);
-        feel.vibrate?.(12);
+        feel.vibrate?.(12, comfort);
         popText = val >= 2 ? `PERFECT ×${val}` : "PERFECT +2";
         popX = ex + 18;
         popY = Math.max(PLAY_TOP + 26, ey - 22);
@@ -363,9 +363,9 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
         audio?.playHitFeedback?.("MISS");
         audio?.playChord?.(0, CHORD_OVER, 0.28, 0.16, true);
         feel.spawnBurst(ex, ey, pal.pipeCap, comfort ? 10 : 18);
-        feel.addShake(comfort ? 3 : 8);
-        feel.triggerHitStop(comfort ? 0.03 : 0.06);
-        feel.vibrate?.(35);
+        feel.addShake(0.58, comfort);
+        feel.triggerHitStop(0.05, comfort);
+        feel.vibrate?.(35, comfort);
         showGameOver();
       }
     }

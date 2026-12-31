@@ -392,7 +392,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
       }
       feel.spawnBurst(cx, cy, comfort ? 8 : 18 + lines * 4, comfort ? "#d9c27a" : "#ffd166", 70, 230, 3.8, comfort);
       feel.spawnRing(cx, cy, cellSize * 0.4, cellSize * (1.5 + lines * 0.4), comfort ? "#6fb8ac" : "#00f5d4", 0.34, 3.2, comfort);
-      feel.addShake(Math.min(8, 3 + lines * 1.5), comfort);
+      feel.addShake(Math.min(0.55, 0.22 + lines * 0.08), comfort);
       feel.vibrate(lines >= 2 ? [14, 24, 18] : 14, comfort);
     } else if (flags & EVT_PLACE) {
       audio?.playUiClick?.(620);

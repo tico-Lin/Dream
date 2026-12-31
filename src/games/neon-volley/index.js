@@ -319,17 +319,17 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, b % PENTATONIC.length)];
           audio.playLead(0, note - 12, 0.11, 0.16);
         }
-        feel.addShake(1.6, comfort);
+        feel.addShake(0.14, comfort);
       } else if (t === EVT_HIT_SET) {
         if (audio && nowMs - lastAudioMs >= 32) {
           lastAudioMs = nowMs;
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, b % PENTATONIC.length)];
           audio.playLead(0, note, 0.12, 0.18);
         }
-        feel.addShake(2.4, comfort);
+        feel.addShake(0.2, comfort);
       } else if (t === EVT_HIT_SPIKE) {
         if (audio) audio.playChord(0, CHORD_SPIKE, 0.22, 0.22, true);
-        feel.addShake(5.0, comfort);
+        feel.addShake(0.42, comfort);
       } else if (t === EVT_WALL_BOUNCE) {
         if (audio && nowMs - lastAudioMs >= 40) {
           lastAudioMs = nowMs;
@@ -337,10 +337,10 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
         }
       } else if (t === EVT_POINT_PLAYER) {
         if (audio) audio.playChord(0, CHORD_POINT, 0.30, 0.20, true);
-        feel.addShake(3.6, comfort);
+        feel.addShake(0.32, comfort);
       } else if (t === EVT_POINT_AI) {
         if (audio) audio.playLead(0, 52, 0.22, 0.15);
-        feel.addShake(3.2, comfort);
+        feel.addShake(0.28, comfort);
       } else if (t === EVT_SET_WIN) {
         if (audio) audio.playChord(0, CHORD_WIN, 0.50, 0.24, true);
         saveResult(true);
