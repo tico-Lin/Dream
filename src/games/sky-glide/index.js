@@ -1,6 +1,7 @@
 /**
  * Dream 2.0 — SKY GLIDE Cartridge (One-Tap Neon Gravity Glider)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 166 safe zone),
+ * objective 3-tier difficulty (輕鬆 / 標準 / 挑戰) with per-tier DRM2- records,
  * single-tap mobile + Space/ArrowUp/W desktop parity, forgiving inset hitbox,
  * dual-coded neon gates with diagonal hazard stripes & center-thread diamond sweet spot,
  * comfortMode low-glare palette, pentatonic musical pass feedback,
@@ -18,7 +19,8 @@ import {
   PLAYER_VISUAL_R,
   PIPE_W,
   MAX_PIPES,
-  PERFECT_HALF_H,
+  SKY_GLIDE_MODES,
+  SKY_GLIDE_MODE_ORDER,
   STATUS_READY,
   STATUS_PLAYING,
   STATUS_PAUSED,
@@ -101,7 +103,17 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
-  const initialBest = loadState().records["sky-glide"]?.bestScore || 0;
+  let selectedMode = "standard";
+
+  function readTierBest(mode) {
+    const rec = loadState().records["sky-glide"];
+    if (!rec) return 0;
+    const tierRec = rec.tracks?.[mode];
+    if (tierRec && Number.isFinite(tierRec.bestScore)) return tierRec.bestScore;
+    return mode === "standard" ? rec.bestScore || 0 : 0;
+  }
+
+  const initialBest = readTierBest(selectedMode);
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
@@ -119,10 +131,26 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   `;
   container.appendChild(hud);
 
+  const modeBar = document.createElement("div");
+  modeBar.className = "pb-mode-bar";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "難度選擇");
+  modeBar.dataset.uiControl = "1";
+  modeBar.innerHTML = SKY_GLIDE_MODE_ORDER
+    .map((id) => {
+      const m = SKY_GLIDE_MODES[id];
+      const active = id === selectedMode;
+      return `<button type="button" class="pb-mode-btn${active ? " active" : ""}" data-ui-control="1" data-mode="${id}" aria-pressed="${active ? "true" : "false"}">${m.label}</button>`;
+    })
+    .join("");
+  container.appendChild(modeBar);
+  const modeBtns = Array.from(modeBar.querySelectorAll(".pb-mode-btn"));
+
   const pauseOverlay = document.createElement("div");
   pauseOverlay.className = "bd-overlay hidden";
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
+  pauseOverlay.setAttribute("aria-label", "遊戲暫停");
   pauseOverlay.setAttribute("data-ui-control", "1");
   pauseOverlay.innerHTML = `
     <div class="bd-result-card">
@@ -140,6 +168,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "滑翔結算");
   overlay.setAttribute("data-ui-control", "1");
   overlay.innerHTML = `
     <div class="bd-result-card">
@@ -176,7 +205,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   const playAgainBtn = overlay.querySelector("#sgPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#sgReturnHubBtn");
 
-  const engine = new SkyGlideEngine({ seed: Date.now() >>> 0 });
+  const engine = new SkyGlideEngine({ seed: Date.now() >>> 0, mode: selectedMode });
   const feel = new FeelKit();
 
   // Preallocated zero-GC visual buffers
@@ -240,6 +269,15 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     offsetY = (viewH - WORLD_H * scale) * 0.5;
   }
 
+  function syncModeButtons() {
+    for (let i = 0; i < modeBtns.length; i++) {
+      const btn = modeBtns[i];
+      const active = btn.dataset.mode === selectedMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
+
   function syncHud(force = false) {
     if (force || engine.score !== lastHudScore) {
       lastHudScore = engine.score;
@@ -268,8 +306,12 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       score: engine.score,
       combo: engine.maxPerfectStreak,
       rank: engine.getRank(),
+      trackId: engine.mode,
     });
-    if (res?.record?.bestScore > bestScore) {
+    const tierBest = res?.record?.tracks?.[engine.mode]?.bestScore;
+    if (Number.isFinite(tierBest) && tierBest > bestScore) {
+      bestScore = tierBest;
+    } else if (engine.mode === "standard" && res?.record?.bestScore > bestScore) {
       bestScore = res.record.bestScore;
     }
     onScoreSaved?.(res);
@@ -282,8 +324,9 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     const prevBest = bestScore;
     persistScore();
     const isNewBest = engine.score > prevBest && engine.score > 0;
+    const modeLabel = SKY_GLIDE_MODES[engine.mode]?.label || "標準";
     resultRankEl.textContent = engine.getRank();
-    resultTitleEl.textContent = isNewBest ? "刷新最佳紀錄！" : "滑翔結算";
+    resultTitleEl.textContent = isNewBest ? "刷新最佳紀錄！" : `滑翔結算（${modeLabel}）`;
     resultSubEl.textContent =
       engine.maxPerfectStreak >= 3
         ? `最高中心精準連貫 ×${engine.maxPerfectStreak}`
@@ -323,6 +366,27 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     engine.reset((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
     lastFrameMs = 0;
     syncHud(true);
+  }
+
+  function switchMode(nextMode) {
+    if (!nextMode || nextMode === selectedMode || !SKY_GLIDE_MODES[nextMode]) return;
+    persistScore();
+    selectedMode = nextMode;
+    overlay.classList.add("hidden");
+    pauseOverlay.classList.add("hidden");
+    savedRun = false;
+    activePointerId = null;
+    trailHead = 0;
+    trailFilled = 0;
+    trailTimer = 0;
+    popTimer = 0;
+    feel.reset();
+    engine.setMode(selectedMode, (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    bestScore = readTierBest(selectedMode);
+    lastFrameMs = 0;
+    syncModeButtons();
+    syncHud(true);
+    audio?.playUiClick?.(560);
   }
 
   function triggerFlap() {
@@ -397,8 +461,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    const shake = { x: feel.shakeX, y: feel.shakeY };
-    ctx.translate(offsetX + shake.x * scale, offsetY + shake.y * scale);
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
     // Clip to logical world
@@ -424,6 +487,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     ctx.stroke();
 
     // Draw neon gates (dual-coded: beveled caps + diagonal stripes + center sweet-spot diamond)
+    const perfectHalfH = engine.getPerfectHalfH();
     for (let i = 0; i < MAX_PIPES; i++) {
       if (!engine.pipeActive[i]) continue;
       const px = engine.pipeX[i];
@@ -505,10 +569,10 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
         ctx.strokeStyle = pal.gapDiamondFill;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(cx, gapY - PERFECT_HALF_H);
+        ctx.moveTo(cx, gapY - perfectHalfH);
         ctx.lineTo(cx, gapY - 11);
         ctx.moveTo(cx, gapY + 11);
-        ctx.lineTo(cx, gapY + PERFECT_HALF_H);
+        ctx.lineTo(cx, gapY + perfectHalfH);
         ctx.stroke();
       }
     }
@@ -731,6 +795,14 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     startNewRun();
   }
 
+  function onModeClick(e) {
+    const btn = e.target?.closest?.(".pb-mode-btn");
+    if (!btn) return;
+    e.stopPropagation();
+    btn.blur();
+    switchMode(btn.dataset.mode);
+  }
+
   function onResumeClick() {
     resumeBtn.blur();
     resumeGame();
@@ -754,6 +826,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
 
   backBtn.addEventListener("click", onBackClick);
   restartBtn.addEventListener("click", onRestartClick);
+  modeBar.addEventListener("click", onModeClick);
   resumeBtn.addEventListener("click", onResumeClick);
   pauseRestartBtn.addEventListener("click", onPauseRestartClick);
   playAgainBtn.addEventListener("click", onPlayAgainClick);
@@ -768,6 +841,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   window.addEventListener("blur", onWindowBlur);
 
   computeLayout();
+  syncModeButtons();
   syncHud(true);
   rafId = requestAnimationFrame(loop);
 
@@ -775,8 +849,10 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     destroy() {
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      persistScore();
       backBtn.removeEventListener("click", onBackClick);
       restartBtn.removeEventListener("click", onRestartClick);
+      modeBar.removeEventListener("click", onModeClick);
       resumeBtn.removeEventListener("click", onResumeClick);
       pauseRestartBtn.removeEventListener("click", onPauseRestartClick);
       playAgainBtn.removeEventListener("click", onPlayAgainClick);

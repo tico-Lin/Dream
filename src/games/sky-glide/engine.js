@@ -2,6 +2,7 @@
  * Dream 2.0 — SKY GLIDE Pure ESM Physics & Gate Engine
  * Zero external dependencies, zero-GC TypedArray SoA gate pool,
  * 120Hz fixed-timestep accumulator, forgiving inset circular hitbox,
+ * objective 3-tier difficulty (easy / standard / challenge),
  * mathematically fair gap-delta generator, center-thread PERFECT bonus,
  * and idempotent Test 58 pause state machine.
  */
@@ -28,6 +29,63 @@ export const PERFECT_HALF_H = 24;
 export const GRAVITY = 1080;
 export const FLAP_VY = -340;
 export const MAX_FALL_VY = 460;
+
+export const SKY_GLIDE_MODE_ORDER = Object.freeze(["easy", "standard", "challenge"]);
+
+export const SKY_GLIDE_MODES = Object.freeze({
+  easy: Object.freeze({
+    id: "easy",
+    label: "輕鬆",
+    gapStart: 158,
+    gapMin: 124,
+    speedStart: 104,
+    speedMax: 146,
+    spacingStart: 224,
+    spacingMin: 196,
+    maxGapDelta: 96,
+    perfectHalfH: 28,
+    gravity: 960,
+    flapVy: -320,
+    maxFallVy: 420,
+  }),
+  standard: Object.freeze({
+    id: "standard",
+    label: "標準",
+    gapStart: GAP_START,
+    gapMin: GAP_MIN,
+    speedStart: SPEED_START,
+    speedMax: SPEED_MAX,
+    spacingStart: PIPE_SPACING_START,
+    spacingMin: PIPE_SPACING_MIN,
+    maxGapDelta: MAX_GAP_DELTA,
+    perfectHalfH: PERFECT_HALF_H,
+    gravity: GRAVITY,
+    flapVy: FLAP_VY,
+    maxFallVy: MAX_FALL_VY,
+  }),
+  challenge: Object.freeze({
+    id: "challenge",
+    label: "挑戰",
+    gapStart: 118,
+    gapMin: 88,
+    speedStart: 142,
+    speedMax: 202,
+    spacingStart: 188,
+    spacingMin: 162,
+    maxGapDelta: 128,
+    perfectHalfH: 20,
+    gravity: 1180,
+    flapVy: -358,
+    maxFallVy: 500,
+  }),
+});
+
+export function normalizeSkyGlideMode(mode) {
+  if (typeof mode === "string" && Object.prototype.hasOwnProperty.call(SKY_GLIDE_MODES, mode)) {
+    return mode;
+  }
+  return "standard";
+}
 
 export const FIXED_DT = 1 / 120;
 export const MAX_SUBSTEPS = 6;
@@ -75,6 +133,8 @@ export class SkyGlideEngine {
   constructor(options = {}) {
     this._seed = (options.seed ?? 0x51a7c9e3) >>> 0;
     this._rng = mulberry32(this._seed);
+    this.mode = normalizeSkyGlideMode(options.mode);
+    this._cfg = SKY_GLIDE_MODES[this.mode];
 
     // Zero-GC TypedArray SoA gate pool
     this.pipeActive = new Uint8Array(MAX_PIPES);
@@ -91,6 +151,17 @@ export class SkyGlideEngine {
     this.evtCount = 0;
 
     this.reset(this._seed);
+  }
+
+  setMode(mode, seed = this._seed) {
+    this.mode = normalizeSkyGlideMode(mode);
+    this._cfg = SKY_GLIDE_MODES[this.mode];
+    this.reset(seed);
+    return this.mode;
+  }
+
+  getPerfectHalfH() {
+    return this._cfg.perfectHalfH;
   }
 
   reset(seed = this._seed) {
@@ -116,7 +187,7 @@ export class SkyGlideEngine {
     this.pipeScored.fill(0);
     this.pipeX.fill(0);
     this.pipeGapY.fill(midY);
-    this.pipeGapH.fill(GAP_START);
+    this.pipeGapH.fill(this._cfg.gapStart);
     this.evtCount = 0;
   }
 
@@ -135,17 +206,17 @@ export class SkyGlideEngine {
 
   getCurrentSpeed() {
     const t = Math.min(1, this.gatesPassed / 45);
-    return SPEED_START + (SPEED_MAX - SPEED_START) * t;
+    return this._cfg.speedStart + (this._cfg.speedMax - this._cfg.speedStart) * t;
   }
 
   getCurrentGapH() {
     const t = Math.min(1, this.gatesPassed / 40);
-    return GAP_START - (GAP_START - GAP_MIN) * t;
+    return this._cfg.gapStart - (this._cfg.gapStart - this._cfg.gapMin) * t;
   }
 
   getCurrentSpacing() {
     const t = Math.min(1, this.gatesPassed / 40);
-    return PIPE_SPACING_START - (PIPE_SPACING_START - PIPE_SPACING_MIN) * t;
+    return this._cfg.spacingStart - (this._cfg.spacingStart - this._cfg.spacingMin) * t;
   }
 
   getRank() {
@@ -180,7 +251,7 @@ export class SkyGlideEngine {
       this.status = STATUS_PLAYING;
       this._spawnInitialPipes();
     }
-    this.playerVy = FLAP_VY;
+    this.playerVy = this._cfg.flapVy;
     this.playerAngle = -0.44;
     this._pushEvent(EVT_FLAP, PLAYER_X, this.playerY, 0);
     return true;
@@ -193,7 +264,7 @@ export class SkyGlideEngine {
     let nextX = WORLD_W + 68;
     for (let i = 0; i < 3; i++) {
       this._spawnPipeAt(nextX);
-      nextX += PIPE_SPACING_START;
+      nextX += this._cfg.spacingStart;
     }
   }
 
@@ -211,8 +282,8 @@ export class SkyGlideEngine {
     const minCenter = PLAY_TOP + MIN_PYLON_H + gapH * 0.5;
     const maxCenter = GROUND_Y - MIN_PYLON_H - gapH * 0.5;
 
-    const low = Math.max(minCenter, this._lastGapY - MAX_GAP_DELTA);
-    const high = Math.min(maxCenter, this._lastGapY + MAX_GAP_DELTA);
+    const low = Math.max(minCenter, this._lastGapY - this._cfg.maxGapDelta);
+    const high = Math.min(maxCenter, this._lastGapY + this._cfg.maxGapDelta);
     const gapY = low + this._rng() * Math.max(1, high - low);
 
     this.pipeActive[slot] = 1;
@@ -227,7 +298,7 @@ export class SkyGlideEngine {
   _stepFixed(dt) {
     if (this.status === STATUS_READY) {
       this.elapsed += dt;
-      this.scrollDist += SPEED_START * 0.45 * dt;
+      this.scrollDist += this._cfg.speedStart * 0.45 * dt;
       const midY = (PLAY_TOP + GROUND_Y) * 0.5;
       this.playerY = midY + Math.sin(this.elapsed * 4.2) * 9;
       this.playerAngle = Math.cos(this.elapsed * 4.2) * 0.08;
@@ -241,7 +312,7 @@ export class SkyGlideEngine {
     this.scrollDist += speed * dt;
 
     // Player gravity integration
-    this.playerVy = Math.min(MAX_FALL_VY, this.playerVy + GRAVITY * dt);
+    this.playerVy = Math.min(this._cfg.maxFallVy, this.playerVy + this._cfg.gravity * dt);
     this.playerY += this.playerVy * dt;
 
     // Gentle ceiling cushion at PLAY_TOP
@@ -257,6 +328,7 @@ export class SkyGlideEngine {
 
     // Move pipes, score passes, check collisions
     let rightmostX = -Infinity;
+    const perfectHalfH = this._cfg.perfectHalfH;
     for (let i = 0; i < MAX_PIPES; i++) {
       if (!this.pipeActive[i]) continue;
       const nx = this.pipeX[i] - speed * dt;
@@ -305,7 +377,7 @@ export class SkyGlideEngine {
         this.pipeScored[i] = 1;
         this.gatesPassed += 1;
         const distFromCenter = Math.abs(this.playerY - gapY);
-        if (distFromCenter <= PERFECT_HALF_H) {
+        if (distFromCenter <= perfectHalfH) {
           this.perfectStreak += 1;
           if (this.perfectStreak > this.maxPerfectStreak) {
             this.maxPerfectStreak = this.perfectStreak;
