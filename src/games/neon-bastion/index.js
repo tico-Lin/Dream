@@ -156,6 +156,9 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
 
   // Pause & Game Over overlay
   const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "nbOvTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(7,11,24,0.78);backdrop-filter:blur(4px);padding:20px;";
   overlay.innerHTML = `
@@ -207,12 +210,14 @@ export function mountNeonBastion(container, { audio, getSettings, onExit, onScor
       ovBody.textContent = `波次 ${engine.wave} ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "繼續守護";
       overlay.style.display = "flex";
+      ovPrimary?.focus?.();
     } else if (mode === "gameover") {
       ovTitle.textContent = "防線失守";
       ovTitle.style.color = "#fb7185";
       ovBody.textContent = `波次 ${engine.wave} ・ 攔截 ${engine.intercepts} 枚 ・ 最高連鎖 ×${Math.max(1, engine.maxChain)} ・ 分數 ${engine.score}`;
       ovPrimary.textContent = "再戰一局";
       overlay.style.display = "flex";
+      ovPrimary?.focus?.();
     } else {
       overlay.style.display = "none";
     }

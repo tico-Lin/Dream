@@ -100,12 +100,15 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
 
   // Game Over overlay
   const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "nbiOvTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.82);backdrop-filter:blur(6px);padding:20px;";
   overlay.innerHTML = `
     <div style="width:min(310px,92%);background:rgba(15,23,42,0.95);border:1px solid rgba(0,245,212,0.35);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;box-shadow:0 18px 40px rgba(0,0,0,0.45);">
       <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">NEON BILLIARDS</div>
-      <h2 style="margin:0 0 12px;font-size:24px;font-weight:900;">本局結算</h2>
+      <h2 id="nbiOvTitle" style="margin:0 0 12px;font-size:24px;font-weight:900;">本局結算</h2>
       <div id="nbOverStats" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;font-variant-numeric:tabular-nums;"></div>
       <div style="display:flex;gap:10px;justify-content:center;">
         <button type="button" id="nbRetryBtn" class="primary-btn" style="flex:1;min-height:46px;font-weight:800;">再打一局</button>
@@ -215,6 +218,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       </div>
     `;
     overlay.style.display = "flex";
+    retryBtn?.focus?.();
   }
 
   function restartGame() {

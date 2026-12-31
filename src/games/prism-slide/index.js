@@ -597,5 +597,6 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    container.innerHTML = "";
   };
 }

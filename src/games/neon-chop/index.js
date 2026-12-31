@@ -71,7 +71,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
           <div id="ncBestVal" style="font-size:15px;font-weight:700;color:#94a3b8;">${bestScore}</div>
         </div>
       </div>
-      <button type="button" data-ui-control="1" id="ncPauseBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 12px;">⏸</button>
+      <button type="button" data-ui-control="1" id="ncPauseBtn" class="ghost-btn" aria-label="暫停" style="min-height:44px;min-width:44px;padding:0 12px;">⏸</button>
     </div>
     <div style="display:flex;align-items:center;justify-content:center;gap:6px;pointer-events:auto;">
       <button type="button" data-ui-control="1" data-mode="relaxed" class="ghost-btn nc-mode-btn" style="min-height:44px;min-width:68px;padding:0 12px;font-size:13px;font-weight:700;">輕鬆</button>
@@ -90,12 +90,15 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
 
   // Pause overlay
   const pauseOverlay = document.createElement("div");
+  pauseOverlay.setAttribute("role", "dialog");
+  pauseOverlay.setAttribute("aria-modal", "true");
+  pauseOverlay.setAttribute("aria-labelledby", "ncPauseTitle");
   pauseOverlay.style.cssText =
     "position:absolute;inset:0;z-index:9;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.78);backdrop-filter:blur(6px);padding:20px;";
   pauseOverlay.innerHTML = `
     <div style="width:min(280px,90%);background:rgba(15,23,42,0.95);border:1px solid rgba(56,189,248,0.4);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;">
       <div style="font-size:12px;letter-spacing:0.14em;color:#38bdf8;margin-bottom:4px;">PAUSED</div>
-      <h2 style="margin:0 0 16px;font-size:22px;font-weight:900;">已暫停</h2>
+      <h2 id="ncPauseTitle" style="margin:0 0 16px;font-size:22px;font-weight:900;">已暫停</h2>
       <div style="display:flex;flex-direction:column;gap:10px;">
         <button type="button" id="ncResumeBtn" class="primary-btn" style="min-height:46px;font-weight:800;">繼續疾斬</button>
         <button type="button" id="ncPauseRestartBtn" class="ghost-btn" style="min-height:44px;">重新開始</button>
@@ -109,6 +112,9 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
 
   // Game Over overlay
   const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "ncOverTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.82);backdrop-filter:blur(6px);padding:20px;";
   overlay.innerHTML = `
@@ -180,6 +186,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       if (engine.state !== "playing") return;
       engine.pause();
       pauseOverlay.style.display = "flex";
+      resumeBtn?.focus?.();
     } else {
       engine.resume();
       pauseOverlay.style.display = "none";
@@ -229,6 +236,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
     overlay.style.display = "flex";
+    retryBtn?.focus?.();
   }
 
   function restartGame(nextMode = engine.modeId) {

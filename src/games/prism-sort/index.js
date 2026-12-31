@@ -68,8 +68,8 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
         </div>
       </div>
       <div style="display:flex;gap:4px;">
-        <button type="button" data-ui-control="1" id="psUndoBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 10px;" title="撤銷">↩</button>
-        <button type="button" data-ui-control="1" id="psResetBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 10px;" title="重開本關">↻</button>
+        <button type="button" data-ui-control="1" id="psUndoBtn" class="ghost-btn" aria-label="撤銷" style="min-height:44px;min-width:44px;padding:0 10px;" title="撤銷">↩</button>
+        <button type="button" data-ui-control="1" id="psResetBtn" class="ghost-btn" aria-label="重開本關" style="min-height:44px;min-width:44px;padding:0 10px;" title="重開本關">↻</button>
       </div>
     </div>
     <div style="display:flex;align-items:center;justify-content:center;gap:6px;pointer-events:auto;">
@@ -90,6 +90,9 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
 
   // Stage Clear overlay
   const clearOverlay = document.createElement("div");
+  clearOverlay.setAttribute("role", "dialog");
+  clearOverlay.setAttribute("aria-modal", "true");
+  clearOverlay.setAttribute("aria-labelledby", "psClearTitle");
   clearOverlay.style.cssText =
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.78);backdrop-filter:blur(6px);padding:20px;";
   clearOverlay.innerHTML = `
@@ -227,6 +230,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     clearOverlay.style.display = "flex";
+    nextBtn?.focus?.();
   }
 
   function processEngineEvents() {

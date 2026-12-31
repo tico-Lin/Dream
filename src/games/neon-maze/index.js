@@ -87,7 +87,7 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
       </div>
       <div id="stageQuickControls" style="display:flex;gap:6px;">
         <button type="button" data-ui-control="1" id="nmDiffBtn" class="ghost-btn" style="min-height:44px;padding:0 10px;font-size:12px;">標準</button>
-        <button type="button" data-ui-control="1" id="nmPauseBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 10px;">⏸</button>
+        <button type="button" data-ui-control="1" id="nmPauseBtn" class="ghost-btn" aria-label="暫停" style="min-height:44px;min-width:44px;padding:0 10px;">⏸</button>
       </div>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;opacity:0.75;padding:0 4px;">
@@ -100,6 +100,9 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
   // Pause & Results overlay
   const overlay = document.createElement("div");
   overlay.className = "hidden";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "nmOvTitle");
   overlay.style.cssText =
     "position:absolute;inset:0;z-index:10;background:rgba(7,12,24,0.84);display:flex;align-items:center;justify-content:center;padding:20px;";
   overlay.innerHTML = `
@@ -194,6 +197,7 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
     primaryBtn.textContent = "繼續";
     primaryBtn.style.display = "";
     overlay.classList.remove("hidden");
+    primaryBtn?.focus?.();
   }
 
   function showGameOverOverlay(summary, isNewBest) {
@@ -201,6 +205,7 @@ export function mountNeonMaze(container, { audio, getSettings, onExit, onScoreSa
     ovSub.textContent = `得分 ${summary.score.toLocaleString()} · ${summary.rank} 級 · 最高連吃 ${summary.combo}`;
     primaryBtn.style.display = "none";
     overlay.classList.remove("hidden");
+    restartBtn?.focus?.();
   }
 
   function setPaused(flag) {
