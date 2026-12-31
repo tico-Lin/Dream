@@ -383,6 +383,9 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     keysDown.delete(e.code);
   }
 
+  let cachedFeltGrad = null;
+  let cachedFeltComfort = null;
+
   function drawTable(comfort) {
     // Background
     ctx.fillStyle = comfort ? "#0d1321" : "#070b16";
@@ -403,17 +406,21 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Inner felt surface
-    const feltGrad = ctx.createLinearGradient(TABLE_X, TABLE_Y, TABLE_RIGHT, TABLE_BOTTOM);
-    if (comfort) {
-      feltGrad.addColorStop(0, "#102835");
-      feltGrad.addColorStop(1, "#0d1f2b");
-    } else {
-      feltGrad.addColorStop(0, "#0b2e3d");
-      feltGrad.addColorStop(0.5, "#0a2533");
-      feltGrad.addColorStop(1, "#081c28");
+    // Inner felt surface (cached per comfortMode)
+    if (!cachedFeltGrad || cachedFeltComfort !== comfort) {
+      const g = ctx.createLinearGradient(TABLE_X, TABLE_Y, TABLE_RIGHT, TABLE_BOTTOM);
+      if (comfort) {
+        g.addColorStop(0, "#102835");
+        g.addColorStop(1, "#0d1f2b");
+      } else {
+        g.addColorStop(0, "#0b2e3d");
+        g.addColorStop(0.5, "#0a2533");
+        g.addColorStop(1, "#081c28");
+      }
+      cachedFeltGrad = g;
+      cachedFeltComfort = comfort;
     }
-    ctx.fillStyle = feltGrad;
+    ctx.fillStyle = cachedFeltGrad;
     ctx.beginPath();
     ctx.roundRect(TABLE_X, TABLE_Y, TABLE_W, TABLE_H, 8);
     ctx.fill();
@@ -715,6 +722,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("resize", resize);
+    cachedFeltGrad = null;
     container.innerHTML = "";
   };
 }
