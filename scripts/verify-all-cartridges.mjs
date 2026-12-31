@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.85.0 / Phase D — NEON TRIS 3-Tier Difficulty + dailySeed Pioneer)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.86.0 / Phase D — NEON SNAKE 3-Tier Difficulty + dailySeed Determinism)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -1427,6 +1427,136 @@ test("19. Phase D: NEON TRIS 3-tier difficulty, dailySeed determinism, zero-GC s
   assert.ok(uiSrc.includes("againBtn?.focus?.({ preventScroll: true })"), "neon-tris game-over modal must focus primary button");
   assert.ok(uiSrc.includes("resumeBtn?.focus?.({ preventScroll: true })"), "neon-tris pause modal must focus resume button");
   assert.ok(uiSrc.includes('modeBar.removeEventListener("click", onModeClick)'), "neon-tris unmount must detach modeBar listener");
+});
+
+
+// ─── Test 20: Phase D — NEON SNAKE 3-Tier Difficulty, dailySeed Determinism, Zero-GC Switch, DRM2- Tracks & A11y ───
+const neonSnakeMod = await import("../src/games/neon-snake/engine.js");
+test("20. Phase D: NEON SNAKE 3-tier difficulty, dailySeed determinism, zero-GC switch, DRM2- tracks, teardown & A11y", () => {
+  const {
+    NeonSnakeEngine,
+    NEON_SNAKE_MODES,
+    NEON_SNAKE_MODE_ORDER,
+    MAX_STEP_SEC,
+    MIN_STEP_SEC,
+    DIR_UP,
+    DIR_RIGHT,
+    DIR_DOWN,
+    DIR_LEFT,
+    EVT_CRASH,
+    EVT_GAME_OVER,
+    makeMulberry32,
+    normalizeNeonSnakeMode,
+  } = neonSnakeMod;
+
+  assert.deepEqual([...NEON_SNAKE_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.equal(NEON_SNAKE_MODES.easy.label, "輕鬆");
+  assert.equal(NEON_SNAKE_MODES.standard.label, "標準");
+  assert.equal(NEON_SNAKE_MODES.challenge.label, "挑戰");
+  assert.equal(normalizeNeonSnakeMode("__proto__"), "standard");
+  assert.equal(normalizeNeonSnakeMode(null), "standard");
+
+  // Standard preserves exact baseline; monotonic speed curves & score multipliers
+  const { easy, standard, challenge } = NEON_SNAKE_MODES;
+  assert.equal(standard.maxStepSec, MAX_STEP_SEC);
+  assert.equal(standard.minStepSec, MIN_STEP_SEC);
+  assert.equal(standard.scoreMult, 1.0);
+  assert.ok(easy.maxStepSec > standard.maxStepSec && standard.maxStepSec > challenge.maxStepSec);
+  assert.ok(easy.minStepSec > standard.minStepSec && standard.minStepSec > challenge.minStepSec);
+  assert.ok(easy.scoreMult < standard.scoreMult && standard.scoreMult < challenge.scoreMult);
+
+  // Backward-compatible positional rng constructor + zero-GC TypedArray reuse across mode switches
+  const eng = new NeonSnakeEngine(makeMulberry32(0x20261231));
+  const refs = [eng.segX, eng.segY, eng.prevX, eng.prevY, eng.occ, eng._freeCells, eng.inputQueue];
+  for (const m of ["easy", "challenge", "standard"]) {
+    eng.setMode(m, makeMulberry32(0x20261231));
+    assert.equal(eng.mode, m);
+    assert.equal(eng.segX, refs[0], "setMode must reuse segX TypedArray (zero GC)");
+    assert.equal(eng.segY, refs[1], "setMode must reuse segY TypedArray (zero GC)");
+    assert.equal(eng.prevX, refs[2], "setMode must reuse prevX TypedArray (zero GC)");
+    assert.equal(eng.prevY, refs[3], "setMode must reuse prevY TypedArray (zero GC)");
+    assert.equal(eng.occ, refs[4], "setMode must reuse occ TypedArray (zero GC)");
+    assert.equal(eng._freeCells, refs[5], "setMode must reuse _freeCells TypedArray (zero GC)");
+    assert.equal(eng.inputQueue, refs[6], "setMode must reuse inputQueue TypedArray (zero GC)");
+    assert.equal(eng.waitingForInput, true);
+    assert.equal(eng.score, 0);
+    assert.equal(eng.length, 3);
+    assert.ok(["S", "A", "B", "C"].includes(eng.getRank()));
+  }
+
+  // dailySeed determinism: identical initial & subsequent 5 food spawns for same seed
+  const a = new NeonSnakeEngine(makeMulberry32(0x20261231), { mode: "standard" });
+  const b = new NeonSnakeEngine(makeMulberry32(0x20261231), { mode: "standard" });
+  const foodsA = [[a.foodX, a.foodY]];
+  const foodsB = [[b.foodX, b.foodY]];
+  for (let i = 0; i < 5; i++) {
+    a._spawnFood();
+    b._spawnFood();
+    foodsA.push([a.foodX, a.foodY]);
+    foodsB.push([b.foodX, b.foodY]);
+  }
+  assert.deepEqual(foodsA, foodsB, "Identical dailySeed must produce identical food spawn sequence");
+
+  // Core invariants: 180-deg rejection, safe tail-chasing & wall crash
+  const inv = new NeonSnakeEngine(makeMulberry32(77));
+  assert.equal(inv.queueDirection(DIR_LEFT), false, "Initial 180-deg reverse must be rejected");
+  assert.equal(inv.waitingForInput, true);
+  inv.loadState([[2, 2], [2, 3], [3, 3], [3, 2]], DIR_RIGHT, 10, 10, 1);
+  assert.equal(inv.queueDirection(DIR_UP), true);
+  assert.equal(inv.queueDirection(DIR_DOWN), false, "2-slot buffer must reject 180-deg reversal");
+  // Safe tail-chasing: head at (2,2) moving right into vacating tail (3,2)
+  inv.loadState([[2, 2], [2, 3], [3, 3], [3, 2]], DIR_RIGHT, 10, 10, 1);
+  assert.equal(inv.stepTick(), true, "Stepping into vacating tail cell must succeed");
+  assert.equal(inv.gameOver, false);
+  // Wall crash
+  inv.loadState([[15, 0], [14, 0], [13, 0]], DIR_RIGHT, 5, 5, 0);
+  assert.equal(inv.stepTick(), false);
+  assert.equal(inv.gameOver, true);
+  assert.equal((inv.consumeEvents() & (EVT_CRASH | EVT_GAME_OVER)) === (EVT_CRASH | EVT_GAME_OVER), true);
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("neon-snake", { score: 1200, combo: 10, rank: "C", trackId: "easy" });
+  recordGameResult("neon-snake", { score: 3600, combo: 25, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["neon-snake"].tracks.easy.bestScore, 1200);
+  assert.equal(rt.state.records["neon-snake"].tracks.challenge.bestScore, 3600);
+  assert.equal(rt.state.records["neon-snake"].bestScore, 3600);
+
+  // Static A11y, teardown & zero-GC audit on neon-snake/index.js
+  const uiSrc = fs.readFileSync("src/games/neon-snake/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed"), "neon-snake/index.js must destructure and wire dailySeed");
+  assert.ok(uiSrc.includes("pb-mode-bar"), "neon-snake/index.js must reuse .pb-mode-bar");
+  assert.ok(uiSrc.includes("topSafe = 168"), "neon-snake/index.js must preserve topSafe = 168");
+  assert.ok(uiSrc.includes("trackId: engine.mode"), "neon-snake/index.js must persist per-tier trackId");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "neon-snake/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "neon-snake/index.js must set overlay aria-label");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "neon-snake/index.js must have zero timer leaks");
+  assert.ok(!/ctx\.setLineDash\(\s*\[/.test(uiSrc), "neon-snake/index.js must not allocate setLineDash array per frame");
+
+  // Precise onKeyDown body inspection
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onVisibilityChange()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart, "neon-snake/index.js must define onKeyDown(e)");
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "neon-snake onKeyDown must ignore modifier shortcuts");
+  assert.ok(
+    kdBody.includes('el.tagName === "INPUT"') &&
+      kdBody.includes('el.tagName === "SELECT"') &&
+      kdBody.includes('el.tagName === "BUTTON"') &&
+      kdBody.includes("el.isContentEditable"),
+    "neon-snake onKeyDown must guard interactive controls before preventDefault()"
+  );
+
+  // Modal focus & destroy teardown audit
+  assert.ok(uiSrc.includes("resumeBtn.focus({ preventScroll: true })"), "Pause modal must focus resumeBtn");
+  assert.ok(uiSrc.includes("playAgainBtn.focus({ preventScroll: true })"), "Result modal must focus playAgainBtn");
+  const destroyStart = uiSrc.indexOf("return function destroy()");
+  assert.ok(destroyStart > 0, "neon-snake/index.js must return destroy()");
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore()"), "neon-snake destroy() must call persistScore()");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "neon-snake destroy() must detach modeBar listener");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
