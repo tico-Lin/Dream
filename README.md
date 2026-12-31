@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.80.0`** ｜ **42 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.81.0`** ｜ **43 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -45,7 +45,7 @@ npm run verify:all
 # 執行既有核心與底座 147 項回歸測試
 npm run verify
 
-# 建置靜態網頁產物（供 Tauri v2 或靜態託管使用）
+# 建置靜態 dist/（供 Tauri v2 或靜態託管）
 npm run build:web
 ```
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.81.0**：主軸 E 第二波（第 43 款精品卡帶・補齊節奏音樂象限）— 上架單指極座標圓環 BPM 節奏卡帶《光環節拍 PULSE RING》（`src/games/pulse-ring/`），與《節拍重擊》垂直下落譜面完全差異化；內建輕鬆 96／標準 120／挑戰 144 BPM 三檔客觀節奏、零 GC `TypedArray` 譜面與快取漸層、圓環／菱形雙編碼節點、全域 `audioOffsetMs` 延遲補償、Web Audio 現場律動與 `DRM2-` 分級存檔（維持 `sw.js` 11 檔核心預快取＋按需快取），並新增 `verify-all-cartridges.mjs` Test 15。
 - **v2.80.0**：主軸 E 第一波（全館首款同機雙人對弈）— 《星弈翻盤 PRISM REVERSI》複用 HUD 模式鈕擴充為「輕鬆／標準／挑戰／雙人」四檔循環，零新增按鈕與零 CSS 改動即支援同機雙人輪流對弈（青方 ○ 與紅方 ◆ 雙編碼獨立合法落點預覽與高低音階回饋）、雙人局自動跳過單人 `DRM2-` 寫分防污染，同步補齊結算彈窗 `role="dialog"`/`aria-modal` 無障礙屬性，並新增 `verify-all-cartridges.mjs` Test 14。
 - **v2.79.0**：主軸 D 第七波 — 全館 42/42 卡帶共用按鈕、HUD 與結算面板樣式契約清零：單檔補齊 `styles/hub.css` 缺失之 `.primary-btn`／`.ghost-btn`／`.bd-btn-*`／`.bd-hud-*`／`.bd-result-*`／`.bd-modal*` 樣式與 `body.comfort` 降動效規則（一次修復 30/42 款卡帶裸按鈕與 55 處觸控熱區，並將 `.bd-lane-btn` 升至 `44px`），零更動卡帶 JS；新增 `verify-all-cartridges.mjs` Test 13 守門全館按鈕樣式覆蓋、44px 熱區與全域監聽零洩漏。
 - **v2.78.0**：主軸 D 第六波 — 《霓虹滑翔 SKY GLIDE》補齊「輕鬆／標準／挑戰」三檔客觀節奏與光閘物理曲線（`standard` 100% 保留原手感）、零 CSS 改動複用 `.pb-mode-bar`、零 GC 陣列重用與 `DRM2-` 分級 `trackId` 最佳成績存檔，同步消除 `render()` 逐幀震動物件配置與補齊 `destroy()` 自動存分，並新增 `verify-all-cartridges.mjs` Test 12。
