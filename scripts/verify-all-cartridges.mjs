@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.76.0 / Phase D Wave 4)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.77.0 / Phase D Wave 5)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -199,20 +199,69 @@ test("4. Version sync, slim sw.js (11 core entries) & README.md size guardrail (
   assert.ok(readme.includes(`v${pkg.version}`), `README.md should reference current version v${pkg.version}`);
 });
 
-// 5. Hard assertion: zero uncached createLinearGradient inside render()/draw() across all 42 cartridges
-test("5. Zero uncached createLinearGradient in render()/draw() across all 42 cartridges", () => {
+// 5. Hard assertion: zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 42 cartridges
+test("5. Zero uncached per-frame create(Linear|Radial|Conic)Gradient across all 42 cartridges", () => {
+  function stripComments(src) {
+    return src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+  }
+
+  function extractBalancedIfCondition(textBeforeBrace) {
+    const trimmed = textBeforeBrace.trimEnd();
+    if (!trimmed.endsWith(")")) return null;
+    let depth = 0;
+    let openIdx = -1;
+    for (let i = trimmed.length - 1; i >= 0; i--) {
+      if (trimmed[i] === ")") depth++;
+      else if (trimmed[i] === "(") {
+        depth--;
+        if (depth === 0) {
+          openIdx = i;
+          break;
+        }
+      }
+    }
+    if (openIdx === -1) return null;
+    const prefix = trimmed.slice(0, openIdx).trimEnd();
+    if (!/\bif$/.test(prefix)) return null;
+    return trimmed.slice(openIdx + 1, trimmed.length - 1);
+  }
+
+  function getBraceFrames(src, targetIdx) {
+    const stack = [];
+    for (let i = 0; i < targetIdx; i++) {
+      if (src[i] === "{") {
+        stack.push(src.slice(Math.max(0, i - 360), i));
+      } else if (src[i] === "}") {
+        stack.pop();
+      }
+    }
+    return stack;
+  }
+
+  const SETUP_FN_RE =
+    /function\s+(resize|computeLayout|layout|buildGradients?|initGradients?|rebuildCache|updateLayout)\s*\(/i;
+  const CACHE_COND_RE = /!\s*[A-Za-z_$][\w$]*|!==|!=|===\s*null|==\s*null/;
+  const GRAD_RE = /\bcreate(?:Linear|Radial|Conic)Gradient\s*\(/g;
+
   const uncached = [];
   for (const g of playable) {
-    const p = path.join("src/games", g.id, "index.js");
-    const lines = fs.readFileSync(p, "utf8").split("\n");
-    const renderStart = lines.findIndex((l) => /function\s+(render|draw)\s*\(/.test(l));
-    if (renderStart === -1) continue;
-    for (let i = renderStart; i < Math.min(lines.length, renderStart + 120); i++) {
-      if (lines[i].includes("createLinearGradient")) {
-        const ctx5 = lines.slice(Math.max(0, i - 4), i + 4).join(" ");
-        if (!/bgGrad|cachedBgGrad|gradCache|cachedGrad/.test(ctx5)) {
-          uncached.push(`${g.id}/index.js:${i + 1}`);
-          break;
+    const dir = path.join("src/games", g.id);
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith(".js")) continue;
+      const p = path.join(dir, file);
+      const clean = stripComments(fs.readFileSync(p, "utf8"));
+      let m;
+      GRAD_RE.lastIndex = 0;
+      while ((m = GRAD_RE.exec(clean)) !== null) {
+        const frames = getBraceFrames(clean, m.index);
+        const inSetupFn = frames.some((hdr) => SETUP_FN_RE.test(hdr));
+        const inCacheGuard = frames.some((hdr) => {
+          const cond = extractBalancedIfCondition(hdr);
+          return cond !== null && CACHE_COND_RE.test(cond);
+        });
+        if (!inSetupFn && !inCacheGuard) {
+          const line = clean.slice(0, m.index).split("\n").length;
+          uncached.push(`${g.id}/${file}:${line}`);
         }
       }
     }
@@ -220,7 +269,7 @@ test("5. Zero uncached createLinearGradient in render()/draw() across all 42 car
   assert.deepEqual(
     uncached,
     [],
-    `Uncached per-frame createLinearGradient detected: ${uncached.join(", ")}`
+    `Uncached per-frame gradient allocation detected: ${uncached.join(", ")}`
   );
 });
 
