@@ -144,6 +144,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹四子棋遊戲畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -346,6 +347,10 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
 
   function onKeyDown(e) {
     if (destroyed) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+      if (e.code !== "Escape") return;
+    }
     if (e.code === "Escape") {
       if (typeof onExit === "function") onExit();
       return;
