@@ -229,6 +229,7 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "光稜接龍遊戲畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -433,6 +434,10 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
   function onKeyDown(e) {
     if (destroyed) return;
     const k = e.key;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+      if (k !== "Escape") return;
+    }
     if (k === "Escape") {
       if (typeof onExit === "function") onExit();
       return;

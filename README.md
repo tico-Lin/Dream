@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.83.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.84.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -26,7 +26,7 @@ Dream/
 │       ├── registry.js         # 44 款可玩卡帶 + 1 款封存舊作單一真相清單
 │       └── <id>/               # 獨立卡帶（engine.js + index.js）
 ├── scripts/
-│   ├── verify-all-cartridges.mjs # 全館 43 卡帶統一合約驗證（npm run verify:all）
+│   ├── verify-all-cartridges.mjs # 全館 44 卡帶統一合約驗證（npm run verify:all）
 │   ├── verify-dream2.mjs       # 核心底座與前代回歸測試套件（npm run verify）
 │   └── build-dist.mjs          # 靜態建置同步工具（npm run build:web）
 ├── legacy/heresy-132/          # 原版封存區（唯讀不動）
@@ -39,7 +39,7 @@ Dream/
 # 本地預覽 Web / PWA
 npm run dev:web
 
-# 執行全館 43 卡帶統一合約驗證（推薦）
+# 執行全館 44 卡帶統一合約驗證（推薦）
 npm run verify:all
 
 # 執行既有核心與底座 147 項回歸測試
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.84.0**：全館 44/44 護眼畫布濾鏡、鍵盤焦點守衛與大廳文案同步 — 擴充 `styles/hub.css` `body.comfort` 畫布濾鏡涵蓋全館 44/44 卡帶（修復原本 26/44 卡帶未套用護眼降眩光濾鏡的盲區）、為 `neon-connect`／`prism-peaks`／`prism-putt` 補齊 `keydown` 焦點控制項守衛避免攔截按鈕操作、補齊 4 款卡帶 `<canvas>` `aria-label`（達成 44/44）、修復 `prism-flow` 切分頁 `dt` 上限鉗制、同步 `index.html` 44 款與 132 星文案，並新增 `verify-all-cartridges.mjs` Test 18（18/18 PASS）。
 - **v2.83.0**：主軸 E 第三波（第 44 款精品卡帶・補齊策略對弈象限＋第 2 款同機雙人對弈）— 上架 4×4 空間點格奪陣卡帶《棱鏡點格 PRISM BOXES》（`src/games/prism-boxes/`），內建輕鬆／標準／挑戰三檔零 GC 鏈長 AI 與同機雙人 2P、圍成方格連下機制、青色 ○／玫紅 ◆ 雙編碼領地、複用 `.pb-mode-bar`（零 CSS 改動）、`role="dialog"` 彈窗無障礙、`DRM2-` 2P 嚴格隔離（維持 `sw.js` 11 檔核心預快取＋按需快取），並新增 `verify-all-cartridges.mjs` Test 17（17/17 PASS）。
 - **v2.82.0**：全館 43/43 DOM 彈窗無障礙、純圖示按鈕 `aria-label` 與卸載 DOM 清理契約清零 — 針對具 DOM 彈窗的 8 款卡帶（`neon-bastion`、`neon-billiards`、`neon-chop`、`neon-maze`、`neon-slice`、`neon-whack`、`prism-sort`、`prism-sudoku`）共 10 處彈窗補齊 `role="dialog"`、`aria-modal="true"`、`aria-labelledby`/`aria-label` 與主操作鈕 `.focus()`（零 CSS 改動），同步補齊 4 處純圖示鈕（`⏸`/`↩`/`↻`）`aria-label` 與 4 款卡帶（`neon-orbit`、`neon-tris`、`prism-lights`、`prism-slide`）卸載 `container.innerHTML = ""` 防殘留，並於 `verify-all-cartridges.mjs` 新增 Test 16 全館靜態＋執行期守門。
 - **v2.81.0**：主軸 E 第二波（第 43 款精品卡帶・補齊節奏音樂象限）— 上架單指極座標圓環 BPM 節奏卡帶《光環節拍 PULSE RING》（`src/games/pulse-ring/`），與《節拍重擊》垂直下落譜面完全差異化；內建輕鬆 96／標準 120／挑戰 144 BPM 三檔客觀節奏、零 GC `TypedArray` 譜面與快取漸層、圓環／菱形雙編碼節點、全域 `audioOffsetMs` 延遲補償、Web Audio 現場律動與 `DRM2-` 分級存檔（維持 `sw.js` 11 檔核心預快取＋按需快取），並新增 `verify-all-cartridges.mjs` Test 15。

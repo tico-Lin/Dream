@@ -109,6 +109,7 @@ export function mountPrismPutt(container, { audio, getSettings, onExit, onScoreS
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "光稜推桿遊戲畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -370,6 +371,10 @@ export function mountPrismPutt(container, { audio, getSettings, onExit, onScoreS
 
   function onKeyDown(e) {
     if (destroyed) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+      if (e.code !== "Escape") return;
+    }
     if (e.code === "Escape") {
       if (engine.aiming) {
         engine.cancelAim();

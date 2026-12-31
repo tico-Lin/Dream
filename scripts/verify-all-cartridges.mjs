@@ -1034,7 +1034,7 @@ test("15. Phase E Wave 2: Cartridge #43 PULSE RING radial-orbit BPM rhythm, zero
     normalizePulseRingMode,
   } = pulseRingMod;
 
-  assert.ok(playable.length >= 43, `Expected >= 43 playable cartridges, got ${playable.length}`);
+  assert.ok(playable.length >= 44, `Expected >= 44 playable cartridges, got ${playable.length}`);
   const prEntry = playable.find((g) => g.id === "pulse-ring");
   assert.ok(prEntry && prEntry.category === "節奏音樂", "pulse-ring must be registered under 節奏音樂");
 
@@ -1282,6 +1282,44 @@ test("17. Phase E Wave 3: Cartridge #44 PRISM BOXES 4x4 spatial territory, 3-tie
   );
   assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "prism-boxes/index.js must have zero timer leaks");
   assert.ok(!/\bplayTone\b|\bplayNote\b/.test(uiSrc), "prism-boxes/index.js must only call real AudioEngine methods");
+});
+
+// ─── Test 18: Whole-Hub 44/44 comfortMode Canvas Filter, Keydown Focus Guard, Canvas A11y & Lobby Copy Sync ───
+test("18. Whole-hub 44/44 comfortMode canvas filter, keydown focus guard, canvas aria-label & lobby copy sync", () => {
+  const hubCss = fs.readFileSync("styles/hub.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.ok(
+    /body\.comfort\s+canvas\b/.test(hubCss) &&
+    /body\.comfort\s+\.bd-canvas\b/.test(hubCss) &&
+    /body\.comfort\s+\.game-canvas\b/.test(hubCss),
+    "styles/hub.css body.comfort filter must cover .game-canvas, .bd-canvas, and bare <canvas>"
+  );
+
+  const keydownGuardViolations = [];
+  const canvasAriaViolations = [];
+  for (const g of playable) {
+    const src = fs.readFileSync(path.join("src/games", g.id, "index.js"), "utf8");
+    if (/window\.addEventListener\(\s*["']keydown["']/.test(src) && /\.preventDefault\s*\(/.test(src)) {
+      const hasFocusGuard = /\btagName\b|\bINPUT\b|\bTEXTAREA\b|\bBUTTON\b|\bisContentEditable\b|data-ui-control/.test(src);
+      if (!hasFocusGuard) {
+        keydownGuardViolations.push(`${g.id}: window keydown calls preventDefault() without interactive-target focus guard`);
+      }
+    }
+    if (!/aria-label\s*=|setAttribute\(\s*["']aria-label["']/.test(src)) {
+      canvasAriaViolations.push(`${g.id}: missing aria-label on stage/canvas`);
+    }
+  }
+  assert.deepEqual(keydownGuardViolations, [], `Keydown focus-guard gaps:\n${keydownGuardViolations.join("\n")}`);
+  assert.deepEqual(canvasAriaViolations, [], `Canvas aria-label gaps:\n${canvasAriaViolations.join("\n")}`);
+
+  // Verify prism-flow clamps dt on background tab resume
+  const pfSrc = fs.readFileSync("src/games/prism-flow/index.js", "utf8");
+  assert.ok(/Math\.min\(\s*0\.05/.test(pfSrc), "prism-flow/index.js must clamp dt <= 0.05s");
+
+  // Verify index.html lobby counter & search placeholder match playable.length
+  const html = fs.readFileSync("index.html", "utf8");
+  const expectedStars = playable.length * 3;
+  assert.ok(html.includes(`★ 0/${expectedStars}`), `index.html dailyMeta must show ★ 0/${expectedStars}`);
+  assert.ok(html.includes(`搜尋 ${playable.length} 款遊戲`), `index.html search placeholder must show 搜尋 ${playable.length} 款遊戲`);
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
