@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.92.0 / Phase D — PRISM SUDOKU dailySeed, Per-Tier DRM2- trackId, Zero-GC Dash & A11y Guardrails)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.93.0 / Phase D — SKY GLIDE dailySeed, FeelKit 8-arg comfortMode, Audio/Lifecycle & A11y Guardrails)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2223,6 +2223,7 @@ test("25. PULSE RING dailySeed (5/5 quadrants), A11y focus guards, lifecycle & c
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "pulse-ring destroy() must detach modeBar listener");
 });
 
+
 // 26. PRISM SUDOKU dailySeed determinism, 100% unique solution, per-tier DRM2- trackId, zero-GC dash, Test 59 zero-pressure & A11y contract (v2.92.0)
 const prismSudokuMod = await import("../src/games/prism-sudoku/engine.js");
 test("26. PRISM SUDOKU dailySeed, unique solution, per-tier DRM2- trackId, zero-GC dash & A11y contract", () => {
@@ -2298,6 +2299,90 @@ test("26. PRISM SUDOKU dailySeed, unique solution, per-tier DRM2- trackId, zero-
   assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradComfort = null"), "prism-sudoku destroy() must clear bgGrad & bgGradComfort");
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeBarClick)'), "prism-sudoku destroy() must detach modeBar listener");
   assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "prism-sudoku destroy() must detach backBtn listener");
+});
+
+
+// 27. SKY GLIDE dailySeed determinism, FeelKit 8-arg comfortMode, audio/lifecycle/A11y & teardown contract (v2.93.0)
+const skyGlideV293Mod = await import("../src/games/sky-glide/engine.js");
+test("27. SKY GLIDE dailySeed, FeelKit 8-arg comfortMode, persistScore/quick-restart & A11y contract", () => {
+  const {
+    SkyGlideEngine,
+    SKY_GLIDE_MODE_ORDER,
+    MAX_PIPES,
+  } = skyGlideV293Mod;
+
+  // 1) dailySeed determinism across all 3 difficulty tiers + distinct-seed divergence
+  for (const mode of SKY_GLIDE_MODE_ORDER) {
+    const a = new SkyGlideEngine({ seed: 0x20270101, mode });
+    const b = new SkyGlideEngine({ seed: 0x20270101, mode });
+    const c = new SkyGlideEngine({ seed: 0x98765432, mode });
+    a.flap();
+    b.flap();
+    c.flap();
+    for (let f = 0; f < 180; f++) {
+      a.step(1 / 60);
+      b.step(1 / 60);
+      c.step(1 / 60);
+    }
+    const gapsA = Array.from(a.pipeGapY.slice(0, MAX_PIPES));
+    const gapsB = Array.from(b.pipeGapY.slice(0, MAX_PIPES));
+    const gapsC = Array.from(c.pipeGapY.slice(0, MAX_PIPES));
+    assert.deepEqual(gapsA, gapsB, `sky-glide ${mode} same dailySeed must generate identical gate gaps`);
+    const differs = gapsA.some((y, idx) => Math.abs(y - gapsC[idx]) > 1e-3);
+    assert.equal(differs, true, `sky-glide ${mode} distinct seeds must diverge`);
+  }
+
+  // 2) Static contract on sky-glide/index.js
+  const uiSrc = fs.readFileSync("src/games/sky-glide/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed = null") && uiSrc.includes("resolveRunSeed()"), "sky-glide/index.js must wire dailySeed via resolveRunSeed()");
+  assert.ok(uiSrc.includes("每日同盤"), "sky-glide/index.js must surface 每日同盤 cues when dailySeed is active");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "sky-glide/index.js must not duplicate or misfire playNewBestFanfare");
+  assert.ok(!/ctx\.setLineDash\(\s*\[/.test(uiSrc), "sky-glide/index.js must not allocate setLineDash array per frame");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "sky-glide/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes("focus?.({ preventScroll: true })"), "sky-glide/index.js must focus modal primary action with preventScroll");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "sky-glide/index.js must have zero timer leaks");
+
+  // FeelKit canonical 8-arg signatures with comfortMode
+  const burstMatches = uiSrc.match(/feel\.spawnBurst\([^\n]+\)/g) || [];
+  const ringMatches = uiSrc.match(/feel\.spawnRing\([^\n]+\)/g) || [];
+  assert.equal(burstMatches.length, 3, "sky-glide/index.js must have 3 feel.spawnBurst calls");
+  assert.equal(ringMatches.length, 2, "sky-glide/index.js must have 2 feel.spawnRing calls");
+  for (const call of [...burstMatches, ...ringMatches]) {
+    const args = call.slice(call.indexOf("(") + 1, call.lastIndexOf(")")).split(",");
+    assert.equal(args.length, 8, `FeelKit call must use canonical 8-arg signature: ${call}`);
+    assert.ok(args[7].trim() === "comfort", `FeelKit call must forward comfortMode as 8th arg: ${call}`);
+  }
+
+  // startNewRun() persists pending score before resetting savedRun
+  const startIdx = uiSrc.indexOf("function startNewRun()");
+  const switchIdx = uiSrc.indexOf("function switchMode(");
+  assert.ok(startIdx > 0 && switchIdx > startIdx);
+  const startBody = uiSrc.slice(startIdx, switchIdx);
+  const pIdx = startBody.indexOf("persistScore()");
+  const sIdx = startBody.indexOf("savedRun = false");
+  assert.ok(pIdx >= 0 && sIdx > pIdx, "startNewRun() must call persistScore() before resetting savedRun");
+
+  // onKeyDown modifier guard + STATUS_OVER quick-restart
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onVisibilityChange()");
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "sky-glide onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "sky-glide onKeyDown must guard interactive controls");
+  assert.ok(kdBody.includes("STATUS_OVER") && kdBody.includes("startNewRun()"), "sky-glide onKeyDown must support quick-restart on STATUS_OVER");
+
+  // destroy() clears full gradient cache state
+  const destroyStart = uiSrc.indexOf("destroy() {");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(
+    destroyBody.includes("cachedBgGrad = null") &&
+      destroyBody.includes("cachedBgComfort = null") &&
+      destroyBody.includes("cachedBgH = -1") &&
+      destroyBody.includes("cachedGroundGrad = null") &&
+      destroyBody.includes("cachedGroundComfort = null"),
+    "sky-glide destroy() must clear all gradient cache fields"
+  );
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);

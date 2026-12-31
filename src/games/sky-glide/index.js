@@ -93,17 +93,24 @@ function drawDiamond(ctx, cx, cy, r) {
   ctx.closePath();
 }
 
-export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "game-stage sky-glide-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  canvas.setAttribute("aria-label", "霓虹滑翔遊戲畫布");
   canvas.style.touchAction = "none";
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
   let selectedMode = "standard";
+  const hasDailySeed = Number.isFinite(dailySeed) && dailySeed !== null;
+  function resolveRunSeed() {
+    return hasDailySeed
+      ? (dailySeed >>> 0)
+      : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+  }
 
   function readTierBest(mode) {
     const rec = loadState().records["sky-glide"];
@@ -154,7 +161,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   pauseOverlay.setAttribute("data-ui-control", "1");
   pauseOverlay.innerHTML = `
     <div class="bd-result-card">
-      <h2>已暫停</h2>
+      <h2>${hasDailySeed ? "已暫停・每日同盤" : "已暫停"}</h2>
       <p style="color:var(--muted,#94a3b8);margin:0 0 14px;font-size:14px;">隨時準備好再繼續滑翔</p>
       <div class="bd-result-actions">
         <button class="primary-btn" data-ui-control="1" id="sgResumeBtn">繼續遊戲</button>
@@ -205,7 +212,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   const playAgainBtn = overlay.querySelector("#sgPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#sgReturnHubBtn");
 
-  const engine = new SkyGlideEngine({ seed: Date.now() >>> 0, mode: selectedMode });
+  const engine = new SkyGlideEngine({ seed: resolveRunSeed(), mode: selectedMode });
   const feel = new FeelKit();
 
   // Preallocated zero-GC visual buffers
@@ -301,7 +308,6 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   function persistScore() {
     if (savedRun || engine.score <= 0) return;
     savedRun = true;
-    const prevBest = bestScore;
     const res = recordGameResult("sky-glide", {
       score: engine.score,
       combo: engine.maxPerfectStreak,
@@ -315,9 +321,6 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       bestScore = res.record.bestScore;
     }
     onScoreSaved?.(res);
-    if (engine.score > prevBest && prevBest > 0) {
-      audio?.playNewBestFanfare?.();
-    }
   }
 
   function showGameOver() {
@@ -326,7 +329,8 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     const isNewBest = engine.score > prevBest && engine.score > 0;
     const modeLabel = SKY_GLIDE_MODES[engine.mode]?.label || "標準";
     resultRankEl.textContent = engine.getRank();
-    resultTitleEl.textContent = isNewBest ? "刷新最佳紀錄！" : `滑翔結算（${modeLabel}）`;
+    const dailyTag = hasDailySeed ? "・每日同盤" : "";
+    resultTitleEl.textContent = (isNewBest ? "刷新最佳紀錄！" : `滑翔結算（${modeLabel}）`) + dailyTag;
     resultSubEl.textContent =
       engine.maxPerfectStreak >= 3
         ? `最高中心精準連貫 ×${engine.maxPerfectStreak}`
@@ -335,6 +339,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     finalBestEl.textContent = Math.max(bestScore, engine.score).toLocaleString();
     finalGatesEl.textContent = `${engine.gatesPassed}`;
     overlay.classList.remove("hidden");
+    playAgainBtn?.focus?.({ preventScroll: true });
   }
 
   function pauseGame() {
@@ -342,6 +347,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     if (engine.setPaused(true)) {
       activePointerId = null;
       pauseOverlay.classList.remove("hidden");
+      resumeBtn?.focus?.({ preventScroll: true });
     }
   }
 
@@ -354,6 +360,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function startNewRun() {
+    persistScore();
     overlay.classList.add("hidden");
     pauseOverlay.classList.add("hidden");
     savedRun = false;
@@ -363,7 +370,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     trailTimer = 0;
     popTimer = 0;
     feel.reset();
-    engine.reset((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    engine.reset(resolveRunSeed());
     lastFrameMs = 0;
     syncHud(true);
   }
@@ -381,7 +388,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     trailTimer = 0;
     popTimer = 0;
     feel.reset();
-    engine.setMode(selectedMode, (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    engine.setMode(selectedMode, resolveRunSeed());
     bestScore = readTierBest(selectedMode);
     lastFrameMs = 0;
     syncModeButtons();
@@ -407,17 +414,17 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
 
       if (type === EVT_FLAP) {
         audio?.playUiClick?.(500);
-        feel.spawnBurst(ex - 10, ey + 4, pal.craftWing, comfort ? 3 : 5);
+        feel.spawnBurst(ex - 10, ey + 4, comfort ? 3 : 5, pal.craftWing, 90, 260, 3.5, comfort);
       } else if (type === EVT_PASS) {
         const midi = PENTATONIC[(val - 1) % PENTATONIC.length];
         audio?.playLead?.(0, midi, 0.14, 0.16);
-        feel.spawnRing(ex, ey, pal.craftBody, comfort ? 24 : 34);
+        feel.spawnRing(ex, ey, 6, comfort ? 24 : 34, pal.craftBody, 0.34, 3.5, comfort);
       } else if (type === EVT_PERFECT) {
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, (val - 1) % PENTATONIC.length)];
         audio?.playLead?.(0, midi + 12, 0.18, 0.18);
         audio?.playChord?.(0, CHORD_PERFECT, 0.18, 0.11);
-        feel.spawnBurst(ex, ey, pal.perfectColor, comfort ? 6 : 12);
-        feel.spawnRing(ex, ey, pal.perfectColor, comfort ? 34 : 52);
+        feel.spawnBurst(ex, ey, comfort ? 6 : 12, pal.perfectColor, 100, 300, 4, comfort);
+        feel.spawnRing(ex, ey, 8, comfort ? 34 : 52, pal.perfectColor, 0.38, 4, comfort);
         feel.vibrate?.(12, comfort);
         popText = val >= 2 ? `PERFECT ×${val}` : "PERFECT +2";
         popX = ex + 18;
@@ -426,7 +433,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       } else if (type === EVT_CRASH) {
         audio?.playHitFeedback?.("MISS");
         audio?.playChord?.(0, CHORD_OVER, 0.28, 0.16, true);
-        feel.spawnBurst(ex, ey, pal.pipeCap, comfort ? 10 : 18);
+        feel.spawnBurst(ex, ey, comfort ? 10 : 18, pal.pipeCap, 110, 340, 4.5, comfort);
         feel.addShake(0.58, comfort);
         feel.triggerHitStop(0.05, comfort);
         feel.vibrate?.(35, comfort);
@@ -653,7 +660,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     // Floating PERFECT cue
     if (popTimer > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.min(1, popTimer * 2);
+      ctx.globalAlpha = Math.min(comfort ? 0.8 : 1, popTimer * 2);
       ctx.fillStyle = pal.perfectColor;
       ctx.font = "700 14px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "left";
@@ -663,7 +670,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
 
     // Zero-text visual ready pulse (3-second onboarding)
     if (engine.status === STATUS_READY) {
-      const pulse = 0.55 + 0.45 * Math.sin(engine.elapsed * 5.2);
+      const pulse = comfort ? 0.72 : (0.55 + 0.45 * Math.sin(engine.elapsed * 5.2));
       ctx.save();
       ctx.globalAlpha = pulse;
       ctx.strokeStyle = pal.readyHint;
@@ -679,7 +686,7 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       ctx.fillStyle = pal.readyHint;
       ctx.font = "700 15px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("輕點螢幕 ／ 空白鍵起飛", WORLD_W * 0.5, GROUND_Y + 52);
+      ctx.fillText(hasDailySeed ? "輕點螢幕 ／ 空白鍵起飛・每日同盤" : "輕點螢幕 ／ 空白鍵起飛", WORLD_W * 0.5, GROUND_Y + 52);
       ctx.restore();
     }
 
@@ -751,8 +758,10 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const isInteractiveControl = tag === "BUTTON" || tag === "A" || Boolean(e.target?.closest?.("[data-ui-control='1']"));
 
     if (e.code === "Escape" || e.code === "KeyP") {
       if (e.repeat) return;
@@ -766,9 +775,22 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       return;
     }
 
-    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
-      if (e.target?.closest?.("[data-ui-control='1']") || tag === "BUTTON") return;
+    if (e.code === "KeyR" && (engine.status === STATUS_OVER || engine.status === STATUS_PAUSED)) {
       if (e.repeat) return;
+      e.preventDefault();
+      startNewRun();
+      return;
+    }
+
+    if (engine.status === STATUS_OVER && (e.code === "Space" || e.code === "Enter")) {
+      if (isInteractiveControl || e.repeat) return;
+      e.preventDefault();
+      startNewRun();
+      return;
+    }
+
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+      if (isInteractiveControl || e.repeat) return;
       e.preventDefault();
       triggerFlap();
     }
@@ -784,14 +806,14 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     pauseGame();
   }
 
-  function onBackClick() {
-    backBtn.blur();
+  function onBackClick(e) {
+    if (e?.detail > 0) backBtn.blur();
     persistScore();
     onExit?.();
   }
 
-  function onRestartClick() {
-    restartBtn.blur();
+  function onRestartClick(e) {
+    if (e?.detail > 0) restartBtn.blur();
     startNewRun();
   }
 
@@ -799,27 +821,27 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
     const btn = e.target?.closest?.(".pb-mode-btn");
     if (!btn) return;
     e.stopPropagation();
-    btn.blur();
+    if (e?.detail > 0) btn.blur();
     switchMode(btn.dataset.mode);
   }
 
-  function onResumeClick() {
-    resumeBtn.blur();
+  function onResumeClick(e) {
+    if (e?.detail > 0) resumeBtn.blur();
     resumeGame();
   }
 
-  function onPauseRestartClick() {
-    pauseRestartBtn.blur();
+  function onPauseRestartClick(e) {
+    if (e?.detail > 0) pauseRestartBtn.blur();
     startNewRun();
   }
 
-  function onPlayAgainClick() {
-    playAgainBtn.blur();
+  function onPlayAgainClick(e) {
+    if (e?.detail > 0) playAgainBtn.blur();
     startNewRun();
   }
 
-  function onReturnHubClick() {
-    returnHubBtn.blur();
+  function onReturnHubClick(e) {
+    if (e?.detail > 0) returnHubBtn.blur();
     persistScore();
     onExit?.();
   }
@@ -866,7 +888,10 @@ export function mountSkyGlide(container, { audio, getSettings, onExit, onScoreSa
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
       cachedBgGrad = null;
+      cachedBgComfort = null;
+      cachedBgH = -1;
       cachedGroundGrad = null;
+      cachedGroundComfort = null;
       feel.reset();
       container.innerHTML = "";
     },
