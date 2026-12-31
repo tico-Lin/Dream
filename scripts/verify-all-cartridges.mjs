@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.94.0 / Phase D — NEON WHACK dailySeed, Per-Tier DRM2- trackId, Layout-Thrash & Listener-Leak Fixes)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.95.0 / Phase D — PRISM MATCH dailySeed, Audio Clock, Canonical FeelKit, Zero-GC & A11y)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2474,6 +2474,72 @@ test("28. NEON WHACK dailySeed, per-tier DRM2- trackId/rank, FeelKit/A11y & list
   assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeBarClick)'), "neon-whack destroy() must detach modeBar");
   assert.ok(destroyBody.includes('ovPrimary.removeEventListener("click", onOvPrimaryClick)'), "neon-whack destroy() must detach ovPrimary");
   assert.ok(destroyBody.includes('ovExit.removeEventListener("click", onOvExitClick)'), "neon-whack destroy() must detach ovExit");
+});
+
+
+// 29. PRISM MATCH dailySeed determinism, audioNow clock, canonical 8-arg FeelKit, zero-GC render, A11y & teardown (v2.95.0)
+const prismMatchV295Mod = await import("../src/games/prism-match/engine.js");
+test("29. PRISM MATCH dailySeed, audioNow clock, canonical FeelKit, zero-GC render & A11y contract", () => {
+  const { PrismMatchEngine } = prismMatchV295Mod;
+
+  // 1) dailySeed determinism + distinct-seed divergence
+  const a = new PrismMatchEngine({ seed: 0x20270101 });
+  const b = new PrismMatchEngine({ seed: 0x20270101 });
+  const c = new PrismMatchEngine({ seed: 0x98765432 });
+  assert.deepEqual(Array.from(a.board), Array.from(b.board), "prism-match same dailySeed must generate identical initial board");
+  assert.equal(a.hintA, b.hintA, "prism-match same dailySeed must generate identical initial hintA");
+  assert.equal(a.hintB, b.hintB, "prism-match same dailySeed must generate identical initial hintB");
+  assert.ok(Array.from(a.board).some((v, i) => v !== c.board[i]), "prism-match distinct seeds must diverge");
+
+  // 2) DRM2- roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("prism-match", { score: 2680, combo: 4, rank: "A" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["prism-match"].bestScore, 2680);
+
+  // 3) Static contract on prism-match/index.js
+  const uiSrc = fs.readFileSync("src/games/prism-match/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed = null") && uiSrc.includes("resolveRunSeed()"), "prism-match/index.js must wire dailySeed via resolveRunSeed()");
+  assert.ok(uiSrc.includes("每日同盤"), "prism-match/index.js must surface 每日同盤 cues when dailySeed is active");
+  assert.ok(uiSrc.includes("const audioNow = audio?.currentTime || 0"), "prism-match/index.js must read audio?.currentTime || 0");
+  assert.ok(!/audio\?\.(?:playLead|playChord)\?\.\(\s*0\s*,/.test(uiSrc), "prism-match/index.js must not pass hardcoded t=0 to playLead/playChord");
+  assert.ok(uiSrc.includes("feel.spawnBurst(cx, cy, comfort ? 3 : 6, color, 90, 260, 4, comfort)"), "prism-match/index.js must use canonical 8-arg feel.spawnBurst");
+  assert.ok(uiSrc.includes("feel.spawnRing(") && uiSrc.includes("0.34,\n            4,\n            comfort"), "prism-match/index.js must use canonical 8-arg feel.spawnRing with comfort");
+  assert.ok(!uiSrc.includes("const shake = {"), "prism-match/index.js must not allocate shake object per frame");
+  assert.ok(!uiSrc.includes("[engine.hintA, engine.hintB]"), "prism-match/index.js must not allocate hint array literal per frame");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "prism-match/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "prism-match/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "prism-match/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes("focus?.({ preventScroll: true })"), "prism-match/index.js must focus modal primary action with preventScroll");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "prism-match/index.js must have zero timer leaks");
+
+  // 4) startNewRun() persists pending score before resetting savedRun
+  const snrIdx = uiSrc.indexOf("function startNewRun()");
+  const hevIdx = uiSrc.indexOf("function handleEngineEvents()");
+  assert.ok(snrIdx > 0 && hevIdx > snrIdx);
+  const snrBody = uiSrc.slice(snrIdx, hevIdx);
+  const pIdx = snrBody.indexOf("persistScore()");
+  const sIdx = snrBody.indexOf("savedRun = false");
+  assert.ok(pIdx >= 0 && sIdx > pIdx, "startNewRun() must call persistScore() before resetting savedRun");
+
+  // 5) onKeyDown modifier, interactive-control, KeyR & repeat guards
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onBackClick(");
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "prism-match onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("isInteractiveControl"), "prism-match onKeyDown must guard interactive controls");
+  assert.ok(kdBody.includes('e.code === "KeyR"'), "prism-match onKeyDown must support KeyR quick restart");
+  assert.ok(kdBody.includes("e.repeat"), "prism-match onKeyDown must block key repeat");
+
+  // 6) destroy() persists pending score, resets FeelKit & clears cachedBgGrad
+  const destroyStart = uiSrc.indexOf("destroy() {");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes("persistScore()"), "prism-match destroy() must persist pending score");
+  assert.ok(destroyBody.includes("cachedBgGrad = null"), "prism-match destroy() must clear cachedBgGrad");
+  assert.ok(destroyBody.includes("feel.reset()"), "prism-match destroy() must reset FeelKit");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
