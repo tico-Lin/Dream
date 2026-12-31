@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.87.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.88.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.88.0**：主軸 D 王牌深化《星刃斬光 NEON SLICE》全館第 4 款 `dailySeed` 接線 × 分檔 `DRM2-` 存檔與防膨脹評價 — 修復 `neon-slice` 寫死種子導致一般局波次千篇一律及 `mode` 欄位遭 `storage.js` 靜默丟棄之問題，改接 `dailySeed`／隨機雙軌種子與分檔 `trackId`（`easy`/`standard`/`challenge`）最佳分，導入 `rawScore` 防膨脹評價、中途重開／切檔／`destroy()` 自動存分與 `handleKeyDown` 焦點守衛，新增 Test 22（22/22 PASS）。
 - **v2.87.0**：主軸 D 王牌深化《霓虹 2048 GRID 2048》三檔客觀難度 × 全館第 3 款 `dailySeed` 確定性接線 — 於 `grid-2048` 導入「輕鬆（100% 2 塊／1024 里程碑）／標準（90/10 經典基準）／挑戰（75/25 高壓／1.3×）」三檔分級與防膨脹 `rawScore` 評價（零 GC 複用與共用 `.pb-mode-bar`）、對接 `dailySeed` 實現確定性開局與 `DRM2-` 分檔 `trackId` 存檔，同步補齊單次觸發 `persistScore()`（防中途離場丟分與重複號角）、護眼慶祝環、`aria-label` 與 `onKeyDown` 完整守衛，新增 Test 21（21/21 PASS）。
 - **v2.86.0**：主軸 D 王牌深化《霓虹貪吃蛇 NEON SNAKE》三檔客觀節奏 × 全館第 2 款 `dailySeed` 確定性接線 — 於 `neon-snake` 導入「輕鬆／標準／挑戰」三檔邏輯斯 S 曲線速度與倍率分級（`standard` 100% 保留原基準，零 GC TypedArray 複用與共用 `.pb-mode-bar`）、對接 `app.js` `dailySeed` 實現確定性食物生成與 `DRM2-` 分檔 `trackId` 存檔，同步補齊單次觸發 `persistScore()`（修復中途離場/重開丟分與重複號角）、`<canvas>`/`overlay` 無障礙標籤與 `onKeyDown` 完整互動控制項守衛，新增 Test 20（20/20 PASS）。
 - **v2.85.0**：主軸 D 王牌深化《霓虹落塊 NEON TRIS》三檔客觀難度 × 全館首發 `dailySeed` 確定性接線 — 於 `neon-tris` 導入「輕鬆／標準／挑戰」三檔重力、鎖定延遲與倍率分級（零 GC TypedArray 複用與共用 `.pb-mode-bar`）、成為全館首款對接 `app.js` `dailySeed` 的確定性雙 7-Bag 卡帶，同步修復 `DRM2-` `D` 評級降級失真、分檔 `trackId` 存檔、`onKeyDown` 組合鍵與按鈕焦點防護、`FeelKit` 標準參數序與 `render()` 零每幀陣列/閉包配置，新增 Test 19（19/19 PASS）。
