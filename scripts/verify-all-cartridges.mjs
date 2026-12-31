@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.77.0 / Phase D Wave 5)
+ * Dream 2.0 — Unified Whole-Hub 42-Cartridge Contract Verifier (v2.78.0 / Phase D Wave 6)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -32,6 +32,19 @@ import {
   makeMulberry32 as makePsRng,
   normalizeDifficulty as normalizePsDifficulty,
 } from "../src/games/prism-sweep/engine.js";
+import {
+  GAP_MIN as SG_GAP_MIN,
+  GAP_START as SG_GAP_START,
+  PERFECT_HALF_H as SG_PERFECT_HALF_H,
+  PLAY_TOP as SG_PLAY_TOP,
+  SKY_GLIDE_MODES,
+  SKY_GLIDE_MODE_ORDER,
+  SPEED_MAX as SG_SPEED_MAX,
+  SPEED_START as SG_SPEED_START,
+  STATUS_PLAYING as SG_STATUS_PLAYING,
+  SkyGlideEngine,
+  normalizeSkyGlideMode,
+} from "../src/games/sky-glide/engine.js";
 import { recordGameResult } from "../src/core/storage.js";
 import {
   computeCartridgeStars,
@@ -737,6 +750,82 @@ test("11. Phase D Wave 4: PRISM SWEEP 3-tier difficulty, zero-GC switch & DRM2- 
   assert.ok(psSrc.includes("trackId: selectedMode"), "prism-sweep/index.js must persist per-tier trackId");
   assert.ok(psSrc.includes("viewW <= 480 ? 166 : 148"), "prism-sweep/index.js must reserve desktop safe-top >= 148px");
   assert.ok(!/\bsetInterval\s*\(/.test(psSrc), "prism-sweep/index.js must not use setInterval");
+});
+
+// ─── Test 12: Phase D Wave 6 — SKY GLIDE 3-Tier Objective Difficulty, Zero-GC Switch & DRM2- Compatibility ───
+test("12. Phase D Wave 6: SKY GLIDE 3-tier difficulty, zero-GC switch, DRM2- roundtrip & teardown hygiene", () => {
+  assert.deepEqual([...SKY_GLIDE_MODE_ORDER], ["easy", "standard", "challenge"]);
+  assert.deepEqual(Object.keys(SKY_GLIDE_MODES), ["easy", "standard", "challenge"]);
+  assert.equal(SKY_GLIDE_MODES.easy.label, "輕鬆");
+  assert.equal(SKY_GLIDE_MODES.standard.label, "標準");
+  assert.equal(SKY_GLIDE_MODES.challenge.label, "挑戰");
+
+  // Prototype-pollution & invalid mode fallback defense
+  assert.equal(normalizeSkyGlideMode("easy"), "easy");
+  assert.equal(normalizeSkyGlideMode("standard"), "standard");
+  assert.equal(normalizeSkyGlideMode("challenge"), "challenge");
+  assert.equal(normalizeSkyGlideMode(null), "standard");
+  assert.equal(normalizeSkyGlideMode("__proto__"), "standard");
+
+  // Standard preserves exact baseline; monotonic difficulty curves & portrait safe-top >= 166
+  assert.ok(SG_PLAY_TOP >= 166, "SKY GLIDE PLAY_TOP must remain >= 166");
+  const { easy, standard, challenge } = SKY_GLIDE_MODES;
+  assert.equal(standard.gapStart, SG_GAP_START);
+  assert.equal(standard.gapMin, SG_GAP_MIN);
+  assert.equal(standard.speedStart, SG_SPEED_START);
+  assert.equal(standard.speedMax, SG_SPEED_MAX);
+  assert.equal(standard.perfectHalfH, SG_PERFECT_HALF_H);
+  assert.ok(easy.gapStart > standard.gapStart && standard.gapStart > challenge.gapStart);
+  assert.ok(easy.gapMin > standard.gapMin && standard.gapMin > challenge.gapMin);
+  assert.ok(easy.speedStart < standard.speedStart && standard.speedStart < challenge.speedStart);
+  assert.ok(easy.speedMax < standard.speedMax && standard.speedMax < challenge.speedMax);
+  assert.ok(easy.spacingStart > standard.spacingStart && standard.spacingStart > challenge.spacingStart);
+  assert.ok(easy.perfectHalfH > standard.perfectHalfH && standard.perfectHalfH > challenge.perfectHalfH);
+
+  // Zero-GC TypedArray buffer reuse across mode switches + deterministic simulation
+  const eng = new SkyGlideEngine({ seed: 2026078, mode: "standard" });
+  const pipeActiveRef = eng.pipeActive;
+  const pipeXRef = eng.pipeX;
+  const pipeGapYRef = eng.pipeGapY;
+  const pipeGapHRef = eng.pipeGapH;
+  for (const mode of ["easy", "challenge", "standard"]) {
+    eng.setMode(mode, 2026078);
+    assert.equal(eng.mode, mode);
+    assert.equal(eng.pipeActive, pipeActiveRef, "setMode must reuse pipeActive TypedArray (zero GC)");
+    assert.equal(eng.pipeX, pipeXRef, "setMode must reuse pipeX TypedArray (zero GC)");
+    assert.equal(eng.pipeGapY, pipeGapYRef, "setMode must reuse pipeGapY TypedArray (zero GC)");
+    assert.equal(eng.pipeGapH, pipeGapHRef, "setMode must reuse pipeGapH TypedArray (zero GC)");
+    assert.equal(eng.getCurrentSpeed(), SKY_GLIDE_MODES[mode].speedStart);
+    assert.equal(eng.getCurrentGapH(), SKY_GLIDE_MODES[mode].gapStart);
+    assert.equal(eng.getPerfectHalfH(), SKY_GLIDE_MODES[mode].perfectHalfH);
+    assert.equal(eng.flap(), true);
+    assert.equal(eng.status, SG_STATUS_PLAYING);
+    eng.step(0.016);
+    assert.ok(eng.scrollDist > 0);
+  }
+
+  // Per-tier DRM2- save code roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("sky-glide", { score: 24, combo: 3, rank: "B", trackId: "easy" });
+  recordGameResult("sky-glide", { score: 48, combo: 6, rank: "A", trackId: "challenge" });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["sky-glide"].tracks.easy.bestScore, 24);
+  assert.equal(rt.state.records["sky-glide"].tracks.challenge.bestScore, 48);
+  assert.equal(rt.state.records["sky-glide"].bestScore, 48);
+
+  // Static A11y, zero-GC & teardown audit on sky-glide/index.js
+  const sgSrc = fs.readFileSync("src/games/sky-glide/index.js", "utf8");
+  assert.ok(sgSrc.includes("pb-mode-bar"), "sky-glide/index.js must reuse .pb-mode-bar");
+  assert.ok(sgSrc.includes('aria-pressed="'), "sky-glide/index.js missing aria-pressed on difficulty buttons");
+  assert.ok(sgSrc.includes("trackId: engine.mode"), "sky-glide/index.js must persist per-tier trackId");
+  assert.ok(!/\bconst\s+shake\s*=\s*\{/.test(sgSrc), "sky-glide/index.js must not allocate shake object per frame");
+  assert.ok(!/\bsetInterval\s*\(/.test(sgSrc), "sky-glide/index.js must not use setInterval");
+  const destroyIdx = sgSrc.indexOf("destroy()");
+  assert.ok(destroyIdx > 0, "sky-glide/index.js missing destroy()");
+  const destroyBody = sgSrc.slice(destroyIdx);
+  assert.ok(destroyBody.includes("persistScore()"), "sky-glide destroy() must persistScore()");
+  assert.ok(destroyBody.includes('modeBar.removeEventListener("click", onModeClick)'), "sky-glide destroy() must detach modeBar listener");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
