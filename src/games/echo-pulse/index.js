@@ -1,13 +1,14 @@
 /**
- * Dream 2.0 — ECHO PULSE Cartridge (All-Ages Musical Memory Matrix)
+ * Dream 2.0 — ECHO PULSE Cartridge (Musical Memory Matrix)
  * Zero external dependencies, 2x2 giant thumb-friendly pads,
  * quadruple-coded (color + geometric glyph + numeral + pentatonic pitch),
- * smooth continuous glow with true comfortMode softening, non-text state frame,
- * 3-stage dynamic groove backing + new-best fanfare, zero-GC rendering, and clean teardown.
+ * deterministic dailySeed support, smooth continuous glow with true comfortMode softening,
+ * non-text state frame with groove bassPump breathing, 3-stage dynamic groove backing +
+ * new-best fanfare, zero-GC rendering, and idempotent teardown.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, loadState } from "../../core/storage.js";
+import { recordGameResult } from "../../core/storage.js";
 import {
   PAD_COUNT,
   MAX_LIVES,
@@ -35,12 +36,13 @@ const CHORD_OVER = [60, 64, 67];
 const LIVES_TEXT = Object.freeze(["♡♡♡", "♥♡♡", "♥♥♡", "♥♥♥"]);
 const MAX_VISIBLE_DOTS = 16;
 
-export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "game-stage echo-pulse-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  canvas.setAttribute("aria-label", "光音記憶陣遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -63,9 +65,17 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "epResultTitle");
   container.appendChild(overlay);
 
-  const engine = new EchoPulseEngine(makeMulberry32((Date.now() ^ 0x51a7f3) >>> 0));
+  // Deterministic dailySeed support (safe for dailySeed === 0; never falls back to Date.now())
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+  const activeDailySeed = hasDailySeed ? (((dailySeed ^ 0x517cc1b7) >>> 0) || 1) : 0;
+  function makeRunRng() {
+    return makeMulberry32(hasDailySeed ? activeDailySeed : (((Date.now() ^ 0x51a7f3) >>> 0) || 1));
+  }
+
+  const engine = new EchoPulseEngine(makeRunRng());
   const feel = new FeelKit(120, 16);
 
   const scoreEl = hud.querySelector("#epScore");
@@ -78,11 +88,16 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   let lastFrameMs = 0;
   let destroyed = false;
   let resultShown = false;
+  let savedRun = false;
+  let activePointerId = null;
 
-  // HUD dirty-check cache (eliminates redundant DOM writes & string allocs)
+  // HUD & status prompt dirty-check caches (eliminates redundant DOM writes & per-frame string allocs)
   let lastHudScore = -1;
   let lastHudRound = -1;
   let lastHudLives = -1;
+  let lastPromptInputIdx = -1;
+  let lastPromptSeqLen = -1;
+  let cachedInputPrompt = "";
 
   // Cached layout (updated only on resize)
   let viewW = 360;
@@ -143,7 +158,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     }
     if (engine.round !== lastHudRound) {
       lastHudRound = engine.round;
-      roundEl.textContent = `第 ${engine.round} 輪`;
+      roundEl.textContent = hasDailySeed ? `每日同譜 · 第 ${engine.round} 輪` : `第 ${engine.round} 輪`;
     }
     const lv = Math.max(0, Math.min(MAX_LIVES, engine.lives));
     if (lv !== lastHudLives) {
@@ -152,32 +167,45 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function persistProgress() {
+    if (savedRun || engine.score <= 0) return;
+    savedRun = true;
+    const summary = engine.getSummary();
+    const saved = recordGameResult("echo-pulse", summary);
+    if (onScoreSaved) onScoreSaved(saved);
+  }
+
   function startNewRun() {
+    persistProgress();
     audio.unlock();
-    engine.reset(makeMulberry32((Date.now() ^ 0x9e3779b9) >>> 0));
+    engine.reset(makeRunRng());
     feel.reset();
     resultShown = false;
+    savedRun = false;
+    activePointerId = null;
     floatTimer = 0;
     overlay.classList.add("hidden");
     lastHudScore = -1;
     lastHudRound = -1;
     lastHudLives = -1;
+    lastPromptInputIdx = -1;
+    lastPromptSeqLen = -1;
     updateHud();
   }
 
-  function showResults(summary, isNewBest) {
+  function showResults(summary, isNewBest, bestScore) {
     overlay.classList.remove("hidden");
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
-        <h2 class="bd-title">光音記憶陣</h2>
+        <h2 class="bd-title" id="epResultTitle">光音記憶陣${hasDailySeed ? " · 每日同譜" : ""}</h2>
         <div class="bd-big-score">${summary.score.toLocaleString()}</div>
         <div class="bd-stats-grid">
           <div><span>通過輪數</span><strong>${summary.roundsCleared} 輪</strong></div>
           <div><span>最高連擊</span><strong>${summary.combo}</strong></div>
           <div><span>準確率</span><strong>${summary.accuracy}%</strong></div>
-          <div><span>最高紀錄</span><strong>${(loadState().records["echo-pulse"]?.bestScore || summary.score).toLocaleString()}</strong></div>
+          <div><span>最高紀錄</span><strong>${Math.max(summary.score, bestScore || 0).toLocaleString()}</strong></div>
         </div>
         <div class="bd-actions">
           <button class="primary-cta" data-ui-control="1" id="epPlayAgain">再玩一局</button>
@@ -280,8 +308,15 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
 
     if ((evt & EVT_GAME_OVER) && !resultShown) {
       resultShown = true;
+      savedRun = true;
       const summary = engine.getSummary();
       const saved = recordGameResult("echo-pulse", summary);
+      if (saved.isNewBest) {
+        const cx = boardX + boardSize * 0.5;
+        const cy = boardY + boardSize * 0.5;
+        feel.spawnBurst(cx, cy, comfort ? 8 : 16, "#fbbf24", 80, 240, 4);
+        feel.spawnRing(cx, cy, boardSize * 0.22, boardSize * 0.68, "#fbbf24", 0.42, 3.5, comfort);
+      }
       if (audio.ctx) {
         if (saved.isNewBest) {
           audio.playNewBestFanfare();
@@ -290,7 +325,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
         }
       }
       if (onScoreSaved) onScoreSaved(saved);
-      showResults(summary, saved.isNewBest);
+      showResults(summary, saved.isNewBest, saved.record?.bestScore || summary.score);
     }
 
     updateHud();
@@ -314,6 +349,8 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
     if (engine.state === STATE_GAME_OVER) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    activePointerId = e.pointerId;
     if (e.cancelable) e.preventDefault();
     audio.unlock();
     canvasRect = canvas.getBoundingClientRect();
@@ -323,13 +360,18 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
+  function onPointerRelease(e) {
+    if (activePointerId === e.pointerId) {
+      activePointerId = null;
+    }
+  }
+
   function onKeyDown(e) {
     if (engine.state === STATE_GAME_OVER || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || e.target?.isContentEditable) return;
     if (e.repeat) return;
 
-    audio.unlock();
     let idx = -1;
     if (e.key === "1" || e.code === "KeyQ") idx = 0;
     else if (e.key === "2" || e.code === "KeyW") idx = 1;
@@ -339,23 +381,30 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       startNewRun();
       return;
     }
-    if (idx >= 0) handleEvents(engine.pressTile(idx));
+    if (idx >= 0) {
+      audio.unlock();
+      handleEvents(engine.pressTile(idx));
+    }
   }
 
-  canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
-  window.addEventListener("keydown", onKeyDown);
-
-  backBtn.addEventListener("click", (e) => {
+  function onBackClick(e) {
     if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
-  });
+  }
 
-  restartBtn.addEventListener("click", (e) => {
+  function onRestartClick(e) {
     if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     startNewRun();
-  });
+  }
+
+  canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  canvas.addEventListener("pointerup", onPointerRelease);
+  canvas.addEventListener("pointercancel", onPointerRelease);
+  window.addEventListener("keydown", onKeyDown);
+  backBtn.addEventListener("click", onBackClick);
+  restartBtn.addEventListener("click", onRestartClick);
 
   function drawGlyph(shape, cx, cy, r, useDarkInk) {
     ctx.save();
@@ -389,8 +438,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   let bgGradH = 0;
   let bgGradComfort = -1;
 
-  function render() {
-    const comfort = Boolean(getSettings().comfortMode);
+  function render(comfort) {
     const cFlag = comfort ? 1 : 0;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -415,8 +463,13 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       ctx.fillStyle = "#94a3b8";
       ctx.fillText("看光點示範，記住順序…", viewW * 0.5, statusY);
     } else if (engine.state === STATE_INPUT) {
+      if (engine.inputIdx !== lastPromptInputIdx || engine.seqLen !== lastPromptSeqLen) {
+        lastPromptInputIdx = engine.inputIdx;
+        lastPromptSeqLen = engine.seqLen;
+        cachedInputPrompt = `輪到你點擊！（${engine.inputIdx} / ${engine.seqLen}）`;
+      }
       ctx.fillStyle = "#38bdf8";
-      ctx.fillText(`輪到你點擊！（${engine.inputIdx} / ${engine.seqLen}）`, viewW * 0.5, statusY);
+      ctx.fillText(cachedInputPrompt, viewW * 0.5, statusY);
     } else if (engine.state === STATE_ROUND_CLEAR) {
       ctx.fillStyle = "#4ade80";
       ctx.fillText("太棒了！準備加長一拍…", viewW * 0.5, statusY);
@@ -452,6 +505,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     // Non-text 2x2 board state perimeter frame (1-second visual cue: WATCH vs YOUR TURN)
     ctx.save();
     const framePad = 9;
+    const pumpBoost = comfort ? 0 : (feel.bassPump || 0) * 1.6;
     ctx.beginPath();
     ctx.roundRect(
       boardX - framePad,
@@ -462,16 +516,16 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     );
     if (engine.state === STATE_INPUT) {
       ctx.strokeStyle = comfort ? "rgba(56, 189, 248, 0.55)" : "rgba(56, 189, 248, 0.85)";
-      ctx.lineWidth = comfort ? 2.5 : 3;
+      ctx.lineWidth = (comfort ? 2.5 : 3) + pumpBoost;
     } else if (engine.state === STATE_ROUND_CLEAR) {
       ctx.strokeStyle = comfort ? "rgba(74, 222, 128, 0.55)" : "rgba(74, 222, 128, 0.85)";
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3 + pumpBoost;
     } else if (engine.state === STATE_MISTAKE) {
       ctx.strokeStyle = comfort ? "rgba(251, 191, 36, 0.55)" : "rgba(251, 191, 36, 0.85)";
       ctx.lineWidth = 3;
     } else {
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2 + pumpBoost * 0.5;
     }
     ctx.stroke();
     ctx.restore();
@@ -507,20 +561,18 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
       ctx.fill();
 
       if (litAlpha > 0.01) {
-        ctx.save();
         ctx.globalAlpha = litAlpha;
         ctx.fillStyle = pad.lit;
         ctx.fill();
-        ctx.restore();
+        ctx.globalAlpha = 1;
       }
 
       ctx.lineWidth = litAlpha > 0.15 || isHinted ? 4 : 2;
       ctx.strokeStyle = isHinted ? "#ffffff" : pad.rim;
       if (isDemo && litAlpha <= 0.05 && !isHinted) {
-        ctx.save();
         ctx.globalAlpha = 0.55;
         ctx.stroke();
-        ctx.restore();
+        ctx.globalAlpha = 1;
       } else {
         ctx.stroke();
       }
@@ -561,7 +613,7 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
     const evt = engine.step(dt, comfort);
     handleEvents(evt);
     feel.step(dt, comfort);
-    render();
+    render(comfort);
 
     rafId = requestAnimationFrame(frame);
   }
@@ -572,11 +624,19 @@ export function mountEchoPulse(container, { audio, getSettings, onExit, onScoreS
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
+    persistProgress();
     destroyed = true;
+    activePointerId = null;
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
     canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("pointerup", onPointerRelease);
+    canvas.removeEventListener("pointercancel", onPointerRelease);
     window.removeEventListener("keydown", onKeyDown);
+    backBtn.removeEventListener("click", onBackClick);
+    restartBtn.removeEventListener("click", onRestartClick);
+    feel.reset();
     container.innerHTML = "";
   };
 }
