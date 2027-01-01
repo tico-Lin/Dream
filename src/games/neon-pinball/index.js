@@ -5,7 +5,7 @@
  * comfortMode low-glare palette + dual visual coding (bumper value labels, solid walls vs dashed drain, lit target stars),
  * >= 45ms throttled pentatonic bumper audio + 4-voice cap protection,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur idempotent pause,
- * focus never auto-resumes, 180ms resume guard).
+ * never auto-resumes on window regain, 180ms resume guard).
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -54,6 +54,7 @@ const MULT_LABELS = ["", "×1", "×2", "×3", "×4", "×5"];
 const RESUME_GUARD_MS = 180;
 const BUMPER_AUDIO_MS = 45;
 const WALL_AUDIO_MS = 55;
+const DRAIN_DASH = Object.freeze([6, 6]);
 
 const VIVID_THEME = {
   bgTop: "#060a17",
@@ -97,13 +98,17 @@ const COMFORT_THEME = {
   textSub: "rgba(203, 213, 225, 0.72)",
 };
 
-function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
-export function mountNeonPinball(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonPinball(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const activeDailySeed = hasDailySeed ? ((((Number(dailySeed) >>> 0) ^ 0x517cc1b7) >>> 0) || 1) : 0;
+
+  function resolveRunSeed(salt) {
+    if (hasDailySeed) return activeDailySeed;
+    return (((Date.now() & 0xfffffff) ^ salt) >>> 0) || 1;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -136,6 +141,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
         <span class="bd-label">最高</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
+      <button type="button" class="bd-btn-icon" data-action="pause" data-ui-control="1" aria-label="暫停遊戲">⏸</button>
     </div>
   `;
   container.appendChild(hud);
@@ -145,13 +151,15 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
   pauseOverlay.setAttribute("aria-label", "遊戲已暫停");
+  pauseOverlay.setAttribute("aria-labelledby", "npPauseTitle");
   pauseOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2>已暫停</h2>
-      <p class="bd-sub">點擊繼續恢復彈珠台</p>
+      <h2 id="npPauseTitle">已暫停</h2>
+      <p class="bd-sub">點擊繼續恢復彈珠台${hasDailySeed ? " · 每日同盤" : ""}</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
         <button type="button" class="bd-btn-ghost" data-action="restart" data-ui-control="1">重新開始</button>
+        <button type="button" class="bd-btn-ghost" data-action="exit" data-ui-control="1">返回大廳</button>
       </div>
     </div>
   `;
@@ -162,9 +170,10 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   overOverlay.setAttribute("role", "dialog");
   overOverlay.setAttribute("aria-modal", "true");
   overOverlay.setAttribute("aria-label", "本局結算");
+  overOverlay.setAttribute("aria-labelledby", "npOverTitle");
   overOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2 data-field="overTitle">三球結算</h2>
+      <h2 id="npOverTitle" data-field="overTitle">三球結算</h2>
       <p class="bd-sub" data-field="overStats">分數 0 · 最高連擊 0</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再戰一局</button>
@@ -187,7 +196,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   const saved = loadState().records?.["neon-pinball"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new NeonPinballEngine((Date.now() & 0xfffffff) ^ 0x62b4d9);
+  const engine = new NeonPinballEngine(resolveRunSeed(0x62b4d9));
 
   // Zero-GC multi-touch pointer tracker (up to 8 concurrent fingers)
   const MAX_PTRS = 8;
@@ -210,6 +219,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
 
@@ -219,7 +229,11 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   let pausedAtMs = 0;
   let resumeGuardUntilMs = 0;
   let lastBumperAudioMs = 0;
+  let lastSlingAudioMs = 0;
+  let lastFlipAudioMs = 0;
   let lastWallAudioMs = 0;
+  let resultSaved = false;
+  let lastIsNewBest = false;
 
   let lastMultText = "";
   let lastScoreText = "";
@@ -299,6 +313,8 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   }
 
   function persistScore() {
+    if (resultSaved || engine.score <= 0) return;
+    resultSaved = true;
     const prevBest = bestScore;
     if (engine.score > bestScore) bestScore = engine.score;
     const updated = recordGameResult("neon-pinball", {
@@ -307,15 +323,18 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
     });
+    lastIsNewBest = Boolean(updated?.isNewBest ?? engine.score > prevBest);
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated, engine.score > prevBest);
+      onScoreSaved(updated, lastIsNewBest);
     }
   }
 
   function showOverOverlay() {
-    overTitleEl.textContent = engine.score >= bestScore && engine.score > 0 ? "新紀錄！彈珠大師" : "三球結算";
-    overStatsEl.textContent = `分數 ${engine.score} · 最高連擊 ${engine.bestCombo} · 清檯 ${engine.banksCleared} 次`;
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
+    overTitleEl.textContent = lastIsNewBest ? "新紀錄！彈珠大師" : "三球結算";
+    overStatsEl.textContent = `分數 ${engine.score} · 最高連擊 ${engine.bestCombo} · 清檯 ${engine.banksCleared} 次${dailySuffix}`;
     overOverlay.classList.remove("hidden");
+    overOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function pauseGame() {
@@ -326,6 +345,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
     keyRight = false;
     clearAllPointers();
     pauseOverlay.classList.remove("hidden");
+    pauseOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function resumeGame() {
@@ -339,17 +359,23 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   }
 
   function restartGame() {
+    persistScore();
+    resultSaved = false;
+    lastIsNewBest = false;
+    keyLeft = false;
+    keyRight = false;
     pauseOverlay.classList.add("hidden");
     overOverlay.classList.add("hidden");
     clearAllPointers();
+    feel.reset();
     for (let i = 0; i < MAX_SPARKS; i++) spLife[i] = 0;
-    engine.reset((Date.now() & 0xfffffff) ^ 0x84d1f3);
+    engine.reset(resolveRunSeed(0x84d1f3));
     syncHud();
     lastTs = performance.now();
   }
 
   function clientToWorldX(clientX) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
     return (clientX - rect.left - offsetX) / scale;
   }
 
@@ -372,6 +398,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
     bgGradComfort = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bgGradComfort.addColorStop(0, COMFORT_THEME.bgTop);
     bgGradComfort.addColorStop(1, COMFORT_THEME.bgBottom);
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function handlePointerDown(e) {
@@ -382,6 +409,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
     audio?.unlock?.();
     engine.wakeStart();
 
+    canvasRect = canvas.getBoundingClientRect();
     const wx = clientToWorldX(e.clientX);
     const side = wx < TABLE_CX ? 1 : 2;
     for (let i = 0; i < MAX_PTRS; i++) {
@@ -413,25 +441,58 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (e.code === "Escape" || e.code === "KeyP") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
+      else if (engine.status === STATUS_OVER && e.code === "Escape") {
+        persistScore();
+        onExit?.();
+      }
+      return;
+    }
+    if ((engine.status === STATUS_PAUSED || engine.status === STATUS_OVER) && e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
+      restartGame();
+      return;
+    }
+    if (engine.status === STATUS_OVER && (e.code === "Space" || e.code === "Enter")) {
+      if (e.repeat || isButtonFocus) return;
+      e.preventDefault();
+      restartGame();
       return;
     }
     if (engine.status !== STATUS_PLAY) return;
 
     if (e.code === "ArrowLeft" || e.code === "KeyA" || e.code === "KeyZ") {
+      if (e.code === "ArrowLeft") e.preventDefault();
       keyLeft = true;
       audio?.unlock?.();
       engine.wakeStart();
       syncFlipperInputs();
     } else if (e.code === "ArrowRight" || e.code === "KeyD" || e.code === "KeyM" || e.code === "Slash") {
+      if (e.code === "ArrowRight") e.preventDefault();
       keyRight = true;
       audio?.unlock?.();
       engine.wakeStart();
       syncFlipperInputs();
     } else if (e.code === "Space") {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       audio?.unlock?.();
       engine.wakeStart();
@@ -462,7 +523,11 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
     btn.blur?.();
     const action = btn.getAttribute("data-action");
     if (action === "exit") {
+      persistScore();
       onExit?.();
+    } else if (action === "pause") {
+      if (engine.status === STATUS_PLAY) pauseGame();
+      else if (engine.status === STATUS_PAUSED) resumeGame();
     } else if (action === "resume") {
       resumeGame();
     } else if (action === "restart") {
@@ -473,6 +538,8 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   function processEvents(nowMs) {
     const settings = getSettings?.() || {};
     const comfort = Boolean(settings.comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
@@ -480,28 +547,28 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
         if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
           lastBumperAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.combo, PENTATONIC.length - 1)];
-          audio?.playLead?.(0, note, 0.09, 0.16);
+          audio?.playLead?.(audioNow, note, 0.09, 0.16 * gainScale);
         }
         feel.addShake(0.32, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 8, 1);
       } else if (evt === EVT_SLINGSHOT) {
-        if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
-          lastBumperAudioMs = nowMs;
-          audio?.playLead?.(0, 67, 0.07, 0.13);
+        if (nowMs - lastSlingAudioMs >= BUMPER_AUDIO_MS) {
+          lastSlingAudioMs = nowMs;
+          audio?.playLead?.(audioNow, 67, 0.07, 0.13 * gainScale);
         }
         feel.addShake(0.26, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 6, 2);
       } else if (evt === EVT_TARGET) {
-        audio?.playLead?.(0, 72 + engine.multiplier * 2, 0.1, 0.15);
+        audio?.playLead?.(audioNow, 72 + engine.multiplier * 2, 0.1, 0.15 * gainScale);
         spawnSparks(engine.lastHitX, engine.lastHitY, 7, 0);
       } else if (evt === EVT_BANK_CLEAR) {
-        audio?.playChord?.(0, CHORD_BANK, 0.3, 0.18, true);
+        audio?.playChord?.(audioNow, CHORD_BANK, 0.3, 0.18 * gainScale, true);
         feel.addShake(0.42, comfort);
         spawnSparks(TABLE_CX, 210, 14, 0);
       } else if (evt === EVT_FLIP_HIT) {
-        if (nowMs - lastBumperAudioMs >= BUMPER_AUDIO_MS) {
-          lastBumperAudioMs = nowMs;
-          audio?.playLead?.(0, 58, 0.06, 0.13);
+        if (nowMs - lastFlipAudioMs >= BUMPER_AUDIO_MS) {
+          lastFlipAudioMs = nowMs;
+          audio?.playLead?.(audioNow, 58, 0.06, 0.13 * gainScale);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 5, 0);
       } else if (evt === EVT_WALL) {
@@ -510,12 +577,12 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
           audio?.playUiClick?.(195);
         }
       } else if (evt === EVT_LAUNCH) {
-        audio?.playLead?.(0, 64, 0.12, 0.12);
+        audio?.playLead?.(audioNow, 64, 0.12, 0.12 * gainScale);
       } else if (evt === EVT_DRAIN) {
-        audio?.playBass?.(0, 51, 0.22, 0.14);
+        audio?.playBass?.(audioNow, 51, 0.22, 0.14 * gainScale);
         feel.addShake(0.42, comfort);
       } else if (evt === EVT_GAME_OVER) {
-        audio?.playChord?.(0, CHORD_OVER, 0.36, 0.16, true);
+        audio?.playChord?.(audioNow, CHORD_OVER, 0.36, 0.16 * gainScale, true);
         persistScore();
         showOverOverlay();
       }
@@ -543,16 +610,16 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
   function render(dt, settings) {
     const comfort = Boolean(settings.comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+    const isPlaying = engine.status === STATUS_PLAY;
 
-    feel.step(dt, Boolean(getSettings?.().comfortMode));
-    const shake = { x: feel.shakeX, y: feel.shakeY };
+    if (isPlaying) feel.step(dt, comfort);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = theme.bgTop;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    ctx.translate(offsetX + shake.x * scale, offsetY + shake.y * scale);
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
     ctx.fillStyle = comfort ? bgGradComfort : bgGrad;
@@ -593,7 +660,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
 
     // Dashed drain line (dual visual coding: solid walls vs dashed drain)
     ctx.save();
-    ctx.setLineDash([6, 6]);
+    ctx.setLineDash(DRAIN_DASH);
     ctx.strokeStyle = theme.drain;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -684,9 +751,11 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
     // Hit sparks
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (spLife[i] <= 0) continue;
-      spLife[i] -= dt;
-      spX[i] += spVx[i] * dt;
-      spY[i] += spVy[i] * dt;
+      if (isPlaying) {
+        spLife[i] -= dt;
+        spX[i] += spVx[i] * dt;
+        spY[i] += spVy[i] * dt;
+      }
       const alpha = Math.max(0, spLife[i] * 3.2);
       ctx.save();
       ctx.globalAlpha = comfort ? alpha * 0.6 : alpha;
@@ -700,7 +769,7 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
       ctx.fillStyle = theme.textSub;
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("點按左／右半屏或方向鍵擊發擋板", TABLE_CX, 496);
+      ctx.fillText(hasDailySeed ? "每日同盤 · 點按左／右半屏或方向鍵擊發擋板" : "點按左／右半屏或方向鍵擊發擋板", TABLE_CX, 496);
     }
 
     ctx.restore();
@@ -740,9 +809,13 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
+      keyLeft = false;
+      keyRight = false;
       cancelAnimationFrame(rafId);
       clearAllPointers();
+      persistScore();
       canvas.removeEventListener("pointerdown", handlePointerDown);
       canvas.removeEventListener("pointerup", handlePointerEnd);
       canvas.removeEventListener("pointercancel", handlePointerEnd);
@@ -753,6 +826,10 @@ export function mountNeonPinball(container, { audio, getSettings, onExit, onScor
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleWindowBlur);
+      feel.reset();
+      canvasRect = null;
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
