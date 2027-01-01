@@ -21,13 +21,14 @@ const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79];
 const CHORD_TUBE_SEAL = [64, 67, 72, 76];
 const CHORD_STAGE_CLEAR = [60, 64, 67, 72, 76];
 
-export function mountPrismSort(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismSort(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
   container.style.touchAction = "none";
 
   const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", "光稜分流遊戲畫布");
   canvas.style.width = "100%";
   canvas.style.height = "100%";
   canvas.style.display = "block";
@@ -35,10 +36,21 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-  const engine = new PrismSortEngine("standard");
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const activeDailySeed = hasDailySeed ? (((dailySeed >>> 0) ^ 0x517cc1b7) >>> 0) || 1 : 0;
+  const engine = new PrismSortEngine("standard", activeDailySeed);
   const feel = new FeelKit();
 
-  let bestScore = loadState().records["prism-sort"]?.bestScore || 0;
+  function readTierBest(modeId) {
+    const rec = loadState().records?.["prism-sort"];
+    if (!rec) return 0;
+    const tierBest = rec.tracks?.[modeId]?.bestScore;
+    if (Number.isFinite(tierBest)) return tierBest;
+    return modeId === "standard" ? rec.bestScore || 0 : 0;
+  }
+
+  let bestScore = readTierBest(engine.modeId);
+  let lastPersistedScore = 0;
   let elapsed = 0;
   let kbCursor = 0;
   let kbVisible = false;
@@ -72,7 +84,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
         <button type="button" data-ui-control="1" id="psResetBtn" class="ghost-btn" aria-label="重開本關" style="min-height:44px;min-width:44px;padding:0 10px;" title="重開本關">↻</button>
       </div>
     </div>
-    <div style="display:flex;align-items:center;justify-content:center;gap:6px;pointer-events:auto;">
+    <div role="group" aria-label="難度選擇" style="display:flex;align-items:center;justify-content:center;gap:6px;pointer-events:auto;">
       <button type="button" data-ui-control="1" data-mode="relaxed" class="ghost-btn ps-mode-btn" style="min-height:44px;min-width:74px;padding:0 10px;font-size:13px;font-weight:700;">輕鬆 4色</button>
       <button type="button" data-ui-control="1" data-mode="standard" class="ghost-btn ps-mode-btn" style="min-height:44px;min-width:74px;padding:0 10px;font-size:13px;font-weight:700;">標準 6色</button>
       <button type="button" data-ui-control="1" data-mode="challenge" class="ghost-btn ps-mode-btn" style="min-height:44px;min-width:74px;padding:0 10px;font-size:13px;font-weight:700;">挑戰 8色</button>
@@ -97,7 +109,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.78);backdrop-filter:blur(6px);padding:20px;";
   clearOverlay.innerHTML = `
     <div style="width:min(300px,92%);background:rgba(15,23,42,0.96);border:1px solid rgba(0,245,212,0.4);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;box-shadow:0 18px 40px rgba(0,0,0,0.45);">
-      <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">STAGE CLEAR</div>
+      <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">${hasDailySeed ? "STAGE CLEAR · 每日同盤" : "STAGE CLEAR"}</div>
       <h2 id="psClearTitle" style="margin:0 0 12px;font-size:24px;font-weight:900;">光稜歸位！</h2>
       <div id="psClearStats" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;font-variant-numeric:tabular-nums;"></div>
       <div style="display:flex;gap:10px;justify-content:center;">
@@ -138,9 +150,15 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     };
   }
 
+  // Reusable scratch objects & radii array to eliminate per-frame render() GC allocations
+  const tmpTubeRect = { x: 0, y: 0, w: 0, h: 0, cx: 0 };
+  const tmpOrbA = { x: 0, y: 0, radius: 0 };
+  const tmpOrbB = { x: 0, y: 0, radius: 0 };
+  const tubeRadii = [6, 6, 24, 24];
+
   // Compute deterministic tube bounding boxes strictly inside y >= 176..610 (safe below HUD y < 166)
   // Every tube has hit width >= 52px and height >= 148px (well above WCAG 2.2 AAA 44x44px)
-  function getTubeRect(idx) {
+  function getTubeRect(idx, out = tmpTubeRect) {
     const total = engine.tubeCount;
     const rows = total <= 6 ? 1 : 2;
     const topCount = rows === 1 ? total : Math.ceil(total / 2);
@@ -156,18 +174,26 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     const startX = (WORLD_W - totalRowW) * 0.5;
     const x = startX + col * (tubeW + gapX);
     const y = rows === 1 ? 268 : isTop ? 206 : 416;
-    return { x, y, w: tubeW, h: tubeH, cx: x + tubeW * 0.5 };
+    out.x = x;
+    out.y = y;
+    out.w = tubeW;
+    out.h = tubeH;
+    out.cx = x + tubeW * 0.5;
+    return out;
   }
 
-  function getOrbCenter(tubeIdx, slotIdx, lifted = false) {
-    const r = getTubeRect(tubeIdx);
+  function getOrbCenter(tubeIdx, slotIdx, lifted = false, out = tmpOrbA) {
+    const r = getTubeRect(tubeIdx, tmpTubeRect);
     const padBottom = 10;
     const usableH = r.h - 18;
     const slotH = usableH / TUBE_CAP;
     const y = lifted
       ? r.y - 22
       : r.y + r.h - padBottom - slotH * (slotIdx + 0.5);
-    return { x: r.cx, y, radius: Math.min(r.w * 0.37, slotH * 0.43) };
+    out.x = r.cx;
+    out.y = y;
+    out.radius = Math.min(r.w * 0.37, slotH * 0.43);
+    return out;
   }
 
   function syncHud() {
@@ -179,6 +205,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     for (let i = 0; i < modeBtns.length; i++) {
       const btn = modeBtns[i];
       const active = btn.dataset.mode === engine.modeId;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
       btn.style.color = active ? "#00f5d4" : "#cbd5e1";
       btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.65)";
@@ -192,16 +219,20 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
   }
 
   function saveProgress() {
+    if (engine.score <= 0 || engine.score === lastPersistedScore) return;
+    lastPersistedScore = engine.score;
+    const trackId = engine.modeId;
     const res = recordGameResult("prism-sort", {
       score: engine.score,
       combo: engine.totalClears,
       rank: engine.getRank(),
+      trackId,
     });
-    if (res?.record?.bestScore != null) {
+    const tierBest = res?.record?.tracks?.[trackId]?.bestScore;
+    if (Number.isFinite(tierBest)) {
+      bestScore = Math.max(bestScore, tierBest);
+    } else if (trackId === "standard" && res?.record?.bestScore != null) {
       bestScore = Math.max(bestScore, res.record.bestScore);
-    }
-    if (res?.isNewBest && audio) {
-      audio.playNewBestFanfare();
     }
     syncHud();
     if (typeof onScoreSaved === "function") {
@@ -230,7 +261,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     clearOverlay.style.display = "flex";
-    nextBtn?.focus?.();
+    nextBtn?.focus?.({ preventScroll: true });
   }
 
   function processEngineEvents() {
@@ -238,6 +269,8 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     if (count === 0) return;
     const comfort = Boolean(getSettings?.().comfortMode);
     const palette = comfort ? ORB_PALETTE_COMFORT : ORB_PALETTE_VIVID;
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < count; i++) {
       const type = engine.evtType[i];
@@ -246,45 +279,39 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       const val = engine.evtVal[i];
 
       if (type === EVT_SELECT) {
-        if (audio) audio.playUiClick(val > 0 ? 740 : 540);
+        audio?.playUiClick?.(val > 0 ? 740 : 540);
       } else if (type === EVT_POUR) {
         const dest = getOrbCenter(b, Math.max(0, engine.heights[b] - 1));
         const col = palette[Math.round(val)] || "#00f5d4";
         const note = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.round(val) % PENTATONIC.length)];
-        if (audio) {
-          audio.playLead(audio.currentTime, note, 0.11, 0.15);
-        }
+        audio?.playLead?.(audioNow, note, 0.11, 0.15 * gainScale);
         feel.spawnBurst(dest.x, dest.y, comfort ? 3 : 6, col, 60, 170, 3.2, comfort);
         feel.vibrate(8, comfort);
       } else if (type === EVT_INVALID) {
-        if (audio) audio.playUiClick(340);
+        audio?.playUiClick?.(340);
         feel.addShake(0.14, comfort);
       } else if (type === EVT_TUBE_COMPLETE) {
         const r = getTubeRect(a);
         const col = palette[b] || "#fbbf24";
-        if (audio) {
-          audio.playChord(audio.currentTime, CHORD_TUBE_SEAL, 0.35, 0.18);
-        }
+        audio?.playChord?.(audioNow, CHORD_TUBE_SEAL, 0.35, 0.18 * gainScale);
         feel.spawnBurst(r.cx, r.y + 12, comfort ? 6 : 14, col, 80, 240, 3.8, comfort);
         feel.spawnRing(r.cx, r.y + 12, 10, 56, col, 0.36, 3.0, comfort);
         feel.vibrate(18, comfort);
         showBanner("TUBE SEALED +50", col, 0.9);
       } else if (type === EVT_STAGE_CLEAR) {
-        if (audio) {
-          audio.playChord(audio.currentTime, CHORD_STAGE_CLEAR, 0.52, 0.24);
-        }
+        audio?.playChord?.(audioNow, CHORD_STAGE_CLEAR, 0.52, 0.24 * gainScale, true);
         feel.spawnRing(WORLD_W * 0.5, WORLD_H * 0.5, 24, 150, "#00f5d4", 0.5, 3.5, comfort);
         feel.vibrate([18, 24, 30], comfort);
         showStageClear(val);
       } else if (type === EVT_UNDO) {
-        if (audio) audio.playUiClick(480);
+        audio?.playUiClick?.(480);
       }
     }
     syncHud();
   }
 
   function handleTubeTap(idx) {
-    if (audio) audio.unlock();
+    audio?.unlock?.();
     engine.tapTube(idx);
     processEngineEvents();
   }
@@ -309,7 +336,20 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
   }
 
   function onKeyDown(e) {
-    if (e.repeat) return;
+    if (destroyed || e.repeat) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (e.code === "KeyZ" || e.code === "Backspace") {
       e.preventDefault();
       if (engine.undo()) processEngineEvents();
@@ -318,18 +358,22 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     if (e.code === "KeyR") {
       e.preventDefault();
       clearOverlay.style.display = "none";
+      feel.reset();
       engine.loadStage(engine.stage);
       syncHud();
       return;
     }
     if (e.code === "Escape") {
-      if (typeof onExit === "function") onExit();
+      e.preventDefault();
+      onBackClick();
       return;
     }
     if (engine.state === "stage_clear") {
       if (e.code === "Space" || e.code === "Enter") {
+        if (isButtonFocus) return;
         e.preventDefault();
         clearOverlay.style.display = "none";
+        feel.reset();
         engine.nextStage();
         syncHud();
       }
@@ -358,6 +402,7 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       kbVisible = true;
       kbCursor = (kbCursor + 1) % total;
     } else if (e.code === "Space" || e.code === "Enter") {
+      if (isButtonFocus) return;
       e.preventDefault();
       kbVisible = true;
       handleTubeTap(kbCursor);
@@ -503,8 +548,11 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
         : isSelected
           ? "rgba(56, 189, 248, 0.14)"
           : "rgba(15, 23, 42, 0.72)";
+      const botR = r.w * 0.48;
+      tubeRadii[2] = botR;
+      tubeRadii[3] = botR;
       ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, [6, 6, r.w * 0.48, r.w * 0.48]);
+      ctx.roundRect(r.x, r.y, r.w, r.h, tubeRadii);
       ctx.fill();
 
       // Tube outline
@@ -551,8 +599,8 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
     // Active parabolic transfer orb animation
     if (engine.anim.active) {
       const a = engine.anim;
-      const p0 = getOrbCenter(a.from, a.fromSlot, true);
-      const p1 = getOrbCenter(a.to, a.toSlot, false);
+      const p0 = getOrbCenter(a.from, a.fromSlot, true, tmpOrbA);
+      const p1 = getOrbCenter(a.to, a.toSlot, false, tmpOrbB);
       const t = a.t;
       const ease = 1 - (1 - t) * (1 - t);
       const x = p0.x + (p1.x - p0.x) * ease;
@@ -579,39 +627,49 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
 
   // Event bindings
   const onBackClick = () => {
-    if (audio) audio.playUiClick(540);
+    backBtn?.blur?.();
+    clearExitBtn?.blur?.();
+    saveProgress();
+    audio?.playUiClick?.(540);
     if (typeof onExit === "function") onExit();
   };
   const onUndoClick = () => {
-    if (audio) audio.unlock();
+    undoBtn?.blur?.();
+    audio?.unlock?.();
     if (engine.undo()) processEngineEvents();
   };
   const onResetClick = () => {
-    if (audio) {
-      audio.unlock();
-      audio.playUiClick(620);
-    }
+    resetBtn?.blur?.();
+    audio?.unlock?.();
+    audio?.playUiClick?.(620);
     clearOverlay.style.display = "none";
+    feel.reset();
     engine.loadStage(engine.stage);
     syncHud();
   };
   const onNextClick = () => {
-    if (audio) {
-      audio.unlock();
-      audio.playUiClick(720);
-    }
+    nextBtn?.blur?.();
+    audio?.unlock?.();
+    audio?.playUiClick?.(720);
     clearOverlay.style.display = "none";
+    feel.reset();
     engine.nextStage();
     syncHud();
   };
   const modeHandlers = modeBtns.map((btn) => {
     const fn = () => {
-      if (audio) {
-        audio.unlock();
-        audio.playUiClick(660);
+      btn.blur?.();
+      audio?.unlock?.();
+      audio?.playUiClick?.(660);
+      const nextMode = btn.dataset.mode;
+      if (nextMode !== engine.modeId) {
+        saveProgress();
+        lastPersistedScore = 0;
       }
       clearOverlay.style.display = "none";
-      engine.reset(btn.dataset.mode);
+      feel.reset();
+      engine.reset(nextMode, activeDailySeed);
+      bestScore = readTierBest(engine.modeId);
       kbCursor = 0;
       syncHud();
     };
@@ -655,6 +713,8 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      if (destroyed) return;
+      saveProgress();
       destroyed = true;
       cancelAnimationFrame(rafId);
       backBtn.removeEventListener("click", onBackClick);
@@ -668,7 +728,9 @@ export function mountPrismSort(container, { audio, getSettings, onExit, onScoreS
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", resize);
+      feel.reset();
       cachedBgGrad = null;
+      cachedBgComfort = null;
       container.innerHTML = "";
     },
   };
