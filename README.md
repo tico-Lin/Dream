@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.96.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.97.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.97.0**：主軸 D 王牌深化《棱鏡點格 PRISM BOXES》接入 `dailySeed` 每日同盤（全館第 13 款，策略對弈象限 1/4→2/4）× FeelKit 8 參數護眼、零重複音效與鍵盤焦點防劫持 — 維持 `engine.js` 零改動與 2P 單人榜隔離，移除與大廳重複之 `playNewBestFanfare()`、補齊 4 處 `audioNow` 時鐘與護眼柔音、升級 4 處舊版 FeelKit 呼叫為標準 8 參數並修正 `feel.render(ctx)`、快取 `canvasRect` 與重用 `pointerWorld` 消除移動熱路徑 GC、補齊 `canvas`/`overlay` `aria-label`、`preventScroll` 焦點、`onKeyDown` 修飾鍵／重複鍵／按鈕焦點守衛、`startNewRun()` 先存檔與 `destroy()` 完整清理，全館 30/30 通用合約測試通過（44/44 卡帶全綠）。
 - **v2.96.0**：主軸 D 王牌深化《星軌彈射 STAR RICOCHET》接入 `dailySeed` 每日同盤（全館第 12 款，物理彈射象限 1/10→2/10）× 連射瞄準劫持修復、FeelKit 8 參數 `comfortMode` 與零 GC 強化 — 保留 `engine.js` 零改動與 Test 59 零壓力慣例，修復拖曳中按鍵發射導致後續彈珠遭指標改向之缺陷與重開／結算 HUD 髒快取失步，升級 3 處 `FeelKit.spawnBurst` 為標準 8 參數並補齊發射 `playKick` 護眼音量衰減、改用純數字快取消除 `render()` 每幀漸層鍵字串配置、移除冗餘 `loadState()` 與死碼備援、補齊 `canvas`/`overlay` `aria-label`、`#srScore` `aria-live="polite"`、結算 `KeyR`/`Space`/`Enter` 快速重開與具名監聽器／`feel.reset()` 完整卸載，新增 Test 30（30/30 PASS）。
 - **v2.95.0**：主軸 D 王牌深化《光稜三消 PRISM MATCH》接入 `dailySeed` 每日同盤（全館第 11 款）× 音效時鐘／FeelKit／零 GC 與無障礙升級 — 保留 `engine.js` 零改動與 Test 59 零壓力慣例，修正 4 處硬編碼 `t=0` 音訊排程改用 `audio?.currentTime || 0`、升級舊版 4 參數 `FeelKit.spawnBurst`/`spawnRing` 為完整 8 參數並落實 `comfortMode` 柔化與靜態提示框、消除 `render()` 每幀 `shake` 物件與 `[hintA, hintB]` 陣列配置、移除重複 `playNewBestFanfare` 並補齊重開／卸載前自動存分、補齊 `canvas`/`overlay` `aria-label`、`preventScroll` 焦點、修飾鍵守衛與 `KeyR` 快速重開，新增 Test 29（29/29 PASS）。
 - **v2.94.0**：主軸 D 王牌深化《霓虹地鼠衝刺 NEON WHACK》接入 `dailySeed` 每日同盤（全館第 10 款）× 修復 `DRM2-` 持久化與事件／佈局缺陷 — 保留 `engine.js` 零 GC 9 格 TypedArray 與三檔節奏基準零變動，修復 `recordGameResult` 欄位錯配（`bestCombo`/`detail` -> `combo`/`rank`/`trackId`）與防膨脹評價（含 `standard` 舊存檔相容）、移除重複 `playNewBestFanfare`、快取 `viewDpr`/`viewW`/`viewH` 消除每幀 `container.clientWidth` 佈局重算、改用 `feel.triggerHitStop(0.02, comfort)` 並補齊觸覺回饋、`Escape` 先暫停、完整 A11y 焦點守衛與 5 處洩漏點擊監聽器卸載清理，新增 Test 28（28/28 PASS）。

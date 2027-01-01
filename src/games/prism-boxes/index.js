@@ -13,7 +13,6 @@ import {
   WORLD_H,
   GRID,
   DOTS,
-  H_EDGE_COUNT,
   EDGE_COUNT,
   BOX_COUNT,
   CELL,
@@ -89,13 +88,14 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.roundRect(x, y, w, h, r);
 }
 
-export function mountPrismBoxes(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismBoxes(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage prism-boxes-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "棱鏡點格遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -133,6 +133,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "pbxResultTitle");
+  overlay.setAttribute("aria-label", "棱鏡點格結算");
   overlay.setAttribute("data-ui-control", "1");
   overlay.innerHTML = `
     <div class="bd-result-card">
@@ -170,15 +171,24 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
   const againBtn = overlay.querySelector("#pbxAgainBtn");
   const homeBtn = overlay.querySelector("#pbxHomeBtn");
 
+  const hasDailySeed = Number.isFinite(dailySeed);
+  function resolveRunSeed() {
+    return hasDailySeed
+      ? (dailySeed >>> 0) || 1
+      : (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  }
+
   const feel = new FeelKit();
   const engine = new PrismBoxesEngine({
     mode: "standard",
-    seed: (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0,
+    seed: resolveRunSeed(),
     bestScore: initialBest,
   });
 
-  // Reusable scratch object for edge endpoint queries (zero GC)
+  // Reusable scratch objects (zero GC on pointermove & render)
   const edgePts = { x1: 0, y1: 0, x2: 0, y2: 0, horizontal: true };
+  const pointerWorld = { wx: 0, wy: 0 };
+  let canvasRect = null;
 
   let bestScore = initialBest;
   let savedRun = false;
@@ -224,14 +234,14 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
-  function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      wx: (clientX - rect.left - offsetX) / scale,
-      wy: (clientY - rect.top - offsetY) / scale,
-    };
+  function clientToWorld(clientX, clientY, out = pointerWorld) {
+    const rect = canvasRect || canvas.getBoundingClientRect();
+    out.wx = (clientX - rect.left - offsetX) / scale;
+    out.wy = (clientY - rect.top - offsetY) / scale;
+    return out;
   }
 
   function syncHud(force = false) {
@@ -242,7 +252,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     }
     if (force || engine.mode !== lastHudMode) {
       lastHudMode = engine.mode;
-      modeTagEl.textContent = engine.isTwoPlayer ? "同機雙人 2P" : `${engine.modeConfig.label} AI`;
+      modeTagEl.textContent = engine.isTwoPlayer ? "同機雙人 2P" : `${engine.modeConfig.label} AI${hasDailySeed ? "・每日同盤" : ""}`;
     }
     const displayBest = Math.max(bestScore, engine.score);
     if (force || displayBest !== lastHudBest) {
@@ -264,7 +274,6 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     if (engine.isTwoPlayer) return;
     if (savedRun || engine.status !== STATUS_OVER || engine.score <= 0) return;
     savedRun = true;
-    const prevBest = bestScore;
     const res = recordGameResult("prism-boxes", {
       score: engine.score,
       combo: engine.maxP1Chain,
@@ -275,9 +284,6 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
       bestScore = res.record.bestScore;
     }
     onScoreSaved?.(res);
-    if (engine.score > prevBest && prevBest > 0) {
-      audio?.playNewBestFanfare?.();
-    }
   }
 
   function showGameOver() {
@@ -306,7 +312,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
           : engine.winner === 0
             ? "平手收官！"
             : "AI 搶先收官";
-      resultSubEl.textContent = `${engine.modeConfig.label}模式・最高連下 ×${Math.max(1, engine.maxP1Chain)}`;
+      resultSubEl.textContent = `${engine.modeConfig.label}模式・最高連下 ×${Math.max(1, engine.maxP1Chain)}${hasDailySeed ? "・每日同盤" : ""}`;
       lblA.textContent = "你的領地";
       lblB.textContent = "AI 領地";
       lblC.textContent = "本局積分";
@@ -316,16 +322,17 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     }
 
     overlay.classList.remove("hidden");
-    againBtn?.focus?.();
+    againBtn?.focus?.({ preventScroll: true });
   }
 
   function startNewRun(nextMode = engine.mode) {
+    persistScore();
     overlay.classList.add("hidden");
     savedRun = false;
     hoverEdge = -1;
     popTimer = 0;
     feel.reset();
-    engine.setMode(nextMode, (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    engine.setMode(nextMode, resolveRunSeed());
     lastFrameMs = 0;
     syncModeButtons();
     syncHud(true);
@@ -334,6 +341,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
   function handleEngineEvents() {
     const comfort = Boolean(getSettings?.().comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+    const audioNow = audio?.currentTime || 0;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -343,19 +351,19 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
 
       if (type === EVT_EDGE) {
         audio?.playUiClick?.(520);
-        feel.spawnBurst(ex, ey, theme.p1Edge, comfort ? 3 : 6);
+        feel.spawnBurst(ex, ey, 6, theme.p1Edge, 65, 190, 3.2, comfort);
         feel.vibrate?.(8, comfort);
       } else if (type === EVT_AI_EDGE) {
         audio?.playUiClick?.(400);
-        feel.spawnBurst(ex, ey, theme.p2Edge, comfort ? 3 : 6);
+        feel.spawnBurst(ex, ey, 6, theme.p2Edge, 65, 190, 3.2, comfort);
       } else if (type === EVT_CLAIM) {
         const isP1 = val > 0;
         const chain = Math.abs(val);
         const midi = PENTATONIC[Math.min(PENTATONIC.length - 1, chain - 1)];
-        audio?.playLead?.(0, isP1 ? midi + 12 : midi, 0.18, 0.18);
+        audio?.playLead?.(audioNow, isP1 ? midi + 12 : midi, 0.18, comfort ? 0.14 : 0.18);
         const col = isP1 ? theme.p1Edge : theme.p2Edge;
-        feel.spawnBurst(ex, ey, col, comfort ? 6 : 12);
-        feel.spawnRing(ex, ey, col, comfort ? 26 : 38);
+        feel.spawnBurst(ex, ey, 12, col, 80, 220, 3.6, comfort);
+        feel.spawnRing(ex, ey, 8, comfort ? 26 : 38, col, 0.34, 3.2, comfort);
         feel.addShake(Math.min(0.42, 0.14 + chain * 0.05), comfort);
         feel.vibrate?.(14, comfort);
         popText = chain >= 2 ? `連下 ×${chain}` : "搶地 +1";
@@ -364,13 +372,13 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
         popTimer = 0.68;
       } else if (type === EVT_OVER) {
         if (val === P1) {
-          audio?.playChord?.(0, CHORD_WIN, 0.34, 0.16);
+          audio?.playChord?.(audioNow, CHORD_WIN, 0.34, comfort ? 0.13 : 0.16);
           feel.addShake(0.32, comfort);
           feel.vibrate?.(22, comfort);
         } else if (val === 0) {
-          audio?.playChord?.(0, CHORD_DRAW, 0.28, 0.14);
+          audio?.playChord?.(audioNow, CHORD_DRAW, 0.28, comfort ? 0.11 : 0.14);
         } else {
-          audio?.playChord?.(0, CHORD_LOSE, 0.28, 0.15, true);
+          audio?.playChord?.(audioNow, CHORD_LOSE, 0.28, comfort ? 0.12 : 0.15, true);
           feel.addShake(0.38, comfort);
         }
         showGameOver();
@@ -568,7 +576,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     ctx.fillText("點擊兩點間的邊線連線・圍成方格即搶地連下", WORLD_W * 0.5, 598);
 
     // 8. FeelKit particles/rings & pop text
-    feel.render(ctx, comfort);
+    feel.render(ctx);
 
     if (popTimer > 0 && popText) {
       ctx.save();
@@ -643,8 +651,25 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
     return -1;
   }
 
+  function isTextEntryTarget(target) {
+    if (!target || typeof target !== "object") return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.isContentEditable);
+  }
+
+  function isInteractiveControl(target) {
+    if (!target || typeof target !== "object") return false;
+    if (isTextEntryTarget(target)) return true;
+    const tag = target.tagName;
+    if (tag === "BUTTON" || tag === "A") return true;
+    return Boolean(target.closest?.('[data-ui-control="1"]'));
+  }
+
   function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.repeat) return;
     const code = e.code;
+    if (isTextEntryTarget(e.target)) return;
     if (code === "Escape") {
       audio?.playUiClick?.(420);
       persistScore();
@@ -657,6 +682,7 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
       return;
     }
     if (engine.status !== STATUS_PLAYING) return;
+    if (isInteractiveControl(e.target)) return;
     if (!engine.isTwoPlayer && engine.turn !== P1) return;
 
     if (code === "ArrowRight" || code === "KeyD" || code === "ArrowDown" || code === "KeyS") {
@@ -740,7 +766,11 @@ export function mountPrismBoxes(container, { audio, getSettings, onExit, onScore
   return function unmountPrismBoxes() {
     destroyed = true;
     cancelAnimationFrame(rafId);
+    feel.reset();
     cachedBgGrad = null;
+    cachedBgH = 0;
+    cachedBgComfort = null;
+    canvasRect = null;
     persistScore();
     backBtn.removeEventListener("click", onBackClick);
     restartBtn.removeEventListener("click", onRestartClick);
