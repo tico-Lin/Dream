@@ -3,9 +3,9 @@
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 166 safe zone),
  * progressive 4x4 -> 5x5 -> 6x6 sizing (every tile >= 52x52px WCAG 2.2 AAA),
  * single-tap 90-deg CW rotation with instant BFS surge illumination,
- * dual-coded conduits (glowing solid white core vs muted dashed hollow),
- * comfortMode low-glare palette, pentatonic ascending surge audio,
- * desktop Arrow/WASD + Space/Enter + H/R parity, and strict Test 59 zero-pressure compliance
+ * deterministic dailySeed topology support, dual-coded conduits (glowing solid white core vs muted dashed hollow),
+ * comfortMode low-glare palette + 0.78 audio gain, pentatonic ascending surge audio,
+ * desktop Arrow/WASD + Space/Enter + H/R + Escape parity, and strict Test 59 zero-pressure compliance
  * (never pops pause modals on visibilitychange or window.blur).
  */
 
@@ -39,6 +39,8 @@ import {
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_CLEAR = [60, 64, 67, 72];
 const AUDIO_THROTTLE_MS = 35;
+const UNLIT_DASH = Object.freeze([4, 4]);
+const EMPTY_DASH = Object.freeze([]);
 
 const VIVID_THEME = {
   bgTop: "#070c1a",
@@ -102,10 +104,6 @@ const COMFORT_THEME = {
   hintStroke: "#c97ba3",
 };
 
-function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
 function drawRoundRect(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w * 0.5, h * 0.5);
   ctx.beginPath();
@@ -121,13 +119,58 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function strokeArms(ctx, mask, half) {
+  ctx.beginPath();
+  if (mask & DIR_N) {
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -half);
+  }
+  if (mask & DIR_E) {
+    ctx.moveTo(0, 0);
+    ctx.lineTo(half, 0);
+  }
+  if (mask & DIR_S) {
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, half);
+  }
+  if (mask & DIR_W) {
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-half, 0);
+  }
+  ctx.stroke();
+}
+
+function drawPill(ctx, rect, label, accent, theme) {
+  drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12);
+  ctx.fillStyle = theme.btnBg;
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = theme.textMain;
+  ctx.font = "700 15px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+}
+
 function hitRect(wx, wy, rect) {
   return wx >= rect.x && wx <= rect.x + rect.w && wy >= rect.y && wy <= rect.y + rect.h;
 }
 
-export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const dailyBaseSeed = hasDailySeed ? (Number(dailySeed) >>> 0) : 0;
+
+  function resolveRunSeed() {
+    if (hasDailySeed) {
+      return (((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1);
+    }
+    return (((Date.now() & 0xfffffff) ^ 0x51a7c3) >>> 0) || 1;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -176,7 +219,10 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
   const saved = loadState().records?.["lumen-pipe"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new LumenPipeEngine((Date.now() & 0xfffffff) ^ 0x51a7c3);
+  const engine = new LumenPipeEngine(resolveRunSeed());
+
+  // Scratch pointer coordinates (zero-GC)
+  const tmpPt = { x: 0, y: 0 };
 
   let dpr = 1;
   let viewW = WORLD_W;
@@ -184,6 +230,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
 
@@ -191,6 +238,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
   let showKeyboardCursor = false;
   let activePointerId = -1;
   let lastAudioMs = 0;
+  let lastPersistedScore = 0;
 
   let lastStageText = "";
   let lastScoreText = "";
@@ -205,7 +253,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
     const stTxt = `${engine.stage}`;
     const scTxt = `${engine.score}`;
     const mvTxt = `${engine.moves}/${engine.parMoves}`;
-    const bsTxt = `${bestScore}`;
+    const bsTxt = `${Math.max(bestScore, engine.score)}`;
 
     if (stTxt !== lastStageText) {
       stageEl.textContent = stTxt;
@@ -226,6 +274,9 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
   }
 
   function persistProgress() {
+    if (engine.score <= lastPersistedScore) return;
+    lastPersistedScore = engine.score;
+    const prevBest = bestScore;
     if (engine.score > bestScore) bestScore = engine.score;
     const eff = Math.min(100, Math.round((engine.parMoves / Math.max(1, engine.moves)) * 100));
     const rank = engine.moves <= engine.parMoves ? "S" : engine.moves <= engine.parMoves + 4 ? "A" : "B";
@@ -236,7 +287,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       accuracy: eff,
     });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated);
+      onScoreSaved(updated, Boolean(updated?.isNewBest || engine.score > prevBest));
     }
   }
 
@@ -256,22 +307,22 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
     bgGrad = null;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const cx = clientX - rect.left;
-    const cy = clientY - rect.top;
-    return {
-      x: (cx - offsetX) / scale,
-      y: (cy - offsetY) / scale,
-    };
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
+    tmpPt.x = (clientX - rect.left - offsetX) / scale;
+    tmpPt.y = (clientY - rect.top - offsetY) / scale;
+    return tmpPt;
   }
 
   function playEvents() {
     if (!engine.evtCount) return;
     const nowMs = performance.now();
     const comfort = Boolean(getSettings?.().comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -284,9 +335,9 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
           const ratio = engine.litCount / Math.max(1, engine.totalCells);
           const noteIdx = Math.min(PENTATONIC.length - 1, Math.floor(ratio * PENTATONIC.length));
           if (b > 0) {
-            audio?.playLead?.(0, PENTATONIC[noteIdx], 0.085, 0.14);
+            audio?.playLead?.(audioNow, PENTATONIC[noteIdx], 0.085, 0.14 * gainScale);
           } else {
-            audio?.playLead?.(0, 48 + (noteIdx % 5) * 2, 0.045, 0.09);
+            audio?.playLead?.(audioNow, 48 + (noteIdx % 5) * 2, 0.045, 0.09 * gainScale);
           }
         }
         const rect = engine.getCellRect(a);
@@ -295,10 +346,10 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
         }
       } else if (type === EVT_TERMINAL) {
         const noteIdx = Math.min(PENTATONIC.length - 1, 3 + (a % 6));
-        audio?.playLead?.((audio?.currentTime || 0) + 0.02, PENTATONIC[noteIdx], 0.13, 0.14);
+        audio?.playLead?.(audioNow + 0.02, PENTATONIC[noteIdx], 0.13, 0.14 * gainScale);
       } else if (type === EVT_CLEAR) {
         for (let k = 0; k < CHORD_CLEAR.length; k++) {
-          audio?.playLead?.((audio?.currentTime || 0) + k * 0.045, CHORD_CLEAR[k], 0.24, 0.14);
+          audio?.playLead?.(audioNow + k * 0.045, CHORD_CLEAR[k], 0.24, 0.14 * gainScale);
         }
         feel.spawnRing(
           engine.boardX + engine.boardPx * 0.5,
@@ -375,9 +426,20 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
 
   function handleKeyDown(e) {
     if (destroyed) return;
-    if (e.target && e.target.closest?.("button, input, textarea, select")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target && (e.target.isContentEditable || e.target.closest?.("button, input, textarea, select"))) {
+      return;
+    }
 
     const key = e.key;
+    if (key === "Escape") {
+      if (e.repeat) return;
+      e.preventDefault();
+      persistProgress();
+      onExit?.();
+      return;
+    }
+
     const g = engine.grid;
     if (cursorIdx < 0 || cursorIdx >= engine.totalCells) {
       cursorIdx = engine.sourceIdx;
@@ -407,6 +469,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       c = (c + 1) % g;
       cursorIdx = r * g + c;
     } else if (key === " " || key === "Enter") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       showKeyboardCursor = true;
@@ -414,6 +477,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       playEvents();
       syncHud();
     } else if (key === "h" || key === "H") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       const idx = engine.requestHint();
@@ -424,6 +488,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       playEvents();
       syncHud();
     } else if (key === "r" || key === "R") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       engine.resetCurrentStage();
@@ -435,7 +500,7 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
   function handleExitClick(e) {
     e.currentTarget?.blur?.();
     audio?.playUiClick?.();
-    if (engine.score > 0) persistProgress();
+    persistProgress();
     onExit?.();
   }
 
@@ -446,27 +511,6 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    const strokeArms = () => {
-      ctx.beginPath();
-      if (mask & DIR_N) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, -half);
-      }
-      if (mask & DIR_E) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(half, 0);
-      }
-      if (mask & DIR_S) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, half);
-      }
-      if (mask & DIR_W) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(-half, 0);
-      }
-      ctx.stroke();
-    };
-
     if (lit) {
       if (!comfort) {
         ctx.shadowColor = theme.pipeLitGlow;
@@ -474,33 +518,31 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       }
       ctx.strokeStyle = theme.pipeLitOuter;
       ctx.lineWidth = outerW;
-      strokeArms();
+      strokeArms(ctx, mask, half);
 
       ctx.shadowBlur = 0;
       ctx.strokeStyle = theme.pipeLitCore;
       ctx.lineWidth = innerW;
-      strokeArms();
+      strokeArms(ctx, mask, half);
     } else {
       ctx.strokeStyle = theme.pipeDarkOuter;
       ctx.lineWidth = outerW;
-      strokeArms();
+      strokeArms(ctx, mask, half);
 
       ctx.strokeStyle = theme.pipeDarkInner;
       ctx.lineWidth = outerW * 0.56;
-      strokeArms();
+      strokeArms(ctx, mask, half);
 
-      // Dual-coded dashed inner seam for unlit pipes (readable in grayscale)
-      ctx.save();
-      ctx.setLineDash([4, 4]);
+      // Dual-coded dashed inner seam for unlit pipes (readable in grayscale, zero-GC)
+      ctx.setLineDash(UNLIT_DASH);
       ctx.strokeStyle = theme.pipeDarkDash;
       ctx.lineWidth = 1.6;
-      strokeArms();
-      ctx.restore();
+      strokeArms(ctx, mask, half);
+      ctx.setLineDash(EMPTY_DASH);
     }
   }
 
-  function render() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     ctx.save();
@@ -556,12 +598,11 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       ctx.stroke();
 
       if (pulse > 0 && !comfort) {
-        ctx.save();
         ctx.globalAlpha = pulse * 0.25;
         drawRoundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, 7);
         ctx.fillStyle = theme.pipeLitOuter;
         ctx.fill();
-        ctx.restore();
+        ctx.globalAlpha = 1;
       }
 
       // Rotated pipe arms
@@ -642,13 +683,12 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       // Hint pulse ring
       if (engine.hintIdx === i && engine.hintTimer > 0) {
         const blink = comfort ? 0.8 : 0.55 + 0.45 * Math.sin(engine.timeSec * 10);
-        ctx.save();
         ctx.globalAlpha = blink;
         drawRoundRect(ctx, x + 2, y + 2, cell - 4, cell - 4, 7);
         ctx.strokeStyle = theme.hintStroke;
         ctx.lineWidth = 3;
         ctx.stroke();
-        ctx.restore();
+        ctx.globalAlpha = 1;
       }
 
       // Keyboard focus cursor
@@ -682,29 +722,19 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       BAR_Y + 21
     );
     ctx.textAlign = "right";
-    ctx.fillText(
-      engine.status === STATUS_CLEARED ? "全線通電！" : `${engine.grid}×${engine.grid} 單擊旋轉`,
-      BAR_X + BAR_W,
-      BAR_Y + 21
-    );
+    const rightCaption =
+      engine.status === STATUS_CLEARED
+        ? hasDailySeed
+          ? "全線通電 · 每日同盤"
+          : "全線通電！"
+        : hasDailySeed
+          ? "每日同盤 · 單擊旋轉"
+          : `${engine.grid}×${engine.grid} 單擊旋轉`;
+    ctx.fillText(rightCaption, BAR_X + BAR_W, BAR_Y + 21);
 
     // Bottom WCAG AAA action pills (52px height)
-    const drawPill = (rect, label, accent) => {
-      drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12);
-      ctx.fillStyle = theme.btnBg;
-      ctx.fill();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = theme.textMain;
-      ctx.font = "700 15px system-ui, -apple-system, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
-    };
-
-    drawPill(HINT_BTN, "提示 (H)", theme.hintStroke);
-    drawPill(RESET_BTN, "重來 (R)", theme.btnBorder);
+    drawPill(ctx, HINT_BTN, "提示 (H)", theme.hintStroke, theme);
+    drawPill(ctx, RESET_BTN, "重來 (R)", theme.btnBorder, theme);
 
     feel.render?.(ctx, WORLD_W, WORLD_H, { comfort });
     ctx.restore();
@@ -716,16 +746,17 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
 
+    const comfort = Boolean(getSettings?.()?.comfortMode);
     const prevStage = engine.stage;
     engine.step(dt);
-    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
+    feel.step(dt, comfort);
 
     if (engine.stage !== prevStage) {
       cursorIdx = engine.sourceIdx;
       syncHud();
     }
 
-    render();
+    render(comfort);
     rafId = requestAnimationFrame(frame);
   }
 
@@ -743,8 +774,10 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      persistProgress();
       canvas.removeEventListener("pointerdown", handlePointerDown);
       canvas.removeEventListener("pointerup", releasePointer);
       canvas.removeEventListener("pointercancel", releasePointer);
@@ -753,7 +786,9 @@ export function mountLumenPipe(container, { audio, getSettings, onExit, onScoreS
       window.removeEventListener("resize", resize);
       exitBtn.removeEventListener("click", handleExitClick);
       feel.reset?.();
+      canvasRect = null;
       bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
