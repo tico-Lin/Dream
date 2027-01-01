@@ -2,8 +2,9 @@
  * Dream 2.0 — PRISM LIGHTS Cartridge (5x5 Neon Lights Out Puzzle)
  * Zero external dependencies, 360x640 portrait logical layout (BOARD_Y = 204 >= 166),
  * 58x58px WCAG 2.2 AAA tiles, pointerdown + cross ghost preview, dual-coded
- * solid-diamond ON vs hollow-dot OFF emblems + comfortMode palette, pentatonic
- * ascending chimes, full keyboard cursor parity, and strict Test 59 zero-pressure compliance.
+ * solid-diamond ON vs hollow-dot OFF emblems + comfortMode palette, deterministic
+ * dailySeed support, pentatonic ascending chimes, full keyboard cursor parity,
+ * and strict Test 59 zero-pressure compliance.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -20,13 +21,13 @@ import {
   BOARD_Y,
   TOGGLE_MASKS,
   STATUS_PLAYING,
-  STATUS_CLEARED,
   EVT_TOGGLE,
   EVT_CLEAR,
   EVT_RESET_LEVEL,
   PrismLightsEngine,
 } from "./engine.js";
 
+const TOGGLE_AUDIO_THROTTLE_MS = 40;
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_CLEAR = [60, 64, 67, 72];
 const CHORD_PAR = [64, 67, 71, 76];
@@ -84,13 +85,24 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.roundRect(x, y, w, h, r);
 }
 
-export function mountPrismLights(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismLights(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const dailyBaseSeed = hasDailySeed ? Math.trunc(dailySeed) >>> 0 : null;
+
+  function resolveRunSeed() {
+    if (dailyBaseSeed !== null) {
+      return ((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1;
+    }
+    return ((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0) || 1;
+  }
+
   container.innerHTML = "";
   container.className = "game-stage prism-lights-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹關燈 PRISM LIGHTS 遊戲舞台");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -120,11 +132,12 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   const resetBtn = hud.querySelector("#plResetBtn");
 
   const feel = new FeelKit();
-  const engine = new PrismLightsEngine({
-    seed: (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0,
-  });
+  const engine = new PrismLightsEngine({ seed: resolveRunSeed() });
 
   let bestScore = initialBest;
+  let lastPersistedScore = 0;
+  let fanfarePlayed = false;
+  let lastToggleAudioMs = 0;
   let destroyed = false;
   let rafId = 0;
   let lastFrameMs = 0;
@@ -135,13 +148,20 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
+  const tmpPt = { x: 0, y: 0 };
 
-  // Cached HUD state
+  // Cached HUD & status pill strings
   let lastHudScore = -1;
   let lastHudLevel = -1;
   let lastHudMoves = -1;
   let lastHudPar = -1;
   let lastHudBest = -1;
+  let lastStatusLit = -1;
+  let lastStatusPar = -1;
+  let cachedStatusLine = "";
+  let lastHintStreak = -1;
+  let cachedHintLine = "";
 
   // Interaction preview & feedback state
   let activePointerId = null;
@@ -152,7 +172,12 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   let bannerSub = "";
   let bannerTimer = 0;
 
+  function isComfort() {
+    return Boolean(getSettings?.().comfortMode);
+  }
+
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, rect.width || window.innerWidth || WORLD_W);
     viewH = Math.max(480, rect.height || window.innerHeight || WORLD_H);
@@ -165,13 +190,15 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = rect;
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const wx = (clientX - rect.left - offsetX) / scale;
-    const wy = (clientY - rect.top - offsetY) / scale;
-    return { wx, wy };
+    const left = canvasRect ? canvasRect.left || 0 : 0;
+    const top = canvasRect ? canvasRect.top || 0 : 0;
+    tmpPt.x = (clientX - left - offsetX) / scale;
+    tmpPt.y = (clientY - top - offsetY) / scale;
+    return tmpPt;
   }
 
   function syncHud(force = false) {
@@ -196,7 +223,8 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   }
 
   function persistScore() {
-    if (engine.score <= 0) return;
+    if (engine.score <= 0 || engine.score === lastPersistedScore) return;
+    lastPersistedScore = engine.score;
     const prevBest = bestScore;
     const res = recordGameResult("prism-lights", {
       score: engine.score,
@@ -207,13 +235,17 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       bestScore = res.record.bestScore;
     }
     onScoreSaved?.(res);
-    if (engine.score > prevBest && prevBest > 0) {
+    const isNewBest = Boolean(res?.isNewBest ?? engine.score > prevBest);
+    if (isNewBest && !fanfarePlayed) {
+      fanfarePlayed = true;
+      if (bannerTimer > 0) bannerSub = `${bannerSub}・刷新紀錄`;
       audio?.playNewBestFanfare?.();
     }
   }
 
-  function handleEngineEvents() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function handleEngineEvents(comfort = isComfort()) {
+    const now = performance.now();
+    const audioNow = audio?.currentTime || 0;
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
       const idx = engine.evtIdx[i];
@@ -221,17 +253,32 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
 
       if (type === EVT_TOGGLE) {
         const pt = engine.getTileCenter(idx);
-        const progress = Math.max(0, Math.min(PENTATONIC.length - 1, Math.floor(((TILE_COUNT - val) / TILE_COUNT) * PENTATONIC.length)));
-        const midi = PENTATONIC[progress];
-        audio?.playLead?.(0, midi, 0.11, comfort ? 0.12 : 0.16);
+        if (audio && now - lastToggleAudioMs >= TOGGLE_AUDIO_THROTTLE_MS) {
+          lastToggleAudioMs = now;
+          const progress = Math.max(
+            0,
+            Math.min(PENTATONIC.length - 1, Math.floor(((TILE_COUNT - val) / TILE_COUNT) * PENTATONIC.length))
+          );
+          const midi = PENTATONIC[progress];
+          audio.playLead?.(audioNow, midi, 0.11, comfort ? 0.12 : 0.16);
+        }
         feel.spawnBurst(pt.x, pt.y, comfort ? 4 : 8, comfort ? "#7dd3fc" : "#22d3ee", 50, 140, 3.5, comfort);
         feel.spawnRing(pt.x, pt.y, 8, comfort ? 28 : 42, comfort ? "#9bd0de" : "#67e8f9", 0.28, 3, comfort);
         feel.vibrate?.(8, comfort);
       } else if (type === EVT_CLEAR) {
         const pt = engine.getTileCenter(idx >= 0 ? idx : 12);
         const isPar = engine.lastClearWasPar;
-        audio?.playChord?.(0, isPar ? CHORD_PAR : CHORD_CLEAR, 0.38, comfort ? 0.14 : 0.2, true);
-        feel.spawnBurst(BOARD_X + BOARD_SPAN * 0.5, BOARD_Y + BOARD_SPAN * 0.5, comfort ? 10 : 18, isPar ? "#fbbf24" : "#22d3ee", 70, 220, 4, comfort);
+        audio?.playChord?.(audioNow, isPar ? CHORD_PAR : CHORD_CLEAR, 0.38, comfort ? 0.14 : 0.2, true);
+        feel.spawnBurst(
+          BOARD_X + BOARD_SPAN * 0.5,
+          BOARD_Y + BOARD_SPAN * 0.5,
+          comfort ? 10 : 18,
+          isPar ? "#fbbf24" : "#22d3ee",
+          70,
+          220,
+          4,
+          comfort
+        );
         feel.spawnRing(pt.x, pt.y, 12, comfort ? 60 : 96, isPar ? "#fbbf24" : "#38bdf8", 0.36, 4, comfort);
         feel.addShake(0.34, comfort);
         feel.vibrate?.(isPar ? 22 : 14, comfort);
@@ -252,8 +299,7 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   let cachedBgComfort = null;
   let cachedBgH = -1;
 
-  function render() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     ctx.save();
@@ -370,7 +416,7 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       }
     }
 
-    // 3. Bottom compact status pill (y = 544..602)
+    // 3. Bottom compact status pill (y = 544..600)
     const pillY = 544;
     ctx.fillStyle = theme.panelBg;
     ctx.strokeStyle = theme.panelBorder;
@@ -380,20 +426,28 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     ctx.stroke();
 
     const litCount = engine.getLitCount();
+    if (litCount !== lastStatusLit || engine.par !== lastStatusPar) {
+      lastStatusLit = litCount;
+      lastStatusPar = engine.par;
+      const prefix = hasDailySeed ? "每日同盤  •  " : "";
+      cachedStatusLine = litCount === 0
+        ? `${prefix}全部熄滅・準備進入下一關`
+        : `${prefix}剩餘亮燈 ${litCount} 格  •  目標 ${engine.par} 步`;
+    }
     ctx.textAlign = "center";
     ctx.fillStyle = litCount === 0 ? theme.gold : theme.value;
     ctx.font = "700 13px system-ui, -apple-system, sans-serif";
-    const statusLine = litCount === 0
-      ? "全部熄滅・準備進入下一關"
-      : `剩餘亮燈 ${litCount} 格  •  目標 ${engine.par} 步`;
-    ctx.fillText(statusLine, WORLD_W * 0.5, pillY + 24);
+    ctx.fillText(cachedStatusLine, WORLD_W * 0.5, pillY + 24);
 
+    if (engine.parStreak !== lastHintStreak) {
+      lastHintStreak = engine.parStreak;
+      cachedHintLine = engine.parStreak >= 2
+        ? `完美目標連勝 ×${engine.parStreak}  •  點擊或方向鍵＋空白鍵翻轉`
+        : "點擊任一格翻轉十字  •  全部熄滅即過關";
+    }
     ctx.fillStyle = theme.label;
     ctx.font = "600 11px system-ui, -apple-system, sans-serif";
-    const hintLine = engine.parStreak >= 2
-      ? `完美目標連勝 ×${engine.parStreak}  •  點擊或方向鍵＋空白鍵翻轉`
-      : "點擊任一格翻轉十字  •  全部熄滅即過關";
-    ctx.fillText(hintLine, WORLD_W * 0.5, pillY + 43);
+    ctx.fillText(cachedHintLine, WORLD_W * 0.5, pillY + 43);
 
     // 4. FeelKit particles & rings
     feel.render(ctx);
@@ -428,9 +482,10 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     if (destroyed) return;
     rafId = requestAnimationFrame(tick);
 
+    const comfort = isComfort();
     if (lastFrameMs === 0) {
       lastFrameMs = nowMs;
-      render();
+      render(comfort);
       return;
     }
 
@@ -438,19 +493,21 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     lastFrameMs = nowMs;
 
     engine.step(dt);
-    feel.step(dt, Boolean(getSettings?.().comfortMode));
+    feel.step(dt, comfort);
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
 
     syncHud(false);
-    render();
+    render(comfort);
   }
 
   function onPointerDown(e) {
+    if (destroyed) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (e.target?.closest?.('[data-ui-control="1"]')) return;
     if (engine.status !== STATUS_PLAYING) return;
     if (activePointerId !== null) return;
 
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     audio?.unlock?.();
     keyboardActive = false;
     activePointerId = e.pointerId;
@@ -460,16 +517,17 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       // Ignore synthetic events without active pointer capture
     }
 
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    previewIdx = engine.hitTest(wx, wy);
+    const pt = clientToWorld(e.clientX, e.clientY);
+    previewIdx = engine.hitTest(pt.x, pt.y);
   }
 
   function onPointerMove(e) {
+    if (destroyed) return;
     if (activePointerId === null || e.pointerId !== activePointerId) return;
     if (engine.status !== STATUS_PLAYING) return;
-    e.preventDefault();
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    previewIdx = engine.hitTest(wx, wy);
+    if (e.cancelable) e.preventDefault();
+    const pt = clientToWorld(e.clientX, e.clientY);
+    previewIdx = engine.hitTest(pt.x, pt.y);
   }
 
   function endPointer(e, cancelled) {
@@ -482,12 +540,12 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       // Ignore release errors
     }
 
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    const releaseIdx = engine.hitTest(wx, wy);
+    const pt = clientToWorld(e.clientX, e.clientY);
+    const releaseIdx = engine.hitTest(pt.x, pt.y);
     activePointerId = null;
     previewIdx = -1;
 
-    if (cancelled || engine.status !== STATUS_PLAYING) return;
+    if (destroyed || cancelled || engine.status !== STATUS_PLAYING) return;
     if (releaseIdx >= 0) {
       engine.toggle(releaseIdx);
       handleEngineEvents();
@@ -508,7 +566,28 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   }
 
   function onKeyDown(e) {
+    if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.isContentEditable ||
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.closest?.("input, textarea, select"))
+    ) {
+      return;
+    }
+
     const code = e.code;
+    const onUiControl = Boolean(
+      target && (target.tagName === "BUTTON" || target.closest?.('[data-ui-control="1"]'))
+    );
+    if (onUiControl && (code === "Space" || code === "Enter")) return;
+
+    if (engine.status !== STATUS_PLAYING) return;
+
     if (
       code === "ArrowUp" ||
       code === "ArrowDown" ||
@@ -537,14 +616,15 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
       keyboardActive = true;
       cursorIdx = r * GRID_SIZE + ((c + 1) % GRID_SIZE);
     } else if (code === "Space" || code === "Enter") {
-      if (!e.repeat && engine.status === STATUS_PLAYING) {
+      if (!e.repeat) {
         keyboardActive = true;
         engine.toggle(cursorIdx);
         handleEngineEvents();
         syncHud(false);
       }
     } else if (code === "KeyR") {
-      if (!e.repeat && engine.status === STATUS_PLAYING) {
+      if (!e.repeat) {
+        e.preventDefault();
         engine.restartLevel();
         handleEngineEvents();
         syncHud(true);
@@ -552,21 +632,24 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     }
   }
 
-  backBtn.addEventListener("click", () => {
+  function onBackClick() {
     backBtn.blur();
     audio?.playUiClick?.(420);
     persistScore();
     onExit?.();
-  });
+  }
 
-  resetBtn.addEventListener("click", () => {
+  function onResetClick() {
     resetBtn.blur();
     if (engine.status === STATUS_PLAYING) {
       engine.restartLevel();
       handleEngineEvents();
       syncHud(true);
     }
-  });
+  }
+
+  backBtn.addEventListener("click", onBackClick);
+  resetBtn.addEventListener("click", onResetClick);
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("pointermove", onPointerMove, { passive: false });
@@ -581,9 +664,12 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
   rafId = requestAnimationFrame(tick);
 
   return function unmountPrismLights() {
+    if (destroyed) return;
     destroyed = true;
     cancelAnimationFrame(rafId);
     persistScore();
+    backBtn.removeEventListener("click", onBackClick);
+    resetBtn.removeEventListener("click", onResetClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
@@ -591,7 +677,11 @@ export function mountPrismLights(container, { audio, getSettings, onExit, onScor
     canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    feel.reset?.();
     cachedBgGrad = null;
+    cachedBgComfort = null;
+    cachedBgH = -1;
+    canvasRect = null;
     container.innerHTML = "";
   };
 }
