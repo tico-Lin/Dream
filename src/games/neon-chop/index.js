@@ -24,7 +24,7 @@ const CHOP_NOTES = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];
 const CHORD_FEVER = [64, 67, 71, 76];
 const CHORD_OVER = [57, 60, 63];
 
-export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.style.position = "relative";
   container.style.overflow = "hidden";
@@ -35,13 +35,20 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   canvas.style.height = "100%";
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹疾斬遊戲畫布");
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-  const engine = new NeonChopEngine("standard");
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+  const engine = new NeonChopEngine("standard", hasDailySeed ? dailySeed : null);
   const feel = new FeelKit();
 
-  let bestScore = loadState().records["neon-chop"]?.bestScore || 0;
+  function readBestForMode(modeId) {
+    const rec = loadState().records["neon-chop"];
+    return rec?.tracks?.[modeId]?.bestScore ?? rec?.bestScore ?? 0;
+  }
+
+  let bestScore = readBestForMode(engine.modeId);
   let scoreSavedForRun = false;
   let elapsed = 0;
   let bannerText = "";
@@ -49,6 +56,26 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   let bannerTimer = 0;
   let lastSideFlash = SIDE_NONE;
   let sideFlashTimer = 0;
+  let resumeGuardUntilMs = 0;
+  let lastChopAudioMs = 0;
+
+  // Dirty-check & zero-GC scratch caches
+  let lastHudScore = -1;
+  let lastHudChops = -1;
+  let lastHudBest = -1;
+  let lastHudPaused = null;
+  let lastHudMode = "";
+  let cachedComboVal = -1;
+  let cachedComboFever = false;
+  let cachedComboText = "";
+  let canvasRect = { left: 0, top: 0 };
+  const tmpPt = { x: 0, y: 0 };
+
+  function audioNow() {
+    if (!audio) return 0;
+    const t = audio.currentTime;
+    return Number.isFinite(t) ? t : 0;
+  }
 
   // Compact top HUD strictly within y < 166 safe zone
   const hud = document.createElement("div");
@@ -97,7 +124,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     "position:absolute;inset:0;z-index:9;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.78);backdrop-filter:blur(6px);padding:20px;";
   pauseOverlay.innerHTML = `
     <div style="width:min(280px,90%);background:rgba(15,23,42,0.95);border:1px solid rgba(56,189,248,0.4);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;">
-      <div style="font-size:12px;letter-spacing:0.14em;color:#38bdf8;margin-bottom:4px;">PAUSED</div>
+      <div style="font-size:12px;letter-spacing:0.14em;color:#38bdf8;margin-bottom:4px;">PAUSED${hasDailySeed ? " · 每日同譜" : ""}</div>
       <h2 id="ncPauseTitle" style="margin:0 0 16px;font-size:22px;font-weight:900;">已暫停</h2>
       <div style="display:flex;flex-direction:column;gap:10px;">
         <button type="button" id="ncResumeBtn" class="primary-btn" style="min-height:46px;font-weight:800;">繼續疾斬</button>
@@ -119,7 +146,8 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.82);backdrop-filter:blur(6px);padding:20px;";
   overlay.innerHTML = `
     <div style="width:min(310px,92%);background:rgba(15,23,42,0.95);border:1px solid rgba(0,245,212,0.35);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;box-shadow:0 18px 40px rgba(0,0,0,0.45);">
-      <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">NEON CHOP</div>
+      <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">NEON CHOP${hasDailySeed ? " · 每日同譜" : ""}</div>
+      <div id="ncNewBestBadge" style="display:none;font-size:12px;font-weight:800;color:#fbbf24;letter-spacing:0.08em;margin-bottom:4px;">NEW BEST · 刷新紀錄</div>
       <h2 id="ncOverTitle" style="margin:0 0 12px;font-size:24px;font-weight:900;">本局結算</h2>
       <div id="ncOverStats" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;font-variant-numeric:tabular-nums;"></div>
       <div style="display:flex;gap:10px;justify-content:center;">
@@ -130,48 +158,67 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   `;
   container.appendChild(overlay);
 
+  const newBestBadge = overlay.querySelector("#ncNewBestBadge");
   const overTitle = overlay.querySelector("#ncOverTitle");
   const overStats = overlay.querySelector("#ncOverStats");
   const retryBtn = overlay.querySelector("#ncRetryBtn");
   const overExitBtn = overlay.querySelector("#ncOverExitBtn");
 
   // Layout transform (360x640 world -> viewport)
+  let viewW = 360;
+  let viewH = 640;
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
   let dpr = 1;
 
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
-    const w = Math.max(320, rect.width || window.innerWidth);
-    const h = Math.max(480, rect.height || window.innerHeight);
+    viewW = Math.max(320, rect.width || window.innerWidth);
+    viewH = Math.max(480, rect.height || window.innerHeight);
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    scale = Math.min(w / WORLD_W, h / WORLD_H);
-    offsetX = (w - WORLD_W * scale) * 0.5;
-    offsetY = (h - WORLD_H * scale) * 0.5;
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+    offsetX = (viewW - WORLD_W * scale) * 0.5;
+    offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
-  function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+  function clientToWorld(clientX, clientY, out) {
+    out.x = (clientX - canvasRect.left - offsetX) / scale;
+    out.y = (clientY - canvasRect.top - offsetY) / scale;
+    return out;
   }
 
   function syncHud() {
-    scoreVal.textContent = engine.score.toLocaleString();
-    chopsVal.textContent = String(engine.chops);
-    bestVal.textContent = bestScore.toLocaleString();
-    pauseBtn.textContent = engine.paused ? "▶" : "⏸";
-    for (let i = 0; i < modeBtns.length; i++) {
-      const btn = modeBtns[i];
-      const active = btn.dataset.mode === engine.modeId;
-      btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
-      btn.style.color = active ? "#00f5d4" : "#cbd5e1";
-      btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.65)";
+    if (engine.score !== lastHudScore) {
+      lastHudScore = engine.score;
+      scoreVal.textContent = engine.score.toLocaleString();
+    }
+    if (engine.chops !== lastHudChops) {
+      lastHudChops = engine.chops;
+      chopsVal.textContent = String(engine.chops);
+    }
+    if (bestScore !== lastHudBest) {
+      lastHudBest = bestScore;
+      bestVal.textContent = bestScore.toLocaleString();
+    }
+    if (engine.paused !== lastHudPaused) {
+      lastHudPaused = engine.paused;
+      pauseBtn.textContent = engine.paused ? "▶" : "⏸";
+    }
+    if (engine.modeId !== lastHudMode) {
+      lastHudMode = engine.modeId;
+      for (let i = 0; i < modeBtns.length; i++) {
+        const btn = modeBtns[i];
+        const active = btn.dataset.mode === engine.modeId;
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        btn.style.borderColor = active ? "#00f5d4" : "rgba(148,163,184,0.28)";
+        btn.style.color = active ? "#00f5d4" : "#cbd5e1";
+        btn.style.background = active ? "rgba(0,245,212,0.14)" : "rgba(15,23,42,0.65)";
+      }
     }
   }
 
@@ -186,36 +233,40 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       if (engine.state !== "playing") return;
       engine.pause();
       pauseOverlay.style.display = "flex";
-      resumeBtn?.focus?.();
+      resumeBtn?.focus?.({ preventScroll: true });
     } else {
       engine.resume();
+      lastTs = performance.now();
+      resumeGuardUntilMs = lastTs + 180;
       pauseOverlay.style.display = "none";
     }
     syncHud();
   }
 
-  function saveFinalScore() {
-    if (scoreSavedForRun) return;
+  function saveFinalScore(playFanfare = true) {
+    if (scoreSavedForRun || engine.score <= 0) return null;
     scoreSavedForRun = true;
     const res = recordGameResult("neon-chop", {
       score: engine.score,
       combo: engine.maxCombo,
       rank: engine.getRank(),
+      trackId: engine.modeId,
     });
-    if (res?.record?.bestScore != null) {
-      bestScore = Math.max(bestScore, res.record.bestScore);
-    }
-    if (res?.isNewBest && audio) {
+    const modeBest = res?.record?.tracks?.[engine.modeId]?.bestScore ?? res?.record?.bestScore ?? engine.score;
+    bestScore = Math.max(bestScore, modeBest);
+    if (playFanfare && (res?.isNewBest || res?.isTrackBest) && audio) {
       audio.playNewBestFanfare();
     }
-    syncHud();
     if (typeof onScoreSaved === "function") {
       onScoreSaved(res);
     }
+    return res;
   }
 
   function showGameOver() {
-    saveFinalScore();
+    const res = saveFinalScore(true);
+    const isBest = Boolean(res?.isNewBest || res?.isTrackBest);
+    newBestBadge.style.display = isBest ? "block" : "none";
     overTitle.textContent = engine.deathReason === "timeout" ? "能量耗盡" : "撞上樹枝";
     overStats.innerHTML = `
       <div style="background:rgba(30,41,59,0.8);border-radius:12px;padding:10px;">
@@ -236,20 +287,24 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
     overlay.style.display = "flex";
-    retryBtn?.focus?.();
+    retryBtn?.focus?.({ preventScroll: true });
   }
 
   function restartGame(nextMode = engine.modeId) {
+    saveFinalScore(false);
     if (audio) {
       audio.unlock();
       audio.playUiClick(660);
     }
     engine.reset(nextMode);
+    bestScore = readBestForMode(engine.modeId);
     feel.reset();
     scoreSavedForRun = false;
     overlay.style.display = "none";
     pauseOverlay.style.display = "none";
     bannerTimer = 0;
+    sideFlashTimer = 0;
+    lastHudBest = -1;
     syncHud();
   }
 
@@ -257,19 +312,22 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     const count = engine.consumeEvents();
     if (count === 0) return;
     const comfort = Boolean(getSettings?.().comfortMode);
+    const gainScale = comfort ? 0.76 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const type = engine.evtType[i];
-      const val = engine.evtValue[i];
       const side = engine.evtSide[i];
 
       if (type === EVT_CHOP) {
         const hitX = TRUNK_X + (side === SIDE_LEFT ? -TRUNK_W * 0.45 : TRUNK_W * 0.45);
         const hitY = STUMP_Y - SEG_H * 0.45;
         const noteIdx = Math.min(CHOP_NOTES.length - 1, engine.combo % CHOP_NOTES.length);
-        if (audio) {
-          audio.playKick(audio.currentTime, 0.34);
-          audio.playLead(audio.currentTime, CHOP_NOTES[noteIdx], 0.085, engine.fever ? 0.2 : 0.14);
+        const nowMs = performance.now();
+        if (audio && nowMs - lastChopAudioMs >= 35) {
+          lastChopAudioMs = nowMs;
+          const t = audioNow();
+          audio.playKick(t, 0.34 * gainScale);
+          audio.playLead(t, CHOP_NOTES[noteIdx], 0.085, (engine.fever ? 0.2 : 0.14) * gainScale);
         }
         const chipCol = engine.fever ? "#fbbf24" : "#00f5d4";
         feel.spawnBurst(hitX, hitY, comfort ? 4 : 8, chipCol, 100, 290, 3.6, comfort);
@@ -280,7 +338,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
         sideFlashTimer = 0.14;
       } else if (type === EVT_FEVER) {
         if (audio) {
-          audio.playChord(audio.currentTime, CHORD_FEVER, 0.38, 0.2);
+          audio.playChord(audioNow(), CHORD_FEVER, 0.38, 0.2 * gainScale);
         }
         feel.spawnRing(TRUNK_X, STUMP_Y - SEG_H, 16, 128, "#fbbf24", 0.42, 3.5, comfort);
         showBanner("FEVER ×1.5!", "#fbbf24", 1.15);
@@ -288,7 +346,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
         const crashX = TRUNK_X + (side === SIDE_LEFT ? -74 : 74);
         const crashY = STUMP_Y - SEG_H * 0.5;
         if (audio) {
-          audio.playChord(audio.currentTime, CHORD_OVER, 0.45, 0.22);
+          audio.playChord(audioNow(), CHORD_OVER, 0.45, 0.22 * gainScale);
         }
         feel.spawnBurst(crashX, crashY, comfort ? 8 : 16, "#fb7185", 110, 320, 4.2, comfort);
         feel.spawnRing(crashX, crashY, 12, 84, "#fb7185", 0.38, 3.6, comfort);
@@ -302,48 +360,59 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function triggerChop(side) {
-    if (engine.state === "gameover") return;
+    if (destroyed || engine.state === "gameover" || engine.paused) return;
+    if (performance.now() < resumeGuardUntilMs) return;
     if (audio) audio.unlock();
-    if (engine.paused) setPaused(false);
     engine.chop(side);
     processEngineEvents();
   }
 
   // Full-screen left/right blind-tap zones below y >= 166
   function onPointerDown(e) {
+    if (destroyed) return;
     if (e.target && e.target.closest && e.target.closest("[data-ui-control], button")) return;
-    if (engine.state === "gameover") return;
-    const pt = clientToWorld(e.clientX, e.clientY);
+    if (engine.state === "gameover" || engine.paused) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const pt = clientToWorld(e.clientX, e.clientY, tmpPt);
     if (pt.y < SAFE_TOP_Y) return;
     e.preventDefault();
     triggerChop(pt.x < WORLD_W * 0.5 ? SIDE_LEFT : SIDE_RIGHT);
   }
 
   function onKeyDown(e) {
+    if (destroyed || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
     if (e.repeat) return;
-    if (e.code === "KeyR") {
-      restartGame();
-      return;
-    }
+
     if (e.code === "KeyP") {
+      if (tag === "BUTTON") return;
       if (engine.state === "playing") setPaused(!engine.paused);
       return;
     }
     if (e.code === "Escape") {
-      if (engine.state === "playing" && !engine.paused) {
-        setPaused(true);
+      if (engine.state === "playing") {
+        setPaused(!engine.paused);
       } else if (typeof onExit === "function") {
+        saveFinalScore(false);
         onExit();
       }
       return;
     }
+    if (e.code === "KeyR") {
+      if (tag === "BUTTON") return;
+      restartGame();
+      return;
+    }
     if (engine.state === "gameover") {
+      if (tag === "BUTTON") return;
       if (e.code === "Space" || e.code === "Enter") {
         e.preventDefault();
         restartGame();
       }
       return;
     }
+    if (engine.paused) return;
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
       e.preventDefault();
       triggerChop(SIDE_LEFT);
@@ -495,14 +564,13 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   let cachedBgGrad = null;
   let cachedBgComfort = null;
 
-  function render() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(comfort) {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Outer letterbox background
     ctx.fillStyle = comfort ? "#0c1220" : "#050914";
-    ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    ctx.fillRect(0, 0, viewW, viewH);
 
     // World space + damped shake
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
@@ -524,13 +592,12 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = cachedBgGrad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-    // Tap feedback glow on left/right half
+    // Tap feedback glow on left/right half (zero-GC alpha)
     if (sideFlashTimer > 0 && !comfort) {
-      const alpha = (sideFlashTimer / 0.14) * 0.12;
-      ctx.fillStyle = engine.fever
-        ? `rgba(251, 191, 36, ${alpha})`
-        : `rgba(0, 245, 212, ${alpha})`;
+      ctx.globalAlpha = (sideFlashTimer / 0.14) * 0.12;
+      ctx.fillStyle = engine.fever ? "#fbbf24" : "#00f5d4";
       ctx.fillRect(lastSideFlash === SIDE_LEFT ? 0 : WORLD_W * 0.5, SAFE_TOP_Y, WORLD_W * 0.5, WORLD_H - SAFE_TOP_Y);
+      ctx.globalAlpha = 1;
     }
 
     // Energy / Tempo bar at y = 172 (safely below HUD y < 166)
@@ -552,16 +619,17 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       ctx.fill();
     }
 
-    // Combo badge under energy bar
+    // Combo badge under energy bar (cached string)
     if (engine.combo >= 3) {
+      if (engine.combo !== cachedComboVal || engine.fever !== cachedComboFever) {
+        cachedComboVal = engine.combo;
+        cachedComboFever = engine.fever;
+        cachedComboText = engine.fever ? `🔥 FEVER ×1.5  ${engine.combo} COMBO` : `${engine.combo} COMBO`;
+      }
       ctx.fillStyle = engine.fever ? "#fbbf24" : "#38bdf8";
       ctx.font = "800 16px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(
-        engine.fever ? `🔥 FEVER ×1.5  ${engine.combo} COMBO` : `${engine.combo} COMBO`,
-        WORLD_W * 0.5,
-        208
-      );
+      ctx.fillText(cachedComboText, WORLD_W * 0.5, 208);
     }
 
     // Ground platform & base stump
@@ -619,6 +687,11 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       ctx.textAlign = "center";
       ctx.fillText("◀ 點左側", WORLD_W * 0.23, STUMP_Y + 46);
       ctx.fillText("點右側 ▶", WORLD_W * 0.77, STUMP_Y + 46);
+      if (hasDailySeed) {
+        ctx.fillStyle = "#00f5d4";
+        ctx.font = "700 12px system-ui, -apple-system, sans-serif";
+        ctx.fillText("每日同譜", WORLD_W * 0.5, STUMP_Y + 64);
+      }
       ctx.restore();
     }
 
@@ -637,21 +710,31 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   }
 
   // Event bindings
-  const onBackClick = () => {
+  const onBackClick = (e) => {
+    if (e?.detail > 0) e.currentTarget?.blur?.();
+    saveFinalScore(false);
     if (audio) audio.playUiClick(540);
     if (typeof onExit === "function") onExit();
   };
-  const onPauseClick = () => {
+  const onPauseClick = (e) => {
+    if (e?.detail > 0) pauseBtn.blur();
     if (audio) audio.playUiClick(620);
     if (engine.state === "playing") setPaused(!engine.paused);
   };
-  const onResumeClick = () => {
+  const onResumeClick = (e) => {
+    if (e?.detail > 0) resumeBtn.blur();
     if (audio) audio.playUiClick(680);
     setPaused(false);
   };
-  const onRestartClick = () => restartGame();
+  const onRestartClick = (e) => {
+    if (e?.detail > 0) e.currentTarget?.blur?.();
+    restartGame();
+  };
   const modeHandlers = modeBtns.map((btn) => {
-    const fn = () => restartGame(btn.dataset.mode);
+    const fn = (e) => {
+      if (e?.detail > 0) btn.blur();
+      restartGame(btn.dataset.mode);
+    };
     btn.addEventListener("click", fn);
     return { btn, fn };
   });
@@ -669,31 +752,33 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
   window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
 
-  resize();
-  syncHud();
-
-  // Main 60/120Hz animation loop
   let rafId = 0;
   let lastTs = performance.now();
   let destroyed = false;
 
+  resize();
+  syncHud();
+
+  // Main 60/120Hz animation loop
   function frame(now) {
     if (destroyed) return;
     const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
     lastTs = now;
-    elapsed += rawDt;
-
     const comfort = Boolean(getSettings?.().comfortMode);
-    feel.step(rawDt, comfort);
-    if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - rawDt);
-    if (sideFlashTimer > 0) sideFlashTimer = Math.max(0, sideFlashTimer - rawDt);
 
-    if (feel.hitStopSec <= 0) {
-      engine.step(rawDt);
-      processEngineEvents();
+    if (!engine.paused) {
+      elapsed += rawDt;
+      feel.step(rawDt, comfort);
+      if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - rawDt);
+      if (sideFlashTimer > 0) sideFlashTimer = Math.max(0, sideFlashTimer - rawDt);
+
+      if (feel.hitStopSec <= 0) {
+        engine.step(rawDt);
+        processEngineEvents();
+      }
     }
 
-    render();
+    render(comfort);
     rafId = requestAnimationFrame(frame);
   }
 
@@ -701,6 +786,8 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
 
   return {
     destroy() {
+      if (destroyed) return;
+      saveFinalScore(false);
       destroyed = true;
       cancelAnimationFrame(rafId);
       backBtn.removeEventListener("click", onBackClick);
@@ -717,6 +804,7 @@ export function mountNeonChop(container, { audio, getSettings, onExit, onScoreSa
       window.removeEventListener("resize", resize);
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      feel.reset();
       cachedBgGrad = null;
       container.innerHTML = "";
     },

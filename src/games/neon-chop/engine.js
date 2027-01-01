@@ -2,7 +2,9 @@
  * Dream 2.0 — NEON CHOP (霓虹疾斬)
  * Pure ESM, zero-dependency, zero-GC Timberman-style rapid chop arcade engine.
  * Uses a Uint8Array(64) ring buffer with mathematically guaranteed solvability
- * (never placing opposite branches on adjacent segments) and preallocated flying-log pool.
+ * (never placing opposite branches on adjacent segments), optional deterministic
+ * per-mode Mulberry32 branch PRNG (isolated from visual flying-log velocity),
+ * and preallocated flying-log pool.
  */
 
 export const WORLD_W = 360;
@@ -57,14 +59,32 @@ export const PACE_MODES = {
   },
 };
 
+const MODE_SEED_SALT = Object.freeze({
+  relaxed: 0x9e3779b9,
+  standard: 0x517cc1b7,
+  challenge: 0x7f4a7c15,
+});
+
+function createMulberry32(seed) {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 const MAX_FLYING_LOGS = 10;
 const MAX_EVENTS = 16;
 const COMBO_WINDOW_SEC = 0.85;
 const FEVER_THRESHOLD = 20;
 
 export class NeonChopEngine {
-  constructor(modeId = "standard") {
+  constructor(modeId = "standard", seed = null) {
     this.modeId = PACE_MODES[modeId] ? modeId : "standard";
+    this._baseSeed = typeof seed === "number" && Number.isFinite(seed) ? seed : null;
+    this._branchRng = Math.random;
     this.ring = new Uint8Array(RING_SIZE);
     this.head = 0;
     this._runLen = 0;
@@ -94,7 +114,7 @@ export class NeonChopEngine {
     this.evtSide = new Uint8Array(MAX_EVENTS);
     this.evtCount = 0;
 
-    this.reset(this.modeId);
+    this.reset(this.modeId, this._baseSeed);
   }
 
   get mode() {
@@ -108,10 +128,19 @@ export class NeonChopEngine {
     return true;
   }
 
-  reset(modeId = this.modeId) {
+  reset(modeId = this.modeId, seed = this._baseSeed) {
     if (PACE_MODES[modeId]) {
       this.modeId = modeId;
     }
+    this._baseSeed = typeof seed === "number" && Number.isFinite(seed) ? seed : null;
+    if (this._baseSeed !== null) {
+      const salt = MODE_SEED_SALT[this.modeId] || MODE_SEED_SALT.standard;
+      const mixed = (((this._baseSeed >>> 0) ^ salt) >>> 0) || 1;
+      this._branchRng = createMulberry32(mixed);
+    } else {
+      this._branchRng = Math.random;
+    }
+
     this.state = "ready"; // "ready" | "playing" | "gameover"
     this.paused = false;
     this.deathReason = "";
@@ -146,10 +175,11 @@ export class NeonChopEngine {
 
   _generateNextBranch(prevSide) {
     const cfg = this.mode;
+    const rng = this._branchRng;
     if (prevSide === SIDE_LEFT || prevSide === SIDE_RIGHT) {
       // Mathematical solvability invariant: never place opposite branch on adjacent segment.
       // Either continue same side (up to 4 in a row) or insert a SIDE_NONE gap to allow switching.
-      if (this._runLen < 4 && Math.random() < cfg.branchChance * 0.52) {
+      if (this._runLen < 4 && rng() < cfg.branchChance * 0.52) {
         this._runLen += 1;
         return prevSide;
       }
@@ -158,15 +188,14 @@ export class NeonChopEngine {
     }
 
     // Previous segment is SIDE_NONE -> safe to place either LEFT or RIGHT (or another gap)
-    if (Math.random() < cfg.branchChance) {
+    if (rng() < cfg.branchChance) {
       // Slight bias toward switching sides for lively rhythm
       let side;
-      if (this._lastBranchSide === SIDE_LEFT) {
-        side = Math.random() < 0.65 ? SIDE_RIGHT : SIDE_LEFT;
-      } else if (this._lastBranchSide === SIDE_RIGHT) {
-        side = Math.random() < 0.65 ? SIDE_LEFT : SIDE_RIGHT;
+      if (this._lastBranchSide === SIDE_LEFT || this._lastBranchSide === SIDE_RIGHT) {
+        const alt = this._lastBranchSide === SIDE_LEFT ? SIDE_RIGHT : SIDE_LEFT;
+        side = rng() < 0.65 ? alt : this._lastBranchSide;
       } else {
-        side = Math.random() < 0.5 ? SIDE_LEFT : SIDE_RIGHT;
+        side = rng() < 0.5 ? SIDE_LEFT : SIDE_RIGHT;
       }
       this._lastBranchSide = side;
       this._runLen = 1;
@@ -201,6 +230,7 @@ export class NeonChopEngine {
     log.active = true;
     log.x = TRUNK_X;
     log.y = STUMP_Y - SEG_H * 0.5;
+    // Cosmetic flying-log physics strictly stays on Math.random() so it never perturbs branch PRNG
     log.vx = dir * (260 + Math.random() * 110);
     log.vy = -130 - Math.random() * 70;
     log.rot = 0;
@@ -218,6 +248,13 @@ export class NeonChopEngine {
 
   resume() {
     this.paused = false;
+  }
+
+  _triggerCrash(targetSide) {
+    this.state = "gameover";
+    this.deathReason = "branch";
+    this._pushEvent(EVT_CRASH, this.score, targetSide);
+    return false;
   }
 
   /**
@@ -239,10 +276,7 @@ export class NeonChopEngine {
     // 1. Check current bottom segment before chopping
     const bottomBranch = this.ring[this.head];
     if (bottomBranch === targetSide) {
-      this.state = "gameover";
-      this.deathReason = "branch";
-      this._pushEvent(EVT_CRASH, this.score, targetSide);
-      return false;
+      return this._triggerCrash(targetSide);
     }
 
     // 2. Chop succeeds: eject bottom log and advance ring buffer
@@ -256,10 +290,7 @@ export class NeonChopEngine {
     // 3. Check newly dropped bottom segment
     const newBottom = this.ring[this.head];
     if (newBottom === targetSide) {
-      this.state = "gameover";
-      this.deathReason = "branch";
-      this._pushEvent(EVT_CRASH, this.score, targetSide);
-      return false;
+      return this._triggerCrash(targetSide);
     }
 
     // 4. Score, combo, fever & energy refill
