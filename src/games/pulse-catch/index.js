@@ -31,6 +31,7 @@ import {
   EVT_MISS,
   EVT_GAME_OVER,
   EVT_BEAT,
+  makeMulberry32,
   PulseCatchEngine,
 } from "./engine.js";
 
@@ -105,22 +106,28 @@ function drawFourPointStar(ctx, cx, cy, outerR, innerR) {
   ctx.closePath();
 }
 
-export function mountPulseCatch(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPulseCatch(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage pulse-catch-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "星雨接接樂遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
   const initialBest = loadState().records["pulse-catch"]?.bestScore || 0;
+  const isDailyRun = Number.isFinite(dailySeed) && dailySeed !== null;
+
+  function createRunRng() {
+    return isDailyRun ? makeMulberry32((dailySeed >>> 0) || 1) : Math.random;
+  }
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <button class="pill-btn" data-ui-control="1" id="pcBackBtn" aria-label="返回大廳">← 大廳</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="pcBackBtn" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box" aria-live="polite">
       <div class="bd-score-val" id="pcScore">0</div>
       <div class="bd-stems">
@@ -129,7 +136,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
         <span class="on" id="pcBest">最佳 ${initialBest.toLocaleString()}</span>
       </div>
     </div>
-    <button class="pill-btn" data-ui-control="1" id="pcRestartBtn" aria-label="重新開始">↻</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="pcRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
 
@@ -137,14 +144,15 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   pauseOverlay.className = "bd-overlay hidden";
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
+  pauseOverlay.setAttribute("aria-labelledby", "pcPauseTitle");
   pauseOverlay.setAttribute("data-ui-control", "1");
   pauseOverlay.innerHTML = `
     <div class="bd-result-card">
-      <h2>已暫停</h2>
+      <h2 id="pcPauseTitle">已暫停</h2>
       <p style="color:var(--muted,#94a3b8);margin:0 0 14px;font-size:14px;">隨時準備好再繼續接星</p>
       <div class="bd-result-actions">
-        <button class="primary-btn" data-ui-control="1" id="pcResumeBtn">繼續遊戲</button>
-        <button class="ghost-btn" data-ui-control="1" id="pcPauseRestartBtn">重新開始</button>
+        <button type="button" class="primary-btn" data-ui-control="1" id="pcResumeBtn">繼續遊戲</button>
+        <button type="button" class="ghost-btn" data-ui-control="1" id="pcPauseRestartBtn">重新開始</button>
       </div>
     </div>
   `;
@@ -154,6 +162,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "pcResultTitle");
   overlay.setAttribute("data-ui-control", "1");
   overlay.innerHTML = `
     <div class="bd-result-card">
@@ -166,8 +175,8 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
         <div><span>最高連擊</span><strong id="pcFinalCombo">0</strong></div>
       </div>
       <div class="bd-result-actions">
-        <button class="primary-btn" data-ui-control="1" id="pcPlayAgainBtn">再來一局</button>
-        <button class="ghost-btn" data-ui-control="1" id="pcReturnHubBtn">返回大廳</button>
+        <button type="button" class="primary-btn" data-ui-control="1" id="pcPlayAgainBtn">再來一局</button>
+        <button type="button" class="ghost-btn" data-ui-control="1" id="pcReturnHubBtn">返回大廳</button>
       </div>
     </div>
   `;
@@ -189,7 +198,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   const playAgainBtn = overlay.querySelector("#pcPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#pcReturnHubBtn");
 
-  const engine = new PulseCatchEngine();
+  const engine = new PulseCatchEngine({ rng: createRunRng() });
   const feel = new FeelKit(110, 18);
 
   // Viewport & coordinate mapping (360x640 logical space centered cleanly)
@@ -228,6 +237,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   let lastTs = 0;
   let bgGrad = null;
   let bgGradComfort = null;
+  let canvasRect = null;
 
   function isComfort() {
     return Boolean(getSettings?.().comfortMode);
@@ -250,6 +260,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
 
     bgGrad = null;
     bgGradComfort = null;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function syncHud(force = false) {
@@ -298,12 +309,13 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
     finalScoreEl.textContent = engine.score.toLocaleString();
     finalBestEl.textContent = bestScore.toLocaleString();
     finalComboEl.textContent = String(engine.maxCombo);
+    const dailyTag = isDailyRun ? "・每日同盤" : "";
     resultSubEl.textContent =
       engine.perfectCount > 0
-        ? `核心完美接取 ${engine.perfectCount} 次 · 準確率 ${engine.getAccuracy()}%`
-        : `成功接取 ${engine.caughtCount} 顆星 · 點擊再挑戰`;
+        ? `核心完美接取 ${engine.perfectCount} 次 · 準確率 ${engine.getAccuracy()}%${dailyTag}`
+        : `成功接取 ${engine.caughtCount} 顆星${dailyTag} · 點擊再挑戰`;
 
-    const now = audio?.ctx?.currentTime || 0;
+    const now = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
     if (!saved?.isNewBest) {
       audio?.playChord?.(now + 0.04, CHORD_OVER, 0.44, isComfort() ? 0.11 : 0.15, true);
     }
@@ -332,6 +344,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   }
 
   function startNewRun() {
+    persistScore();
     pauseOverlay.classList.add("hidden");
     overlay.classList.add("hidden");
     activePointerId = -1;
@@ -339,7 +352,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
     keyRight = false;
     resultRecorded = false;
     perfectToastTimer = 0;
-    engine.reset({ startPlaying: false });
+    engine.reset({ rng: createRunRng(), startPlaying: false });
     feel.reset();
     lastTs = 0;
     syncHud(true);
@@ -348,7 +361,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   function handleEngineEvents(flags) {
     if (!flags) return;
     const comfort = isComfort();
-    const nowSec = audio?.ctx?.currentTime || 0;
+    const nowSec = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
     const nowMs = performance.now();
     const ex = engine.lastEventX;
     const ey = engine.lastEventY;
@@ -388,7 +401,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
         if (beatMod === 0 || beatMod === 2) {
           audio?.playKick?.(nowSec, comfort ? 0.32 : 0.48);
         } else {
-          audio?.playHat?.(nowSec, comfort ? 0.12 : 0.18);
+          audio?.playHat?.(nowSec, false, comfort ? 0.12 : 0.18);
         }
       }
       if (engine.combo >= 16 && (engine._beatIndex & 1) === 0) {
@@ -403,7 +416,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
   }
 
   function clientXToWorldX(clientX) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
     if (rect.width <= 0 || scale <= 0) return WORLD_W * 0.5;
     return (clientX - rect.left - offsetX) / scale;
   }
@@ -431,6 +444,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
     if (engine.status === STATUS_READY) {
       engine.start();
     }
+    canvasRect = canvas.getBoundingClientRect();
     // On direct tap/mouse down, smoothly move to pointer X if outside thumb offset drag
     if (e.pointerType !== "touch") {
       engine.setCatcherX(clientXToWorldX(e.clientX));
@@ -474,6 +488,8 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
 
   function onKeyDown(e) {
     if (destroyed) return;
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const key = e.key;
@@ -485,22 +501,9 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
       } else if (engine.status === STATUS_PAUSED) {
         e.preventDefault();
         resumeGame();
-      }
-      return;
-    }
-
-    if (engine.status === STATUS_OVER) {
-      if (key === "Enter" || key === " ") {
+      } else if (key === "Escape" && engine.status === STATUS_OVER) {
         e.preventDefault();
-        playAgainBtn.click();
-      }
-      return;
-    }
-
-    if (engine.status === STATUS_PAUSED) {
-      if (key === "Enter" || key === " ") {
-        e.preventDefault();
-        resumeBtn.click();
+        onReturnHubClick();
       }
       return;
     }
@@ -513,6 +516,26 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
       return;
     }
 
+    if (engine.status === STATUS_OVER) {
+      if ((key === "Enter" || key === " ") && tag !== "BUTTON") {
+        if (e.repeat) return;
+        e.preventDefault();
+        playAgainBtn.click();
+      }
+      return;
+    }
+
+    if (engine.status === STATUS_PAUSED) {
+      if ((key === "Enter" || key === " ") && tag !== "BUTTON") {
+        if (e.repeat) return;
+        e.preventDefault();
+        resumeBtn.click();
+      }
+      return;
+    }
+
+    if ((key === "Enter" || key === " ") && tag === "BUTTON") return;
+
     if (key === "ArrowLeft" || key === "a" || key === "A") {
       e.preventDefault();
       audio?.unlock?.();
@@ -524,6 +547,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
       keyRight = true;
       syncKeyboardDir();
     } else if ((key === " " || key === "Enter") && engine.status === STATUS_READY) {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       engine.start();
@@ -808,6 +832,7 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
 
   return {
     destroy() {
+      persistScore();
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
       backBtn.removeEventListener("click", onBackClick);
@@ -827,6 +852,9 @@ export function mountPulseCatch(container, { audio, getSettings, onExit, onScore
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
       feel.reset();
+      bgGrad = null;
+      bgGradComfort = null;
+      canvasRect = null;
       container.innerHTML = "";
     },
   };
