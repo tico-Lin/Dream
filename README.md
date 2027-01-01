@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.98.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.99.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.99.0**：主軸 D 王牌深化《霓虹聚塊 BLOCK FLUX》接入 `dailySeed` 每日同盤（全館第 14 款，邏輯益智象限 4/15→5/15）× 修復重複計分與鍵盤焦點劫持、零重排拖曳與零 GC 強化 — 維持 `engine.js` 零改動、零新增 CSS 與 Test 59 零壓力慣例，建構與重開皆重建 `makeMulberry32(dailySeed)` 確保同日重開完全同盤並於結算副標顯示 `・每日同盤`；補齊 `resultRecorded` 防呆杜絕單局重複累計 `plays`；修正 `onKeyDown` 按鈕／表單焦點劫持、`meta`/`ctrl`/`alt` 修飾鍵、`e.repeat` 連發、拖曳期間鍵盤狀態競爭並補上 `Escape` 取消／返回與結算 `R` 重開；快取 `canvasRect` 與純量 `dragVx`/`dragVy` 消除拖曳重排與每幀物件 GC；對齊 `audioNow` 與 `comfortMode` 柔音增益、補齊 `canvas`/`overlay` ARIA 與 `preventScroll` 焦點、清理 5 處死碼並強化 `destroy()` 釋放，全館 30/30 通用合約測試通過。
 - **v2.98.0**：主軸 D 王牌深化《霓虹四子棋 NEON CONNECT》修復行動端觸控退出死路 × 共用 `.bd-hud` 零新 CSS 對齊、零 GC `setLineDash` 與鍵盤／卸載強化 — 維持 `engine.js` 零改動與 Test 59 零壓力回合制慣例，補齊符合 44px 觸控熱區與 `360×640` 安全區之 `← 大廳`／`↻` 按鈕及 `aria-live="polite"` 計分盒、修復 `Ctrl/Cmd+R` 瀏覽器重整劫持與 `SELECT` 守衛、外提 `LANDING_DASH`/`EMPTY_DASH` 消除每幀陣列 GC、4 處音訊改用 `audioNow` 與 `comfortMode` 柔音、清理未用 import 與補齊 `destroy()` 存分／`feel.reset()`／快取釋放，並將 `v2.85.0–v2.92.0` 收斂至歷史折疊區，全館 30/30 通用合約測試通過。
 - **v2.97.0**：主軸 D 王牌深化《棱鏡點格 PRISM BOXES》接入 `dailySeed` 每日同盤（全館第 13 款，策略對弈象限 1/4→2/4）× FeelKit 8 參數護眼、零重複音效與鍵盤焦點防劫持 — 維持 `engine.js` 零改動與 2P 單人榜隔離，移除與大廳重複之 `playNewBestFanfare()`、補齊 4 處 `audioNow` 時鐘與護眼柔音、升級 4 處舊版 FeelKit 呼叫為標準 8 參數並修正 `feel.render(ctx)`、快取 `canvasRect` 與重用 `pointerWorld` 消除移動熱路徑 GC、補齊 `canvas`/`overlay` `aria-label`、`preventScroll` 焦點、`onKeyDown` 修飾鍵／重複鍵／按鈕焦點守衛、`startNewRun()` 先存檔與 `destroy()` 完整清理，全館 30/30 通用合約測試通過（44/44 卡帶全綠）。
 - **v2.96.0**：主軸 D 王牌深化《星軌彈射 STAR RICOCHET》接入 `dailySeed` 每日同盤（全館第 12 款，物理彈射象限 1/10→2/10）× 連射瞄準劫持修復、FeelKit 8 參數 `comfortMode` 與零 GC 強化 — 保留 `engine.js` 零改動與 Test 59 零壓力慣例，修復拖曳中按鍵發射導致後續彈珠遭指標改向之缺陷與重開／結算 HUD 髒快取失步，升級 3 處 `FeelKit.spawnBurst` 為標準 8 參數並補齊發射 `playKick` 護眼音量衰減、改用純數字快取消除 `render()` 每幀漸層鍵字串配置、移除冗餘 `loadState()` 與死碼備援、補齊 `canvas`/`overlay` `aria-label`、`#srScore` `aria-live="polite"`、結算 `KeyR`/`Space`/`Enter` 快速重開與具名監聽器／`feel.reset()` 完整卸載，新增 Test 30（30/30 PASS）。
