@@ -30,6 +30,7 @@ import {
   EVT_BOOM,
   PRISM_SWEEP_MODES,
   PrismSweepEngine,
+  makeMulberry32,
   normalizeDifficulty,
 } from "./engine.js";
 
@@ -37,6 +38,7 @@ const REVEAL_PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79];
 const CHORD_WIN = [60, 64, 67, 71, 74];
 const CHORD_LOST = [55, 58, 62];
 const NUM_LABELS = ["", "1", "2", "3", "4", "5", "6", "7", "8"];
+const DAILY_MODE_SALT = { easy: 0x243f6a88, standard: 0x85a308d3, challenge: 0x13198a2e };
 
 // High-contrast vivid palette (dark slate surface + neon accents)
 const VIVID_PALETTE = {
@@ -202,12 +204,13 @@ function drawMineIcon(ctx, cx, cy, size, color, coreColor) {
   ctx.restore();
 }
 
-export function mountPrismSweep(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismSweep(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "game-stage prism-sweep-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  canvas.setAttribute("aria-label", "稜鏡掃雷遊戲畫布");
   canvas.style.touchAction = "none";
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
@@ -227,7 +230,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <button class="pill-btn" data-ui-control="1" id="psBackBtn" aria-label="返回大廳">← 大廳</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="psBackBtn" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box" aria-live="polite">
       <div class="bd-score-val" id="psScore">0</div>
       <div class="bd-stems">
@@ -235,7 +238,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
         <span class="on" id="psBest">最佳 ${initialBest.toLocaleString()}</span>
       </div>
     </div>
-    <button class="pill-btn" data-ui-control="1" id="psRestartBtn" aria-label="重新開始">↻</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="psRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
 
@@ -258,6 +261,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "psResultTitle");
   overlay.innerHTML = `
     <div class="bd-result-card">
       <div class="bd-result-rank" id="psResultRank">S</div>
@@ -269,8 +273,8 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
         <div><span>連勝局數</span><strong id="psFinalStreak">0</strong></div>
       </div>
       <div class="bd-result-actions">
-        <button class="primary-btn" id="psPrimaryActionBtn">下一局 ▸</button>
-        <button class="ghost-btn" id="psReturnHubBtn">返回大廳</button>
+        <button type="button" class="primary-btn" id="psPrimaryActionBtn">下一局 ▸</button>
+        <button type="button" class="ghost-btn" id="psReturnHubBtn">返回大廳</button>
       </div>
     </div>
   `;
@@ -290,8 +294,18 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   const primaryActionBtn = overlay.querySelector("#psPrimaryActionBtn");
   const returnHubBtn = overlay.querySelector("#psReturnHubBtn");
 
+  const hasDailySeed = Number.isFinite(dailySeed);
+
+  function createRunRng(mode, boardIndex = 0) {
+    if (!hasDailySeed) return Math.random;
+    const salt = DAILY_MODE_SALT[mode] || 0;
+    const seed = ((dailySeed >>> 0) ^ salt ^ Math.imul(boardIndex + 1, 0x9e3779b1)) >>> 0;
+    return makeMulberry32(seed);
+  }
+
   const engine = new PrismSweepEngine({
     difficulty: selectedMode,
+    rng: createRunRng(selectedMode, 0),
   });
   const feel = new FeelKit(96, 16);
 
@@ -320,6 +334,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   let lastHudMines = 999;
   let bestScore = initialBest;
   let lastHudBest = initialBest;
+  let lastPersistedScore = 0;
 
   let destroyed = false;
   let rafId = 0;
@@ -397,7 +412,8 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   }
 
   function persistBestScore() {
-    if (engine.score <= 0) return;
+    if (engine.score <= 0 || engine.score === lastPersistedScore) return;
+    lastPersistedScore = engine.score;
     const saved = recordGameResult("prism-sweep", {
       score: engine.score,
       combo: engine.streak,
@@ -422,17 +438,18 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     finalBestEl.textContent = bestScore.toLocaleString();
     finalStreakEl.textContent = String(engine.streak);
 
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
     if (won) {
       resultTitleEl.textContent = "盤面清空！";
-      resultSubEl.textContent = `${PRISM_SWEEP_MODES[selectedMode].label} · 連勝 ${engine.streak} 局 · 繼續挑戰下一盤`;
+      resultSubEl.textContent = `${PRISM_SWEEP_MODES[selectedMode].label} · 連勝 ${engine.streak} 局 · 繼續挑戰下一盤${dailySuffix}`;
       primaryActionBtn.textContent = "下一局 ▸";
       primaryActionBtn.dataset.mode = "next";
     } else {
       resultTitleEl.textContent = "觸發地雷";
       resultSubEl.textContent =
         engine.boardsCleared > 0
-          ? `${PRISM_SWEEP_MODES[selectedMode].label} · 本輪完成 ${engine.boardsCleared} 局 · 點擊立即重開`
-          : `${PRISM_SWEEP_MODES[selectedMode].label} · 首擊必安全，試著用插旗標記推演地雷`;
+          ? `${PRISM_SWEEP_MODES[selectedMode].label} · 本輪完成 ${engine.boardsCleared} 局 · 點擊立即重開${dailySuffix}`
+          : `${PRISM_SWEEP_MODES[selectedMode].label} · 首擊必安全，試著用插旗標記推演地雷${dailySuffix}`;
       primaryActionBtn.textContent = "再來一局";
       primaryActionBtn.dataset.mode = "restart";
     }
@@ -445,7 +462,8 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
 
   function handleActionEvents(flags, comfort) {
     if (!flags) return;
-    const now = audio?.ctx?.currentTime || 0;
+    const now = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     if (flags & EVT_FLAG) {
       audio?.playUiClick?.(760);
@@ -465,7 +483,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
       const steps = Math.min(5, Math.max(1, Math.ceil(opened / 3)));
       for (let i = 0; i < steps; i++) {
         const midi = REVEAL_PENTATONIC[(i + Math.min(3, engine.streak)) % REVEAL_PENTATONIC.length];
-        audio?.playLead?.(now + i * 0.04, midi, 0.14, 0.15, false);
+        audio?.playLead?.(now + i * 0.04, midi, 0.14, 0.15 * gainScale, false);
       }
       if (engine.lastActionCell >= 0) {
         const pt = cellCenter(engine.lastActionCell);
@@ -478,14 +496,13 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     }
 
     if (flags & EVT_WIN) {
-      audio?.playChord?.(now, CHORD_WIN, 0.55, 0.18, true);
-      audio?.playNewBestFanfare?.();
+      audio?.playChord?.(now, CHORD_WIN, 0.55, 0.18 * gainScale, true);
       feel.spawnBurst(boardX + boardW * 0.5, boardY + boardH * 0.5, comfort ? 12 : 24, comfort ? "#82b98f" : "#4ade80", 90, 260, 4, comfort);
       feel.vibrate([16, 40, 24], comfort);
       showOverlay(true);
     } else if (flags & EVT_BOOM) {
-      audio?.playKick?.(now, 0.85);
-      audio?.playChord?.(now + 0.04, CHORD_LOST, 0.42, 0.16, true);
+      audio?.playKick?.(now, 0.85 * gainScale);
+      audio?.playChord?.(now + 0.04, CHORD_LOST, 0.42, 0.16 * gainScale, true);
       if (engine.lastActionCell >= 0) {
         const pt = cellCenter(engine.lastActionCell);
         feel.spawnBurst(pt.x, pt.y, comfort ? 10 : 22, comfort ? "#d48a8a" : "#f87171", 90, 280, 4.2, comfort);
@@ -500,8 +517,13 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
   }
 
   function startNewBoard(keepStreak) {
+    if (!keepStreak) {
+      persistBestScore();
+      lastPersistedScore = 0;
+    }
     hideOverlay();
-    engine.reset({ keepStreak });
+    const boardIndex = keepStreak ? engine.boardsCleared : 0;
+    engine.reset({ keepStreak, rng: createRunRng(selectedMode, boardIndex) });
     if (!keepStreak) flagMode = false;
     feel.reset();
     syncHud();
@@ -521,8 +543,9 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     }
     bestScore = readTierBest(selectedMode);
     lastHudBest = -1;
+    lastPersistedScore = 0;
     hideOverlay();
-    engine.reset({ keepStreak: false, difficulty: selectedMode });
+    engine.reset({ keepStreak: false, difficulty: selectedMode, rng: createRunRng(selectedMode, 0) });
     flagMode = false;
     cursorCol = Math.floor(engine.cols / 2);
     cursorRow = Math.floor(engine.rows / 2);
@@ -584,8 +607,34 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (!overlay.classList.contains("hidden")) {
+      if (e.repeat) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onReturnHubClick();
+        return;
+      }
+      if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        audio?.unlock?.();
+        startNewBoard(false);
+        return;
+      }
       if (e.key === "Enter" || e.key === " ") {
+        if (isButtonFocus) return;
         e.preventDefault();
         primaryActionBtn.click();
       }
@@ -610,6 +659,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
       showCursor = true;
       cursorRow = (cursorRow + 1) % engine.rows;
     } else if (key === "f" || key === "F" || key === " ") {
+      if (e.repeat || (key === " " && isButtonFocus)) return;
       e.preventDefault();
       if (showCursor) {
         audio?.unlock?.();
@@ -619,12 +669,14 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
         toggleMode();
       }
     } else if (key === "Enter") {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       audio?.unlock?.();
       showCursor = true;
       const flags = flagMode ? engine.toggleFlag(cursorCol, cursorRow) : engine.reveal(cursorCol, cursorRow);
       handleActionEvents(flags, isComfort());
     } else if (key === "r" || key === "R") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       startNewBoard(false);
@@ -821,7 +873,7 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
     if (engine.status === STATUS_READY && boardY >= 140) {
       ctx.font = "600 12px system-ui, -apple-system, sans-serif";
       ctx.fillStyle = pal.subText;
-      ctx.fillText("首擊必安全 · 單點數字可連鎖展開", viewW * 0.5, boardY - 16);
+      ctx.fillText(hasDailySeed ? "每日同盤 · 首擊必安全 · 單點數字連鎖展開" : "首擊必安全 · 單點數字可連鎖展開", viewW * 0.5, boardY - 16);
     }
 
     // FeelKit particles & rings
@@ -891,6 +943,8 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
 
   return {
     destroy() {
+      if (destroyed) return;
+      persistBestScore();
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
       modeBar.removeEventListener("click", onModeBarClick);
@@ -903,6 +957,8 @@ export function mountPrismSweep(container, { audio, getSettings, onExit, onScore
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", computeLayout);
       feel.reset();
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
