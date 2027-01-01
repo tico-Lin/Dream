@@ -3,8 +3,9 @@
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 166 safe zone),
  * WCAG AAA 58x58px dual-coded color+emblem swatch buttons (Circle/Square/Triangle/Diamond/Plus),
  * tap-swatch OR tap-board-tile instant flood, unified owned-territory luminous contour,
- * pentatonic ascending wave arpeggio, comfortMode low-glare palette, desktop 1-5 / Arrow / Enter
- * keyboard parity, and strict Test 59 zero-pressure compliance (never pops pause modals on focus loss).
+ * deterministic dailySeed support across boards & restarts, pentatonic ascending wave arpeggio
+ * with throttle & comfortMode gain scaling, desktop 1-5 / Arrow / Enter keyboard parity,
+ * and strict Test 59 zero-pressure compliance.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -39,24 +40,26 @@ import {
   ChromaFloodEngine,
 } from "./engine.js";
 
+const FLOOD_AUDIO_THROTTLE_MS = 75;
+const KEY_LABELS = Object.freeze(["1", "2", "3", "4", "5"]);
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_CLEAR = [60, 64, 67, 72];
 const CHORD_OVER = [55, 58, 62];
 
 const VIVID_COLORS = [
-  { fill: "#22d3ee", stroke: "#cffafe", emblem: "#083344", label: "青圓" }, // 0: Circle
-  { fill: "#f472b6", stroke: "#fce7f3", emblem: "#500724", label: "粉方" }, // 1: Square
-  { fill: "#fbbf24", stroke: "#fef3c7", emblem: "#451a03", label: "金角" }, // 2: Triangle
-  { fill: "#34d399", stroke: "#d1fae5", emblem: "#064e3b", label: "翠菱" }, // 3: Diamond
-  { fill: "#a78bfa", stroke: "#ede9fe", emblem: "#2e1065", label: "紫十" }, // 4: Plus
+  { fill: "#22d3ee", stroke: "#cffafe", emblem: "#083344" }, // 0: Circle
+  { fill: "#f472b6", stroke: "#fce7f3", emblem: "#500724" }, // 1: Square
+  { fill: "#fbbf24", stroke: "#fef3c7", emblem: "#451a03" }, // 2: Triangle
+  { fill: "#34d399", stroke: "#d1fae5", emblem: "#064e3b" }, // 3: Diamond
+  { fill: "#a78bfa", stroke: "#ede9fe", emblem: "#2e1065" }, // 4: Plus
 ];
 
 const COMFORT_COLORS = [
-  { fill: "#5ca9c4", stroke: "#cbd5e1", emblem: "#102330", label: "青圓" },
-  { fill: "#c97ba3", stroke: "#e2e8f0", emblem: "#2b1622", label: "粉方" },
-  { fill: "#cfb05c", stroke: "#e2e8f0", emblem: "#2a2210", label: "金角" },
-  { fill: "#63b393", stroke: "#cbd5e1", emblem: "#112820", label: "翠菱" },
-  { fill: "#9586c9", stroke: "#e2e8f0", emblem: "#1f1b33", label: "紫十" },
+  { fill: "#5ca9c4", stroke: "#cbd5e1", emblem: "#102330" },
+  { fill: "#c97ba3", stroke: "#e2e8f0", emblem: "#2b1622" },
+  { fill: "#cfb05c", stroke: "#e2e8f0", emblem: "#2a2210" },
+  { fill: "#63b393", stroke: "#cbd5e1", emblem: "#112820" },
+  { fill: "#9586c9", stroke: "#e2e8f0", emblem: "#1f1b33" },
 ];
 
 const VIVID_UI = {
@@ -67,9 +70,7 @@ const VIVID_UI = {
   contour: "#f8fafc",
   contourGlow: "rgba(248, 250, 252, 0.45)",
   barBg: "rgba(30, 41, 59, 0.85)",
-  barFill: "#22d3ee",
   textMain: "#f8fafc",
-  textSub: "rgba(203, 213, 225, 0.82)",
   cursorStroke: "#fbbf24",
 };
 
@@ -81,22 +82,18 @@ const COMFORT_UI = {
   contour: "#e2e8f0",
   contourGlow: "rgba(226, 232, 240, 0.28)",
   barBg: "rgba(38, 46, 66, 0.85)",
-  barFill: "#5ca9c4",
   textMain: "#e2e8f0",
-  textSub: "rgba(203, 213, 225, 0.72)",
   cursorStroke: "#cfb05c",
 };
 
 /**
  * Dual-coded geometric emblem renderer so all 5 colors remain distinct even in grayscale.
+ * Zero ctx.save()/restore() per tile: callers set lineCap/lineJoin once per batch.
  */
 function drawEmblem(ctx, colorIdx, cx, cy, r, strokeColor) {
-  ctx.save();
   ctx.fillStyle = strokeColor;
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = Math.max(1.8, r * 0.28);
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
 
   if (colorIdx === 0) {
     // 0: Circle ring
@@ -104,7 +101,7 @@ function drawEmblem(ctx, colorIdx, cx, cy, r, strokeColor) {
     ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
     ctx.stroke();
   } else if (colorIdx === 1) {
-    // 1: Solid rounded square
+    // 1: Solid square
     const s = r * 0.64;
     ctx.fillRect(cx - s, cy - s, s * 2, s * 2);
   } else if (colorIdx === 2) {
@@ -134,16 +131,26 @@ function drawEmblem(ctx, colorIdx, cx, cy, r, strokeColor) {
     ctx.lineTo(cx, cy + arm);
     ctx.stroke();
   }
-  ctx.restore();
 }
 
-export function mountChromaFlood(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountChromaFlood(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const dailyBaseSeed = hasDailySeed ? Math.trunc(dailySeed) >>> 0 : null;
+
+  function resolveRunSeed() {
+    if (dailyBaseSeed !== null) {
+      return ((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1;
+    }
+    return ((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0) || 1;
+  }
+
   container.innerHTML = "";
   container.className = "game-stage chroma-flood-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "光域擴散 CHROMA FLOOD 染域棋盤，可使用 1 至 5 鍵或方向鍵與 Enter 填色");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -169,6 +176,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "cfResultTitle");
   overlay.setAttribute("data-ui-control", "1");
   overlay.innerHTML = `
     <div class="bd-result-card">
@@ -203,11 +211,14 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   const playAgainBtn = overlay.querySelector("#cfPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#cfReturnHubBtn");
 
-  const engine = new ChromaFloodEngine({ seed: Date.now() >>> 0 });
+  const engine = new ChromaFloodEngine({ seed: resolveRunSeed() });
   const feel = new FeelKit();
 
   let bestScore = initialBest;
   let savedRun = false;
+  let isNewBestRun = false;
+  let fanfarePlayed = false;
+  let lastFloodAudioMs = 0;
   let destroyed = false;
   let rafId = 0;
   let lastFrameMs = 0;
@@ -219,7 +230,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   let toastText = "";
   let toastTimer = 0;
 
-  // Layout scalars
+  // Layout scalars & zero-GC scratch
   let viewW = WORLD_W;
   let viewH = WORLD_H;
   let dpr = 1;
@@ -227,23 +238,35 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   let offsetX = 0;
   let offsetY = 0;
   let canvasRect = null;
+  const tmpPt = { x: 0, y: 0 };
   let bgGrad = null;
+  let bgGradH = 0;
   let lastComfort = null;
 
-  // Dirty-checked HUD scalars
+  // Dirty-checked HUD & canvas text caches
   let lastHudScore = -1;
   let lastHudMoves = -1;
   let lastHudStreak = -1;
   let lastHudBest = -1;
+  let lastBarOwned = -1;
+  let lastBarBoard = -1;
+  let cachedBarText = "";
+  let cachedHintBoardIdx = -1;
+  let cachedHintColor = -1;
 
   function isComfort() {
     return Boolean(getSettings?.()?.comfortMode);
   }
 
+  function getAudioNow() {
+    return Number.isFinite(audio?.currentTime) ? audio.currentTime : 0;
+  }
+
   function computeLayout() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
-    viewW = Math.max(320, rect.width || window.innerWidth);
-    viewH = Math.max(480, rect.height || window.innerHeight);
+    viewW = Math.max(320, rect.width || window.innerWidth || WORLD_W);
+    viewH = Math.max(480, rect.height || window.innerHeight || WORLD_H);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(viewW * dpr);
     canvas.height = Math.round(viewH * dpr);
@@ -253,16 +276,17 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
-    canvasRect = canvas.getBoundingClientRect();
+    canvasRect = rect;
     bgGrad = null;
+    bgGradH = 0;
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvasRect || canvas.getBoundingClientRect();
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+    const left = canvasRect ? canvasRect.left || 0 : 0;
+    const top = canvasRect ? canvasRect.top || 0 : 0;
+    tmpPt.x = (clientX - left - offsetX) / scale;
+    tmpPt.y = (clientY - top - offsetY) / scale;
+    return tmpPt;
   }
 
   function syncHud(force = false) {
@@ -286,70 +310,100 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   }
 
   function persistScore() {
-    if (savedRun || engine.score <= 0) return;
+    if (savedRun || engine.score <= 0) return false;
     savedRun = true;
     const prevBest = bestScore;
     const saved = recordGameResult("chroma-flood", {
-        score: engine.score,
-        combo: engine.bestStreak,
-        rank: engine.score >= 4500 ? "S" : engine.score >= 2600 ? "A" : engine.score >= 1200 ? "B" : "C",
-        extra: { boardsCleared: engine.boardsCleared },
-      });
+      score: engine.score,
+      combo: engine.bestStreak,
+      rank: engine.score >= 4500 ? "S" : engine.score >= 2600 ? "A" : engine.score >= 1200 ? "B" : "C",
+    });
     bestScore = Math.max(prevBest, saved?.record?.bestScore || engine.score);
+    isNewBestRun = Boolean(saved?.isNewBest ?? engine.score > prevBest);
     onScoreSaved?.(saved);
+    return isNewBestRun;
   }
 
   function showGameOver() {
-    persistScore();
+    const isNewBest = persistScore() || isNewBestRun;
+    if (isNewBest && !fanfarePlayed) {
+      fanfarePlayed = true;
+      audio?.playNewBestFanfare?.();
+    }
     const s = engine.score;
     const rank = s >= 4500 ? "S" : s >= 2600 ? "A" : s >= 1200 ? "B" : "C";
+    const dailyPrefix = hasDailySeed ? "每日同盤 · " : "";
+    const recordPrefix = isNewBest ? "刷新紀錄！ · " : "";
     resultRankEl.textContent = rank;
     resultTitleEl.textContent = engine.boardsCleared > 0 ? `完成 ${engine.boardsCleared} 盤染域` : "步數耗盡";
-    resultSubEl.textContent = `最終覆蓋 ${engine.ownedCount}% · 按再來一局重新挑戰`;
+    resultSubEl.textContent = `${dailyPrefix}${recordPrefix}最終覆蓋 ${engine.ownedCount}% · 按再來一局重新挑戰`;
     finalScoreEl.textContent = s.toLocaleString();
     finalBestEl.textContent = Math.max(bestScore, s).toLocaleString();
     finalBoardsEl.textContent = String(engine.boardsCleared);
     overlay.classList.remove("hidden");
+    playAgainBtn.focus?.({ preventScroll: true });
   }
 
   function startNewRun() {
+    if (destroyed) return;
+    persistScore();
     savedRun = false;
+    isNewBestRun = false;
+    fanfarePlayed = false;
+    lastFloodAudioMs = 0;
     pressedSwatch = -1;
     kbCursor = -1;
     toastText = "";
     toastTimer = 0;
+    cachedHintBoardIdx = -1;
+    cachedHintColor = -1;
     overlay.classList.add("hidden");
-    engine.reset((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+    engine.reset(resolveRunSeed());
     feel.reset();
     syncHud(true);
   }
 
-  function playFloodAudio(captured) {
+  function playFloodAudio(captured, comfort) {
     if (!audio) return;
+    const nowMs = performance.now();
+    if (nowMs - lastFloodAudioMs < FLOOD_AUDIO_THROTTLE_MS) return;
+    lastFloodAudioMs = nowMs;
+    const audioNow = getAudioNow();
+    const gain = comfort ? 0.08 : 0.11;
     const notes = Math.max(1, Math.min(4, Math.ceil(captured / 4)));
     const baseIdx = Math.min(PENTATONIC.length - notes, Math.max(0, Math.floor(engine.ownedCount / 14)));
     for (let i = 0; i < notes; i++) {
       const midi = PENTATONIC[baseIdx + i];
-      audio.playLead?.(audio.currentTime + i * 0.032, midi, 0.11, 0.11);
+      audio.playLead?.(audioNow + i * 0.032, midi, 0.11, gain);
     }
   }
 
-  function playClearAudio() {
+  function playClearAudio(comfort) {
     if (!audio) return;
+    const audioNow = getAudioNow();
+    const gain = comfort ? 0.08 : 0.11;
     for (let i = 0; i < CHORD_CLEAR.length; i++) {
-      audio.playLead?.(audio.currentTime + i * 0.045, CHORD_CLEAR[i], 0.24, 0.11);
+      audio.playLead?.(audioNow + i * 0.045, CHORD_CLEAR[i], 0.24, gain);
     }
   }
 
-  function playOverAudio() {
+  function playOverAudio(comfort) {
     if (!audio) return;
+    const audioNow = getAudioNow();
+    const gain = comfort ? 0.065 : 0.09;
     for (let i = 0; i < CHORD_OVER.length; i++) {
-      audio.playLead?.(audio.currentTime + i * 0.06, CHORD_OVER[i], 0.22, 0.09);
+      audio.playLead?.(audioNow + i * 0.06, CHORD_OVER[i], 0.22, gain);
     }
   }
 
   function triggerColor(color) {
     if (engine.status === STATUS_CLEARED) {
+      toastText = "";
+      toastTimer = 0;
+      pressedSwatch = -1;
+      cachedHintBoardIdx = -1;
+      cachedHintColor = -1;
+      audio?.playUiClick?.(560);
       engine.nextBoard();
       syncHud(true);
       return;
@@ -371,7 +425,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
       const t = engine.evtType[i];
       const a = engine.evtA[i];
       if (t === EVT_FLOOD) {
-        playFloodAudio(a);
+        playFloodAudio(a, comfort);
         const sx = SWATCH_X + color * (SWATCH_W + SWATCH_GAP) + SWATCH_W * 0.5;
         const sy = SWATCH_Y + SWATCH_H * 0.5;
         feel.spawnBurst(sx, sy, comfort ? 6 : Math.min(18, 6 + a), palette[color].fill, 70, comfort ? 120 : 180, 4, comfort);
@@ -381,17 +435,26 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
           feel.spawnRing(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, 18, comfort ? 48 : 84, palette[color].fill, 0.34, 4, comfort);
         }
       } else if (t === EVT_CLEAR) {
-        playClearAudio();
+        playClearAudio(comfort);
         toastText = `全盤清空！+${a}`;
         toastTimer = 0.9;
         feel.spawnRing(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, 22, comfort ? 70 : 135, palette[color].fill, 0.38, 4, comfort);
         feel.spawnBurst(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, comfort ? 10 : 24, palette[color].fill, 90, comfort ? 150 : 230, 4, comfort);
       } else if (t === EVT_OVER) {
-        playOverAudio();
+        playOverAudio(comfort);
         showGameOver();
       } else if (t === EVT_NOOP) {
         audio?.playUiClick?.(240);
       }
+    }
+
+    if (engine.status !== STATUS_OVER && bestScore > 0 && engine.score > bestScore && !fanfarePlayed) {
+      fanfarePlayed = true;
+      isNewBestRun = true;
+      toastText = "突破紀錄！";
+      toastTimer = 0.95;
+      audio?.playNewBestFanfare?.();
+      feel.spawnRing(BOARD_X + BOARD_PX * 0.5, BOARD_Y + BOARD_PX * 0.5, 24, comfort ? 76 : 140, palette[color].fill, 0.4, 4, comfort);
     }
 
     syncHud(false);
@@ -416,13 +479,19 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
 
   function onPointerDown(e) {
     if (destroyed || engine.status === STATUS_OVER) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (activePointerId !== null) return;
     if (e.target?.closest?.("[data-ui-control='1']")) return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     activePointerId = e.pointerId;
-    canvas.setPointerCapture?.(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch (_) {
+      // Ignore synthetic events without active pointer capture
+    }
 
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
-    const sw = hitTestSwatch(x, y);
+    const pt = clientToWorld(e.clientX, e.clientY);
+    const sw = hitTestSwatch(pt.x, pt.y);
     if (sw >= 0) {
       pressedSwatch = sw;
       kbCursor = sw;
@@ -430,7 +499,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
       return;
     }
 
-    const cellIdx = hitTestBoardCell(x, y);
+    const cellIdx = hitTestBoardCell(pt.x, pt.y);
     if (cellIdx >= 0) {
       const tileColor = engine.board[cellIdx];
       pressedSwatch = tileColor;
@@ -447,14 +516,27 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
   function onPointerCancel(e) {
     if (activePointerId !== null && e.pointerId === activePointerId) {
       activePointerId = null;
+      pressedSwatch = -1;
     }
-    pressedSwatch = -1;
   }
 
   function onKeyDown(e) {
     if (destroyed) return;
-    const tag = e.target?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    const tag = target?.tagName;
+    if (
+      target &&
+      (target.isContentEditable ||
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target.closest?.("input, textarea, select"))
+    ) {
+      return;
+    }
+
+    const onUiControl = Boolean(target && (tag === "BUTTON" || target.closest?.("[data-ui-control='1']")));
 
     if (e.code === "KeyR") {
       if (e.repeat) return;
@@ -465,7 +547,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
 
     if (engine.status === STATUS_OVER) {
       if (e.code === "Enter" || e.code === "Space") {
-        if (e.target?.closest?.("[data-ui-control='1']") || tag === "BUTTON") return;
+        if (onUiControl) return;
         e.preventDefault();
         startNewRun();
       }
@@ -495,7 +577,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     }
 
     if (e.code === "Enter" || e.code === "Space") {
-      if (e.target?.closest?.("[data-ui-control='1']") || tag === "BUTTON") return;
+      if (onUiControl) return;
       if (e.repeat) return;
       e.preventDefault();
       if (kbCursor < 0) {
@@ -506,13 +588,13 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     }
   }
 
-  function draw(nowSec) {
-    const comfort = isComfort();
+  function draw(nowSec, comfort) {
     const ui = comfort ? COMFORT_UI : VIVID_UI;
     const palette = comfort ? COMFORT_COLORS : VIVID_COLORS;
 
-    if (!bgGrad || lastComfort !== comfort) {
+    if (!bgGrad || lastComfort !== comfort || bgGradH !== viewH) {
       lastComfort = comfort;
+      bgGradH = viewH;
       bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
       bgGrad.addColorStop(0, ui.bgTop);
       bgGrad.addColorStop(1, ui.bgBottom);
@@ -535,8 +617,10 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     ctx.fill();
     ctx.stroke();
 
-    // Draw 10x10 dual-coded tiles
+    // Draw 10x10 dual-coded tiles (batch lineCap/lineJoin once, zero per-tile save/restore)
     const curColor = engine.currentColor;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     for (let r = 0; r < GRID; r++) {
       for (let c = 0; c < GRID; c++) {
         const idx = r * GRID + c;
@@ -640,18 +724,29 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
       ctx.fill();
     }
 
+    if (engine.ownedCount !== lastBarOwned || engine.boardsCleared !== lastBarBoard) {
+      lastBarOwned = engine.ownedCount;
+      lastBarBoard = engine.boardsCleared;
+      cachedBarText = `${hasDailySeed ? "每日同盤 · " : ""}領地覆蓋 ${engine.ownedCount}%  ·  第 ${engine.boardsCleared + 1} 盤`;
+    }
     ctx.fillStyle = ui.textMain;
     ctx.font = "700 12px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(
-      `領地覆蓋 ${engine.ownedCount}%  ·  第 ${engine.boardsCleared + 1} 盤`,
-      BAR_X + BAR_W * 0.5,
-      BAR_Y + BAR_H * 0.5 + 0.5
-    );
+    ctx.fillText(cachedBarText, BAR_X + BAR_W * 0.5, BAR_Y + BAR_H * 0.5 + 0.5);
 
-    // 5 bottom dual-coded swatch buttons (58x58px WCAG AAA)
-    const hintColor = engine.movesUsed === 0 && engine.status === STATUS_PLAY ? engine.getBestMoveColor() : -1;
+    // 5 bottom dual-coded swatch buttons (58x58px WCAG AAA); cache move-0 hint once per board
+    let hintColor = -1;
+    if (engine.movesUsed === 0 && engine.status === STATUS_PLAY) {
+      if (cachedHintBoardIdx !== engine.boardIndex) {
+        cachedHintBoardIdx = engine.boardIndex;
+        cachedHintColor = engine.getBestMoveColor();
+      }
+      hintColor = cachedHintColor;
+    }
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     for (let i = 0; i < NUM_COLORS; i++) {
       const sx = SWATCH_X + i * (SWATCH_W + SWATCH_GAP);
       const sy = SWATCH_Y;
@@ -687,7 +782,7 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
       ctx.font = "700 10px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
-      ctx.fillText(String(i + 1), sx + SWATCH_W * 0.5, sy + lift + SWATCH_H - 4);
+      ctx.fillText(KEY_LABELS[i], sx + SWATCH_W * 0.5, sy + lift + SWATCH_H - 4);
 
       // Gentle onboarding pulse on recommended first move
       if (i === hintColor && !isCurrent) {
@@ -733,16 +828,19 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
     const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
 
+    const comfort = isComfort();
     const prevStatus = engine.status;
     engine.step(dt);
-    feel.step(dt, isComfort());
+    feel.step(dt, comfort);
     if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - dt);
 
     if (prevStatus === STATUS_CLEARED && engine.status === STATUS_PLAY) {
+      cachedHintBoardIdx = -1;
+      cachedHintColor = -1;
       syncHud(true);
     }
 
-    draw(nowMs * 0.001);
+    draw(nowMs * 0.001, comfort);
     rafId = requestAnimationFrame(loop);
   }
 
@@ -785,8 +883,10 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      persistScore();
       backBtn.removeEventListener("click", onBackClick);
       restartBtn.removeEventListener("click", onRestartClick);
       playAgainBtn.removeEventListener("click", onPlayAgainClick);
@@ -797,7 +897,11 @@ export function mountChromaFlood(container, { audio, getSettings, onExit, onScor
       canvas.removeEventListener("lostpointercapture", onPointerCancel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", computeLayout);
+      activePointerId = null;
+      pressedSwatch = -1;
+      canvasRect = null;
       bgGrad = null;
+      bgGradH = 0;
       feel.reset();
       container.innerHTML = "";
     },
