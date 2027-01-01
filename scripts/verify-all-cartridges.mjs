@@ -1,5 +1,5 @@
 /**
- * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.95.0 / Phase D — PRISM MATCH dailySeed, Audio Clock, Canonical FeelKit, Zero-GC & A11y)
+ * Dream 2.0 — Unified Whole-Hub 44-Cartridge Contract Verifier (v2.96.0 / Phase D — STAR RICOCHET dailySeed, Mid-Volley Aim Guard, Canonical FeelKit & Zero-GC Render)
  * Single-source-of-truth static & runtime contract guardrail dynamically driven by GAME_REGISTRY.
  * Zero external dependencies, pure ESM.
  */
@@ -2540,6 +2540,84 @@ test("29. PRISM MATCH dailySeed, audioNow clock, canonical FeelKit, zero-GC rend
   assert.ok(destroyBody.includes("persistScore()"), "prism-match destroy() must persist pending score");
   assert.ok(destroyBody.includes("cachedBgGrad = null"), "prism-match destroy() must clear cachedBgGrad");
   assert.ok(destroyBody.includes("feel.reset()"), "prism-match destroy() must reset FeelKit");
+});
+
+
+// 30. STAR RICOCHET dailySeed determinism, mid-volley aim guard, canonical 8-arg FeelKit, zero-GC bgGrad, A11y & teardown (v2.96.0)
+const starRicochetV296Mod = await import("../src/games/star-ricochet/engine.js");
+test("30. STAR RICOCHET dailySeed, aim guard, canonical FeelKit, zero-GC render & A11y contract", () => {
+  const { StarRicochetEngine, makeMulberry32 } = starRicochetV296Mod;
+
+  // 1) dailySeed determinism + distinct-seed divergence
+  const a = new StarRicochetEngine(makeMulberry32(0x20270101));
+  const b = new StarRicochetEngine(makeMulberry32(0x20270101));
+  const c = new StarRicochetEngine(makeMulberry32(0x98765432));
+  assert.deepEqual(Array.from(a.brickKind), Array.from(b.brickKind), "star-ricochet same dailySeed must generate identical initial brickKind");
+  assert.deepEqual(Array.from(a.brickHp), Array.from(b.brickHp), "star-ricochet same dailySeed must generate identical initial brickHp");
+  const differs =
+    Array.from(a.brickKind).some((v, i) => v !== c.brickKind[i]) ||
+    Array.from(a.brickHp).some((v, i) => v !== c.brickHp[i]);
+  assert.equal(differs, true, "star-ricochet distinct seeds must diverge");
+
+  // 2) DRM2- roundtrip
+  saveState({ version: 2, settings: {}, records: {}, favorites: [] });
+  recordGameResult("star-ricochet", { score: 1940, combo: 12, rank: "A", accuracy: 1 });
+  const rt = importSaveCode(exportSaveCode());
+  assert.equal(rt.ok, true);
+  assert.equal(rt.state.records["star-ricochet"].bestScore, 1940);
+
+  // 3) Static contract on star-ricochet/index.js
+  const uiSrc = fs.readFileSync("src/games/star-ricochet/index.js", "utf8");
+  assert.ok(uiSrc.includes("dailySeed = null") && uiSrc.includes("resolveRunSeed()"), "star-ricochet/index.js must wire dailySeed via resolveRunSeed()");
+  assert.ok(uiSrc.includes("每日同盤"), "star-ricochet/index.js must surface 每日同盤 cues when dailySeed is active");
+  assert.ok(!uiSrc.includes("playNewBestFanfare"), "star-ricochet/index.js must not duplicate hub playNewBestFanfare");
+  assert.ok(!uiSrc.includes("visibilitychange"), "star-ricochet/index.js must preserve Test 59 zero-pressure (no visibilitychange)");
+  assert.ok(!uiSrc.includes("bgGradKey"), "star-ricochet/index.js must use primitive bgGradH/bgGradComfort instead of per-frame template string");
+  assert.ok(uiSrc.includes("bgGradH !== viewH || bgGradComfort !== comfort"), "star-ricochet/index.js must cache bgGrad with primitive keys");
+  assert.ok(!uiSrc.includes("canvasRect || canvas.getBoundingClientRect()"), "star-ricochet/index.js must drop dead getBoundingClientRect fallback in updatePointerWorld");
+  assert.ok(!uiSrc.includes("loadState"), "star-ricochet/index.js must use recordGameResult return value without redundant loadState()");
+  assert.ok(uiSrc.includes('canvas.setAttribute("aria-label"'), "star-ricochet/index.js must set canvas aria-label");
+  assert.ok(uiSrc.includes('overlay.setAttribute("aria-label"'), "star-ricochet/index.js must set overlay aria-label");
+  assert.ok(uiSrc.includes('aria-live="polite"'), "star-ricochet/index.js must expose aria-live on HUD score");
+  assert.ok(uiSrc.includes("focus({ preventScroll: true })"), "star-ricochet/index.js must focus modal primary action with preventScroll");
+  assert.ok(!/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(uiSrc), "star-ricochet/index.js must have zero timer leaks");
+
+  // 4) Canonical 8-arg FeelKit calls forwarding comfortMode
+  const burstMatches = uiSrc.match(/feel\.spawnBurst\([^\n]+\)/g) || [];
+  const ringMatches = uiSrc.match(/feel\.spawnRing\([^\n]+\)/g) || [];
+  assert.equal(burstMatches.length, 3, "star-ricochet/index.js must have 3 feel.spawnBurst calls");
+  assert.equal(ringMatches.length, 3, "star-ricochet/index.js must have 3 feel.spawnRing calls");
+  for (const call of [...burstMatches, ...ringMatches]) {
+    const args = call.slice(call.indexOf("(") + 1, call.lastIndexOf(")")).split(",");
+    assert.equal(args.length, 8, `FeelKit call must use canonical 8-arg signature: ${call}`);
+    assert.ok(args[7].trim() === "comfort", `FeelKit call must forward comfort as 8th arg: ${call}`);
+  }
+
+  // 5) Mid-volley aim hijack guard & HUD cache reset
+  const pmStart = uiSrc.indexOf("function onPointerMove(e)");
+  const pmEnd = uiSrc.indexOf("function onPointerUp(e)");
+  assert.ok(pmStart > 0 && pmEnd > pmStart);
+  const pmBody = uiSrc.slice(pmStart, pmEnd);
+  assert.ok(pmBody.includes("engine.state !== STATE_AIM"), "star-ricochet onPointerMove must guard STATE_AIM to prevent mid-volley aim hijack");
+
+  const kdStart = uiSrc.indexOf("function onKeyDown(e)");
+  const kdEnd = uiSrc.indexOf("function onBackClick(e)");
+  assert.ok(kdStart > 0 && kdEnd > kdStart);
+  const kdBody = uiSrc.slice(kdStart, kdEnd);
+  assert.ok(kdBody.includes("e.metaKey || e.ctrlKey || e.altKey"), "star-ricochet onKeyDown must ignore modifier shortcuts");
+  assert.ok(kdBody.includes("KeyR") && kdBody.indexOf('e.code === "KeyR"') < kdBody.indexOf("if (resultShown)"), "star-ricochet KeyR quick-restart must work on game over");
+  assert.ok(kdBody.includes("isDragging = false") && kdBody.includes("activePointerId = -1"), "star-ricochet keyboard launch must clear drag state");
+
+  // 6) destroy() detaches all named listeners & resets FeelKit/cache
+  const destroyStart = uiSrc.indexOf("return () => {");
+  assert.ok(destroyStart > 0);
+  const destroyBody = uiSrc.slice(destroyStart);
+  assert.ok(destroyBody.includes('backBtn.removeEventListener("click", onBackClick)'), "star-ricochet destroy() must detach backBtn");
+  assert.ok(destroyBody.includes('restartBtn.removeEventListener("click", onRestartClick)'), "star-ricochet destroy() must detach restartBtn");
+  assert.ok(destroyBody.includes('recallBtn.removeEventListener("click", onRecallClick)'), "star-ricochet destroy() must detach recallBtn");
+  assert.ok(destroyBody.includes("detachOverlayListeners()"), "star-ricochet destroy() must detach overlay buttons");
+  assert.ok(destroyBody.includes("feel.reset?.()"), "star-ricochet destroy() must reset FeelKit");
+  assert.ok(destroyBody.includes("bgGrad = null") && destroyBody.includes("bgGradH = 0") && destroyBody.includes("bgGradComfort = null"), "star-ricochet destroy() must clear bgGrad cache");
 });
 
 console.log(`[verify-all-cartridges] ${playable.length}/${playable.length} cartridges audited — Passed: ${passed}, Failed: ${failed}`);
