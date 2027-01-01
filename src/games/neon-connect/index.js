@@ -8,7 +8,7 @@
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, loadState } from "../../core/storage.js";
+import { recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -27,9 +27,7 @@ import {
   EMPTY,
   PLAYER,
   AI,
-  MODE_RELAXED,
   MODE_STANDARD,
-  MODE_CHALLENGE,
   STATE_PLAYER_TURN,
   STATE_DROPPING,
   STATE_AI_THINK,
@@ -45,6 +43,9 @@ import {
   MAX_PARTICLES,
   NeonConnectEngine,
 } from "./engine.js";
+
+const LANDING_DASH = Object.freeze([4, 4]);
+const EMPTY_DASH = Object.freeze([]);
 
 // Column-mapped pentatonic scale (7 columns)
 const COL_NOTES = [64, 67, 69, 72, 74, 76, 79];
@@ -139,10 +140,10 @@ function drawDisc(ctx, piece, cx, cy, r, theme, alpha = 1) {
 
 export function mountNeonConnect(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
-  container.className = "bd-stage";
+  container.className = "game-stage";
 
   const canvas = document.createElement("canvas");
-  canvas.className = "bd-canvas";
+  canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
   canvas.setAttribute("aria-label", "霓虹四子棋遊戲畫布");
   container.appendChild(canvas);
@@ -151,26 +152,27 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   const feel = new FeelKit();
   const engine = new NeonConnectEngine(MODE_STANDARD);
 
-  // Top HUD overlay (strictly above y = 166 safe zone)
+  // Top HUD overlay (strictly above y = 166 safe zone; reuses shared .bd-hud & .pill-btn)
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <div class="bd-hud-left">
-      <div class="bd-pill"><span class="bd-label">勝場</span><span class="bd-val" data-k="wins">0</span></div>
-      <div class="bd-pill"><span class="bd-label">連勝</span><span class="bd-val" data-k="streak">0</span></div>
+    <button type="button" class="pill-btn" data-ui-control="1" id="ncBackBtn" aria-label="返回大廳">← 大廳</button>
+    <div class="bd-score-box" aria-live="polite">
+      <div class="bd-score-val" data-k="score">0</div>
+      <div class="bd-stems">
+        <span class="on" data-k="wins">勝場 0</span>
+        <span class="on" data-k="streak">連勝 0</span>
+      </div>
     </div>
-    <div class="bd-hud-right">
-      <div class="bd-pill"><span class="bd-label">分數</span><span class="bd-val" data-k="score">0</span></div>
-    </div>
+    <button type="button" class="pill-btn" data-ui-control="1" id="ncRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
 
+  const backBtn = hud.querySelector("#ncBackBtn");
+  const restartBtn = hud.querySelector("#ncRestartBtn");
   const hudWinsEl = hud.querySelector('[data-k="wins"]');
   const hudStreakEl = hud.querySelector('[data-k="streak"]');
   const hudScoreEl = hud.querySelector('[data-k="score"]');
-
-  const savedRec = loadState()?.records?.["neon-connect"] || null;
-  let bestScore = savedRec?.bestScore || 0;
 
   let viewW = WORLD_W;
   let viewH = WORLD_H;
@@ -229,11 +231,11 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   function syncHud() {
     if (engine.wins !== lastHudWins) {
       lastHudWins = engine.wins;
-      hudWinsEl.textContent = String(engine.wins);
+      hudWinsEl.textContent = `勝場 ${engine.wins}`;
     }
     if (engine.winStreak !== lastHudStreak) {
       lastHudStreak = engine.winStreak;
-      hudStreakEl.textContent = String(engine.winStreak);
+      hudStreakEl.textContent = `連勝 ${engine.winStreak}`;
     }
     if (engine.score !== lastHudScore) {
       lastHudScore = engine.score;
@@ -241,15 +243,15 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
     }
   }
 
+  let persistedScore = 0;
   function persistProgress() {
-    if (engine.score <= 0) return;
-    if (engine.score > bestScore) bestScore = engine.score;
+    if (engine.score <= 0 || engine.score <= persistedScore) return;
+    persistedScore = engine.score;
     const res = recordGameResult("neon-connect", {
-        score: engine.score,
-        combo: engine.bestStreak,
-        rank: engine.score >= 2500 ? "S" : engine.score >= 1500 ? "A" : engine.score >= 700 ? "B" : "C",
-        wins: engine.wins,
-      });
+      score: engine.score,
+      combo: engine.bestStreak,
+      rank: engine.score >= 2500 ? "S" : engine.score >= 1500 ? "A" : engine.score >= 700 ? "B" : "C",
+    });
     if (typeof onScoreSaved === "function") {
       onScoreSaved(res);
     }
@@ -259,6 +261,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
     const evt = engine.consumeEvents();
     if (!evt) return;
     const comfort = Boolean(getSettings?.().comfortMode);
+    const audioNow = audio?.currentTime || 0;
 
     if (evt & EVT_MODE_CHANGE) {
       audio?.playUiClick?.(1.1);
@@ -277,18 +280,18 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       const col = Math.max(0, Math.min(COLS - 1, engine.lastCol));
       const baseNote = COL_NOTES[col];
       const note = engine.board[engine.lastRow * COLS + col] === PLAYER ? baseNote : baseNote - 5;
-      audio?.playLead?.(0, note, 0.09, 0.16, false);
+      audio?.playLead?.(audioNow, note, 0.09, comfort ? 0.12 : 0.16, false);
       feel.addShake(0.14, comfort);
     }
     if (evt & EVT_PLAYER_WIN) {
-      audio?.playChord?.(0, CHORD_WIN, 0.55, 0.25, true);
+      audio?.playChord?.(audioNow, CHORD_WIN, 0.55, comfort ? 0.19 : 0.25, true);
       feel.addShake(0.42, comfort);
       persistProgress();
     } else if (evt & EVT_AI_WIN) {
-      audio?.playChord?.(0, CHORD_LOSE, 0.45, 0.2, true);
+      audio?.playChord?.(audioNow, CHORD_LOSE, 0.45, comfort ? 0.15 : 0.2, true);
       feel.addShake(0.28, comfort);
     } else if (evt & EVT_DRAW) {
-      audio?.playChord?.(0, CHORD_DRAW, 0.4, 0.18, true);
+      audio?.playChord?.(audioNow, CHORD_DRAW, 0.4, comfort ? 0.14 : 0.18, true);
       persistProgress();
     }
   }
@@ -304,6 +307,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
 
   function onPointerDown(e) {
     if (destroyed) return;
+    if (e.target?.closest?.('[data-ui-control="1"]')) return;
     if (e.button !== undefined && e.button !== 0) return;
     canvasRect = canvas.getBoundingClientRect();
     clientToWorld(e.clientX, e.clientY, _pt);
@@ -347,11 +351,13 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
       if (e.code !== "Escape") return;
     }
     if (e.code === "Escape") {
+      persistProgress();
       if (typeof onExit === "function") onExit();
       return;
     }
@@ -454,7 +460,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       if (landRow >= 0) {
         ctx.strokeStyle = theme.playerFill;
         ctx.lineWidth = 1.6;
-        ctx.setLineDash([4, 4]);
+        ctx.setLineDash(LANDING_DASH);
         ctx.beginPath();
         ctx.arc(
           hx + CELL_SIZE * 0.5,
@@ -464,7 +470,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
           Math.PI * 2
         );
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(EMPTY_DASH);
       }
     }
 
@@ -592,6 +598,22 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   syncHud();
   render();
 
+  function onBackClick() {
+    backBtn?.blur?.();
+    audio?.playUiClick?.(0.75);
+    persistProgress();
+    if (typeof onExit === "function") onExit();
+  }
+
+  function onRestartClick() {
+    restartBtn?.blur?.();
+    engine.newMatch();
+    handleEvents();
+    syncHud();
+  }
+
+  backBtn?.addEventListener("click", onBackClick);
+  restartBtn?.addEventListener("click", onRestartClick);
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", onKeyDown);
   canvas.addEventListener("pointermove", onPointerMove);
@@ -602,6 +624,14 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   return function destroy() {
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
+    persistProgress();
+    feel.reset();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
+    backBtn?.removeEventListener("click", onBackClick);
+    restartBtn?.removeEventListener("click", onRestartClick);
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", onKeyDown);
     canvas.removeEventListener("pointermove", onPointerMove);
