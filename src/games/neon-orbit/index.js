@@ -3,8 +3,9 @@
  * Zero external dependencies, portrait-optimized 360x640 arena (safe zone y >= 166),
  * single-verb instant inner/outer track flip (full-canvas touch + Space/Arrow/W/S parity),
  * dual-coded rings (dashed inner vs solid outer), spiked hazard arcs, diamond energy orbs,
- * BPM-locked pentatonic feedback, comfortMode low-glare static backdrop,
- * and strict Test 58 real-time auto-pause (visibilitychange + window.blur, never auto-resume on focus, 180ms guard).
+ * deterministic dailySeed support, BPM-locked pentatonic feedback with comfort gain attenuation,
+ * comfortMode low-glare static backdrop, and strict Test 58 real-time auto-pause
+ * (visibilitychange + window.blur, never auto-resume on focus, 180ms guard, full pause freeze).
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -34,6 +35,10 @@ import {
 } from "./engine.js";
 
 const RESUME_GUARD_MS = 180;
+const PASS_AUDIO_THROTTLE_MS = 55;
+const ORB_AUDIO_THROTTLE_MS = 60;
+const INNER_DASH = Object.freeze([9, 6]);
+const EMPTY_DASH = Object.freeze([]);
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_MILESTONE = [60, 64, 67, 72];
 const CHORD_RECORD = [64, 69, 72, 76];
@@ -90,24 +95,24 @@ function drawSpikedHazardArc(ctx, r, startAng, span, isInner, theme) {
   ctx.arc(RING_CX, RING_CY, r, startAng, startAng + span);
   ctx.stroke();
 
-  // Dual-coding: crisp triangular sawtooth spikes along the arc (colorblind-safe)
+  // Dual-coding: batched triangular sawtooth spikes along the arc (colorblind-safe)
   const spikeCount = Math.max(3, Math.round(span / 0.105));
   const step = span / spikeCount;
   const dir = isInner ? -1 : 1;
+  const rBase = r + dir * 2.5;
+  const rTip = r + dir * 10.5;
   ctx.fillStyle = theme.hazardSpike;
+  ctx.beginPath();
   for (let s = 0; s < spikeCount; s++) {
     const a0 = startAng + s * step + step * 0.12;
     const aMid = startAng + (s + 0.5) * step;
     const a1 = startAng + (s + 1) * step - step * 0.12;
-    const rBase = r + dir * 2.5;
-    const rTip = r + dir * 10.5;
-    ctx.beginPath();
     ctx.moveTo(RING_CX + Math.cos(a0) * rBase, RING_CY + Math.sin(a0) * rBase);
     ctx.lineTo(RING_CX + Math.cos(aMid) * rTip, RING_CY + Math.sin(aMid) * rTip);
     ctx.lineTo(RING_CX + Math.cos(a1) * rBase, RING_CY + Math.sin(a1) * rBase);
     ctx.closePath();
-    ctx.fill();
   }
+  ctx.fill();
   ctx.restore();
 }
 
@@ -164,7 +169,17 @@ function drawOrbitPlayer(ctx, x, y, angle, track, flipFlash, comfort, theme) {
   ctx.restore();
 }
 
-export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const dailyBaseSeed = hasDailySeed ? Math.trunc(dailySeed) >>> 0 : null;
+
+  function resolveRunSeed() {
+    if (dailyBaseSeed !== null) {
+      return ((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1;
+    }
+    return ((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0) || 1;
+  }
+
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -198,6 +213,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   overlay.className = "bd-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "noDialogTitle");
   overlay.style.display = "none";
   container.appendChild(overlay);
 
@@ -206,7 +222,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new NeonOrbitEngine();
+  const engine = new NeonOrbitEngine(resolveRunSeed());
 
   const savedRec = loadState()?.records?.["neon-orbit"] || null;
   let bestScore = savedRec?.bestScore || 0;
@@ -228,7 +244,8 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   let lastHudBest = -1;
   let resultSaved = false;
   let guardUntilMs = 0;
-  let lastLeadAudioMs = 0;
+  let lastPassAudioMs = 0;
+  let lastOrbAudioMs = 0;
   let destroyed = false;
   let rafId = 0;
   let lastFrameMs = 0;
@@ -238,6 +255,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   }
 
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, Math.round(rect.width || WORLD_W));
     viewH = Math.max(480, Math.round(rect.height || WORLD_H));
@@ -251,6 +269,9 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
+    if (engine.state === STATE_PAUSED) {
+      render(isComfort());
+    }
   }
 
   function hideOverlay() {
@@ -259,10 +280,11 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   }
 
   function showPauseOverlay() {
+    overlay.setAttribute("aria-label", "遊戲已暫停");
     overlay.innerHTML = `
       <div class="bd-card">
-        <h2 class="bd-title">已暫停</h2>
-        <p class="bd-sub">點擊畫面或按空白鍵切換內外星環</p>
+        <h2 id="noDialogTitle" class="bd-title">已暫停</h2>
+        <p class="bd-sub">${hasDailySeed ? "每日同盤 · 點擊畫面或按空白鍵切換內外星環" : "點擊畫面或按空白鍵切換內外星環"}</p>
         <div class="bd-actions">
           <button type="button" class="bd-btn bd-btn-primary" data-action="resume" data-ui-control="1">繼續躍遷</button>
           <button type="button" class="bd-btn" data-action="restart" data-ui-control="1">重新開始</button>
@@ -271,13 +293,15 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector('[data-action="resume"]')?.focus?.({ preventScroll: true });
   }
 
-  function showGameOverOverlay() {
-    const isNewBest = engine.score > 0 && engine.score >= bestScore && engine.newRecordTriggered;
+  function showGameOverOverlay(isNewBest = false) {
+    overlay.setAttribute("aria-label", "本局結算");
     overlay.innerHTML = `
       <div class="bd-card">
-        <h2 class="bd-title">${isNewBest ? "刷新紀錄" : "星環終止"}</h2>
+        <h2 id="noDialogTitle" class="bd-title">${isNewBest ? "刷新紀錄" : "星環終止"}</h2>
+        ${hasDailySeed ? '<p class="bd-sub">每日同盤</p>' : ""}
         <div class="bd-summary">
           <div class="bd-sum-item"><span>分數</span><strong>${engine.score}</strong></div>
           <div class="bd-sum-item"><span>連擊</span><strong>${engine.bestCombo}</strong></div>
@@ -290,10 +314,11 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector('[data-action="restart"]')?.focus?.({ preventScroll: true });
   }
 
   function pauseGame() {
-    if (engine.state !== STATE_PLAYING) return;
+    if (destroyed || engine.state !== STATE_PLAYING) return;
     if (engine.pause()) {
       guardUntilMs = performance.now() + RESUME_GUARD_MS;
       showPauseOverlay();
@@ -301,7 +326,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   }
 
   function resumeGame() {
-    if (engine.state !== STATE_PAUSED) return;
+    if (destroyed || engine.state !== STATE_PAUSED) return;
     if (performance.now() < guardUntilMs) return;
     if (engine.resume()) {
       guardUntilMs = performance.now() + RESUME_GUARD_MS;
@@ -311,19 +336,10 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
-  function restartGame() {
-    engine.reset(Date.now() & 0xffffffff);
-    engine.setBestScoreRef(bestScore);
-    resultSaved = false;
-    guardUntilMs = performance.now() + RESUME_GUARD_MS;
-    lastFrameMs = performance.now();
-    hideOverlay();
-    if (audio) audio.playUiClick(740);
-  }
-
   function saveFinalResult() {
-    if (resultSaved) return;
+    if (resultSaved || engine.score <= 0) return false;
     resultSaved = true;
+    const prevBest = bestScore;
     const rank =
       engine.score >= 60 ? "S" : engine.score >= 35 ? "A" : engine.score >= 16 ? "B" : "C";
     const res = recordGameResult("neon-orbit", {
@@ -336,38 +352,59 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       engine.setBestScoreRef(bestScore);
     }
     if (onScoreSaved) onScoreSaved(res);
+    return Boolean(res?.isNewBest ?? engine.score > prevBest);
   }
 
-  function processEvents() {
-    const comfort = isComfort();
+  function restartGame() {
+    if (destroyed) return;
+    if (engine.score > 0 && !resultSaved) saveFinalResult();
+    audio?.unlock?.();
+    engine.reset(resolveRunSeed());
+    engine.setBestScoreRef(bestScore);
+    feel.reset?.();
+    resultSaved = false;
+    lastPassAudioMs = 0;
+    lastOrbAudioMs = 0;
+    guardUntilMs = performance.now() + RESUME_GUARD_MS;
+    lastFrameMs = performance.now();
+    hideOverlay();
+    if (audio) audio.playUiClick(740);
+  }
+
+  function processEvents(comfort) {
+    if (!engine.eventCount) return;
     const now = performance.now();
+    const audioNow = audio?.currentTime || 0;
+    const gainScale = comfort ? 0.78 : 1;
+
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
       if (evt === EVT_FLIP) {
         if (audio) audio.playUiClick(engine.track === TRACK_INNER ? 540 : 760);
         feel.addShake(0.1, comfort);
       } else if (evt === EVT_PASS) {
-        if (audio && now - lastLeadAudioMs >= 55) {
-          lastLeadAudioMs = now;
+        if (audio && now - lastPassAudioMs >= PASS_AUDIO_THROTTLE_MS) {
+          lastPassAudioMs = now;
           const midi = PENTATONIC[engine.combo % PENTATONIC.length];
-          audio.playLead(0, midi, 0.08, 0.18);
+          audio.playLead(audioNow, midi, 0.08, 0.18 * gainScale);
         }
       } else if (evt === EVT_ORB) {
-        if (audio) {
+        if (audio && now - lastOrbAudioMs >= ORB_AUDIO_THROTTLE_MS) {
+          lastOrbAudioMs = now;
           const midi = PENTATONIC[(engine.combo + 2) % PENTATONIC.length] + 12;
-          audio.playLead(0, Math.min(93, midi), 0.11, 0.22);
+          audio.playLead(audioNow, Math.min(93, midi), 0.11, 0.22 * gainScale);
         }
         feel.addShake(0.2, comfort);
       } else if (evt === EVT_MILESTONE) {
-        if (audio) audio.playChord(0, CHORD_MILESTONE, 0.24, 0.20, false);
+        if (audio) audio.playChord(audioNow, CHORD_MILESTONE, 0.24, 0.20 * gainScale, false);
         feel.addShake(0.34, comfort);
       } else if (evt === EVT_NEW_RECORD) {
-        if (audio) audio.playChord(0, CHORD_RECORD, 0.30, 0.24, true);
+        if (audio) audio.playChord(audioNow, CHORD_RECORD, 0.30, 0.24 * gainScale, true);
       } else if (evt === EVT_GAME_OVER) {
-        if (audio) audio.playChord(0, CHORD_OVER, 0.34, 0.26, true);
+        if (audio) audio.playChord(audioNow, CHORD_OVER, 0.34, 0.26 * gainScale, true);
         feel.addShake(0.58, comfort);
-        saveFinalResult();
-        showGameOverOverlay();
+        const isNewBest = saveFinalResult();
+        showGameOverOverlay(isNewBest);
       }
     }
   }
@@ -377,6 +414,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       targetBtn.blur();
     }
     if (action === "exit") {
+      if (engine.score > 0 && !resultSaved) saveFinalResult();
       if (audio) audio.playUiClick(460);
       if (onExit) onExit();
     } else if (action === "pause") {
@@ -408,17 +446,23 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   }
 
   function onCanvasPointerDown(e) {
+    if (destroyed) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (e.target && e.target.closest && e.target.closest('[data-ui-control="1"]')) return;
     if (performance.now() < guardUntilMs) return;
     if (e.cancelable) e.preventDefault();
+    audio?.unlock?.();
     if (engine.state === STATE_PLAYING) {
       engine.flipTrack();
-      processEvents();
+      processEvents(isComfort());
     }
   }
 
   function onKeyDown(e) {
-    if (e.repeat) return;
+    if (destroyed || e.repeat) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target && (e.target.isContentEditable || e.target.closest?.("input, textarea, select"))) return;
+
     const code = e.code;
     if (code === "Escape" || code === "KeyP") {
       e.preventDefault();
@@ -431,6 +475,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       restartGame();
       return;
     }
+    if (code === "Space" && e.target?.closest?.("button, [data-ui-control]")) return;
     if (
       code === "Space" ||
       code === "ArrowUp" ||
@@ -441,8 +486,9 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
       if (performance.now() < guardUntilMs) return;
       if (engine.state === STATE_PLAYING) {
         e.preventDefault();
+        audio?.unlock?.();
         engine.flipTrack();
-        processEvents();
+        processEvents(isComfort());
       }
     }
   }
@@ -457,8 +503,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     pauseGame();
   }
 
-  function render() {
-    const comfort = isComfort();
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     if (!bgGrad || bgGradH !== viewH || bgGradComfort !== (comfort ? 1 : 0)) {
@@ -488,7 +533,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     // Dual-coded Outer Track (solid ring)
     ctx.strokeStyle = engine.track === TRACK_INNER ? theme.outerRing : theme.outerActive;
     ctx.lineWidth = engine.track === TRACK_INNER ? 2.2 : 3.4;
-    ctx.setLineDash([]);
+    ctx.setLineDash(EMPTY_DASH);
     ctx.beginPath();
     ctx.arc(RING_CX, RING_CY, OUTER_R, 0, Math.PI * 2);
     ctx.stroke();
@@ -496,11 +541,11 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     // Dual-coded Inner Track (dashed ring — unmistakable without color)
     ctx.strokeStyle = engine.track === TRACK_INNER ? theme.innerActive : theme.innerRing;
     ctx.lineWidth = engine.track === TRACK_INNER ? 3.4 : 2.2;
-    ctx.setLineDash([9, 6]);
+    ctx.setLineDash(INNER_DASH);
     ctx.beginPath();
     ctx.arc(RING_CX, RING_CY, INNER_R, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.setLineDash(EMPTY_DASH);
 
     // Active Hazard Arcs (spiked dual-coded)
     for (let i = 0; i < MAX_HAZARDS; i++) {
@@ -567,7 +612,7 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     if (engine.score < 2 && engine.state === STATE_PLAYING) {
       ctx.fillStyle = theme.hintText;
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-      ctx.fillText("TAP / SPACE ⇄", RING_CX, 576);
+      ctx.fillText(hasDailySeed ? "每日同盤 · TAP / SPACE ⇄" : "TAP / SPACE ⇄", RING_CX, 576);
     }
 
     ctx.restore();
@@ -586,13 +631,20 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
 
   function frame(now) {
     if (destroyed) return;
+    if (engine.state === STATE_PAUSED) {
+      lastFrameMs = now;
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+
     const dt = lastFrameMs > 0 ? Math.min(0.05, (now - lastFrameMs) / 1000) : 1 / 60;
     lastFrameMs = now;
 
+    const comfort = isComfort();
     engine.update(dt);
-    processEvents();
-    feel.step(dt, isComfort());
-    render();
+    processEvents(comfort);
+    feel.step(dt, comfort);
+    render(comfort);
 
     rafId = requestAnimationFrame(frame);
   }
@@ -610,6 +662,8 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
+    if (engine.score > 0 && !resultSaved) saveFinalResult();
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
     hud.removeEventListener("click", onHudClick);
@@ -619,6 +673,10 @@ export function mountNeonOrbit(container, { audio, getSettings, onExit, onScoreS
     window.removeEventListener("resize", resize);
     window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    feel.reset?.();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
     container.innerHTML = "";
   };
 }
