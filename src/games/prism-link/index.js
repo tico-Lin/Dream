@@ -2,9 +2,10 @@
  * Dream 2.0 — PRISM LINK Cartridge (Zero-Pressure 6x6 Onnect Laser-Link Puzzle)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (BOARD_TOP = 204 >= 166 safe zone),
  * 50x50px playable tiles (WCAG 2.2 AAA >= 44px) with 30px outer perimeter laser-turn channels,
- * 9 dual-coded geometric glyphs + high-contrast colors, comfortMode low-glare palette,
- * <= 2-turn neon laser beam sweep + turn-mapped pentatonic harmonics,
- * automatic deadlock-free reshuffle, desktop Arrow/WASD + Space/Enter + H/R parity,
+ * 9 dual-coded geometric glyphs + high-contrast colors, deterministic dailySeed support,
+ * comfortMode low-glare palette + 0.78 audio gain, zero-GC sparks/buttons/pointer cache,
+ * <= 2-turn neon laser beam sweep + split-throttle turn-mapped pentatonic harmonics,
+ * automatic deadlock-free reshuffle, desktop Arrow/WASD + Space/Enter + H/R + Escape parity,
  * and strict Test 59 zero-pressure turn-based compliance (NEVER pops pause modals on focus loss).
  */
 
@@ -34,6 +35,10 @@ import {
 const PENTATONIC = [69, 72, 74, 76, 79, 81, 84, 86, 88];
 const CHORD_CLEAR = [69, 72, 76, 81];
 const AUDIO_THROTTLE_MS = 45;
+const ACTION_BTNS = Object.freeze([
+  { b: HINT_BTN, label: "提示配對 (H)" },
+  { b: SHUFFLE_BTN, label: "重新排列 (R)" },
+]);
 
 const VIVID_TILE_COLORS = [
   "",
@@ -194,9 +199,19 @@ function drawGlyph(ctx, kind, cx, cy, r, color, comfort) {
   }
 }
 
-export function mountPrismLink(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismLink(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const dailyBaseSeed = hasDailySeed ? (Number(dailySeed) >>> 0) : 0;
+
+  function resolveRunSeed() {
+    if (hasDailySeed) {
+      return (((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1);
+    }
+    return (((Date.now() & 0xfffffff) ^ 0x47a9c1) >>> 0) || 0x47a9c1;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -244,7 +259,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
   const saved = loadState().records?.["prism-link"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new PrismLinkEngine((Date.now() & 0xfffffff) ^ 0x47a9c1);
+  const engine = new PrismLinkEngine(resolveRunSeed());
 
   // Zero-GC active laser beam buffer (copied from engine.pathX/Y on match)
   const beamX = new Float32Array(8);
@@ -267,11 +282,16 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
 
+  const tmpPt = { x: 0, y: 0 };
+
   let activePointerId = -1;
-  let lastAudioMs = 0;
+  let lastClickAudioMs = 0;
+  let lastMatchAudioMs = 0;
+  let lastPersistedScore = 0;
   let hintTimer = 0;
   let bannerText = "";
   let bannerTimer = 0;
@@ -325,29 +345,33 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
   }
 
   function persistScore() {
-    if (engine.score <= 0) return;
+    if (engine.score <= 0 || engine.score <= lastPersistedScore) return false;
+    lastPersistedScore = engine.score;
     const prevBest = bestScore;
-    if (engine.score > bestScore) bestScore = engine.score;
     const updated = recordGameResult("prism-link", {
       score: engine.score,
       combo: engine.bestCombo,
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
     });
+    const isNewBest = Boolean(updated?.isNewBest || engine.score > prevBest);
+    bestScore = Math.max(bestScore, Number(updated?.record?.bestScore || 0), engine.score);
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated, engine.score > prevBest);
+      onScoreSaved(updated, isNewBest);
     }
+    return isNewBest;
   }
 
   function processEvents(nowMs) {
-    const settings = getSettings?.() || {};
-    const comfort = Boolean(settings.comfortMode);
+    const comfort = Boolean(getSettings?.()?.comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
       if (evt === EVT_SELECT || evt === EVT_DESELECT) {
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastClickAudioMs >= AUDIO_THROTTLE_MS) {
+          lastClickAudioMs = nowMs;
           audio?.playUiClick?.(evt === EVT_SELECT ? 680 : 480);
         }
       } else if (evt === EVT_MATCH) {
@@ -365,34 +389,34 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
           spawnSparks(beamX[beamLen - 1], beamY[beamLen - 1], 6);
         }
 
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastMatchAudioMs >= AUDIO_THROTTLE_MS) {
+          lastMatchAudioMs = nowMs;
           const noteIdx = Math.min(engine.combo - 1, PENTATONIC.length - 1);
           const baseMidi = PENTATONIC[Math.max(0, noteIdx)];
-          audio?.playLead?.(0, baseMidi, 0.14, 0.18);
+          audio?.playLead?.(audioNow, baseMidi, 0.14, 0.18 * gainScale);
           if (engine.lastTurns > 0) {
-            audio?.playLead?.(0, baseMidi + 7, 0.12, 0.12);
+            audio?.playLead?.(audioNow + 0.035, baseMidi + 7, 0.12, 0.12 * gainScale);
           }
         }
         feel.addShake(0.28, comfort);
       } else if (evt === EVT_MISMATCH) {
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastClickAudioMs >= AUDIO_THROTTLE_MS) {
+          lastClickAudioMs = nowMs;
           audio?.playUiClick?.(280);
         }
       } else if (evt === EVT_AUTO_SHUFFLE || evt === EVT_MANUAL_SHUFFLE) {
         bannerText = evt === EVT_AUTO_SHUFFLE ? "自動重排 · 新通道開啟" : "已重新排列";
         bannerTimer = 1.1;
-        audio?.playLead?.(0, 67, 0.14, 0.14);
+        audio?.playLead?.(audioNow, 67, 0.14, 0.14 * gainScale);
       } else if (evt === EVT_WAVE_CLEAR) {
-        bannerText = `第 ${engine.wave - 1} 波清空！`;
+        const isNewBest = persistScore();
+        bannerText = isNewBest ? `新紀錄！第 ${engine.wave - 1} 波清空！` : `第 ${engine.wave - 1} 波清空！`;
         bannerTimer = 1.3;
-        audio?.playChord?.(0, CHORD_CLEAR, 0.36, 0.18, true);
+        audio?.playChord?.(audioNow, CHORD_CLEAR, 0.36, 0.18 * gainScale, true);
         feel.addShake(0.45, comfort);
-        persistScore();
       } else if (evt === EVT_HINT) {
         hintTimer = 1.8;
-        audio?.playLead?.(0, 74, 0.1, 0.12);
+        audio?.playLead?.(audioNow, 74, 0.1, 0.12 * gainScale);
       }
     }
   }
@@ -411,11 +435,10 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
+    tmpPt.x = (clientX - rect.left - offsetX) / (scale || 1);
+    tmpPt.y = (clientY - rect.top - offsetY) / (scale || 1);
+    return tmpPt;
   }
 
   function hitBtn(wx, wy, btn) {
@@ -423,6 +446,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
   }
 
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, rect.width || WORLD_W);
     viewH = Math.max(480, rect.height || WORLD_H);
@@ -433,6 +457,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
 
     bgGrad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bgGrad.addColorStop(0, VIVID_THEME.bgTop);
@@ -445,6 +470,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
 
   function handlePointerDown(e) {
     if (destroyed) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (e.target && e.target.closest?.('[data-ui-control="1"]')) return;
     if (activePointerId !== -1) return;
 
@@ -489,20 +515,45 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     const now = performance.now();
+    if (e.code === "Escape") {
+      if (e.repeat) return;
+      e.preventDefault();
+      persistScore();
+      onExit?.();
+      return;
+    }
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
+      e.preventDefault();
       keyboardActive = true;
       engine.cursorX = engine.cursorX > 1 ? engine.cursorX - 1 : PLAY_N;
     } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+      e.preventDefault();
       keyboardActive = true;
       engine.cursorX = engine.cursorX < PLAY_N ? engine.cursorX + 1 : 1;
     } else if (e.code === "ArrowUp" || e.code === "KeyW") {
+      e.preventDefault();
       keyboardActive = true;
       engine.cursorY = engine.cursorY > 1 ? engine.cursorY - 1 : PLAY_N;
     } else if (e.code === "ArrowDown" || e.code === "KeyS") {
+      e.preventDefault();
       keyboardActive = true;
       engine.cursorY = engine.cursorY < PLAY_N ? engine.cursorY + 1 : 1;
     } else if (e.code === "Space" || e.code === "Enter") {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       audio?.unlock?.();
       keyboardActive = true;
@@ -510,10 +561,14 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
       processEvents(now);
       syncHud();
     } else if (e.code === "KeyH") {
+      if (e.repeat) return;
+      e.preventDefault();
       audio?.unlock?.();
       engine.requestHint();
       processEvents(now);
     } else if (e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
       audio?.unlock?.();
       engine.requestManualShuffle();
       processEvents(now);
@@ -532,8 +587,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
-  function render(dt, settings) {
-    const comfort = Boolean(settings.comfortMode);
+  function render(dt, comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
     const tilePalette = comfort ? COMFORT_TILE_COLORS : VIVID_TILE_COLORS;
 
@@ -617,30 +671,26 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
       ctx.restore();
     }
 
-    // Sparks
+    // Sparks (zero save/restore inside loop)
+    const sparkAlphaScale = comfort ? 0.6 : 1;
+    ctx.fillStyle = theme.beamOuter;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (spLife[i] <= 0) continue;
       spLife[i] -= dt;
       spX[i] += spVx[i] * dt;
       spY[i] += spVy[i] * dt;
       const a = Math.max(0, spLife[i] * 3.4);
-      ctx.save();
-      ctx.globalAlpha = comfort ? a * 0.6 : a;
-      ctx.fillStyle = theme.beamOuter;
+      ctx.globalAlpha = a * sparkAlphaScale;
       ctx.fillRect(spX[i] - 2.5, spY[i] - 2.5, 5, 5);
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
 
-    // Bottom WCAG AAA action buttons (Hint / Shuffle)
-    const btns = [
-      { b: HINT_BTN, label: "提示配對 (H)" },
-      { b: SHUFFLE_BTN, label: "重新排列 (R)" },
-    ];
+    // Bottom WCAG AAA action buttons (Hint / Shuffle) — hoisted zero-GC ACTION_BTNS
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = "600 14px system-ui, -apple-system, sans-serif";
-    for (let i = 0; i < btns.length; i++) {
-      const { b, label } = btns[i];
+    for (let i = 0; i < ACTION_BTNS.length; i++) {
+      const { b, label } = ACTION_BTNS[i];
       ctx.fillStyle = theme.btnBg;
       ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.strokeStyle = theme.btnBorder;
@@ -650,18 +700,25 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
       ctx.fillText(label, b.x + b.w * 0.5, b.y + b.h * 0.5);
     }
 
-    // Subtle status banner (auto-shuffle / wave clear)
+    // Subtle status banner (auto-shuffle / wave clear / daily seed cue)
     if (bannerTimer > 0 && bannerText) {
-      ctx.save();
       ctx.globalAlpha = Math.min(1, bannerTimer * 2);
       ctx.fillStyle = theme.textMain;
       ctx.font = "700 14px system-ui, -apple-system, sans-serif";
       ctx.fillText(bannerText, WORLD_W * 0.5, BOARD_TOP - 18);
-      ctx.restore();
+      ctx.globalAlpha = 1;
     } else if (engine.totalMatches === 0) {
       ctx.fillStyle = theme.textSub;
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-      ctx.fillText("點選兩個相同圖騰，≤2 折內連線消除", WORLD_W * 0.5, BOARD_TOP - 18);
+      ctx.fillText(
+        hasDailySeed ? "每日同盤 · 點選兩個相同圖騰，≤2 折內連線消除" : "點選兩個相同圖騰，≤2 折內連線消除",
+        WORLD_W * 0.5,
+        BOARD_TOP - 18
+      );
+    } else if (hasDailySeed) {
+      ctx.fillStyle = theme.textSub;
+      ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+      ctx.fillText("每日同盤", WORLD_W * 0.5, BOARD_TOP - 18);
     }
 
     ctx.restore();
@@ -677,7 +734,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
     if (hintTimer > 0) hintTimer = Math.max(0, hintTimer - dt);
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
 
-    render(dt, getSettings?.() || {});
+    render(dt, Boolean(getSettings?.()?.comfortMode));
   }
 
   resize();
@@ -695,6 +752,7 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
       cancelAnimationFrame(rafId);
       releasePointer();
@@ -706,6 +764,10 @@ export function mountPrismLink(container, { audio, getSettings, onExit, onScoreS
       container.removeEventListener("click", handleClick);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", resize);
+      feel.reset?.();
+      canvasRect = null;
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
