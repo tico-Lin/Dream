@@ -1,10 +1,10 @@
 /**
  * Dream 2.0 — NEON SWARM Cartridge (Classic Vertical Wave Defense Arcade)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 172 safe zone),
- * decoupled 64px bottom thumb rail (WCAG 2.2 AAA, zero finger occlusion) + relative drag anywhere,
- * auto-fire with combo-driven 1/2/3-stream firepower escalation,
+ * decoupled 64px bottom thumb rail (WCAG 2.2 AAA, zero finger occlusion) + zero-reflow relative drag,
+ * deterministic dailySeed support, auto-fire with combo-driven 1/2/3-stream firepower escalation,
  * 3 dual-coded enemy silhouettes + Boss Core every 3rd wave,
- * comfortMode low-glare palette, >= 60ms throttled pentatonic kill audio,
+ * comfortMode low-glare palette + 0.78 audio gain, split hit/kill throttled pentatonic audio,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur idempotent pause,
  * focus never auto-resumes, 180ms resume guard).
  */
@@ -44,6 +44,7 @@ const CHORD_OVER = [52, 55, 58];
 
 const RESUME_GUARD_MS = 180;
 const FIRE_AUDIO_MS = 110;
+const HIT_AUDIO_MS = 75;
 const KILL_AUDIO_MS = 60;
 
 const VIVID_THEME = {
@@ -88,13 +89,19 @@ const COMFORT_THEME = {
   textSub: "rgba(203, 213, 225, 0.72)",
 };
 
-function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
-export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const dailyBaseSeed = hasDailySeed ? (Number(dailySeed) >>> 0) : 0;
+
+  function resolveRunSeed(salt) {
+    if (hasDailySeed) {
+      return (((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1);
+    }
+    return (((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0) ^ salt) >>> 0) || 1;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -127,6 +134,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
         <span class="bd-label">最高</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
+      <button type="button" class="bd-btn-icon" data-action="pause" data-ui-control="1" aria-label="暫停遊戲">⏸</button>
     </div>
   `;
   container.appendChild(hud);
@@ -135,14 +143,16 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   pauseOverlay.className = "bd-overlay hidden";
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
+  pauseOverlay.setAttribute("aria-labelledby", "nsPauseTitle");
   pauseOverlay.setAttribute("aria-label", "遊戲已暫停");
   pauseOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2>已暫停</h2>
-      <p class="bd-sub">點擊繼續即可恢復防衛</p>
+      <h2 id="nsPauseTitle">已暫停</h2>
+      <p class="bd-sub">${hasDailySeed ? "每日同盤 · 點擊繼續即可恢復防衛" : "點擊繼續即可恢復防衛"}</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
         <button type="button" class="bd-btn-ghost" data-action="restart" data-ui-control="1">重新開始</button>
+        <button type="button" class="bd-btn-ghost" data-action="exit" data-ui-control="1">返回大廳</button>
       </div>
     </div>
   `;
@@ -152,10 +162,11 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   overOverlay.className = "bd-overlay hidden";
   overOverlay.setAttribute("role", "dialog");
   overOverlay.setAttribute("aria-modal", "true");
+  overOverlay.setAttribute("aria-labelledby", "nsOverTitle");
   overOverlay.setAttribute("aria-label", "本局結算");
   overOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2 data-field="overTitle">防線失守</h2>
+      <h2 id="nsOverTitle" data-field="overTitle">防線失守</h2>
       <p class="bd-sub" data-field="overStats">分數 0 · 波次 1</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再戰一局</button>
@@ -178,7 +189,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   const saved = loadState().records?.["neon-swarm"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new NeonSwarmEngine((Date.now() & 0xfffffff) ^ 0x91e4a7);
+  const engine = new NeonSwarmEngine(resolveRunSeed(0x91e4a7));
 
   // Pre-allocated starfield background (zero-GC)
   const STAR_COUNT = 28;
@@ -197,8 +208,11 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
+
+  const tmpPt = { x: 0, y: 0 };
 
   let activePointerId = -1;
   let dragAnchorWorldX = 0;
@@ -211,7 +225,9 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   let pausedAtMs = 0;
   let resumeGuardUntilMs = 0;
   let lastFireAudioMs = 0;
+  let lastHitAudioMs = 0;
   let lastKillAudioMs = 0;
+  let resultSaved = false;
 
   let lastWaveText = "";
   let lastScoreText = "";
@@ -221,6 +237,20 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   let rafId = 0;
   let lastTs = 0;
   let destroyed = false;
+
+  function releasePointer() {
+    if (activePointerId !== -1) {
+      const pid = activePointerId;
+      activePointerId = -1;
+      try {
+        if (canvas.hasPointerCapture?.(pid)) {
+          canvas.releasePointerCapture?.(pid);
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+  }
 
   function syncHud() {
     const wTxt = `${engine.wave}`;
@@ -247,6 +277,8 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   }
 
   function persistScore() {
+    if (resultSaved || engine.score <= 0) return false;
+    resultSaved = true;
     const prevBest = bestScore;
     if (engine.score > bestScore) bestScore = engine.score;
     const rank =
@@ -261,29 +293,35 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       rank,
       accuracy,
     });
+    const isNewBest = Boolean(updated?.isNewBest || engine.score > prevBest);
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated);
+      onScoreSaved(updated, isNewBest);
     }
-    return engine.score > prevBest;
+    return isNewBest;
   }
 
   function showPauseOverlay(show) {
     pauseOverlay.classList.toggle("hidden", !show);
+    if (show) {
+      pauseOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
+    }
   }
 
   function showOverOverlay(show, isNewBest = false) {
     overOverlay.classList.toggle("hidden", !show);
     if (show) {
+      const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
       overTitleEl.textContent = isNewBest ? "新紀錄！" : "防線失守";
-      overStatsEl.textContent = `分數 ${engine.score} · 波次 ${engine.wave} · 擊墜 ${engine.kills}`;
+      overStatsEl.textContent = `分數 ${engine.score} · 波次 ${engine.wave} · 擊墜 ${engine.kills}${dailySuffix}`;
+      overOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
     }
   }
 
   function pauseGame() {
-    if (destroyed || engine.status !== STATUS_PLAY || !engine.started) return;
+    if (destroyed || engine.status !== STATUS_PLAY) return;
     if (engine.setPaused(true)) {
       pausedAtMs = performance.now();
-      activePointerId = -1;
+      releasePointer();
       leftHeld = false;
       rightHeld = false;
       engine.setKeyDir(0);
@@ -304,14 +342,19 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
 
   function restartGame() {
     if (destroyed) return;
+    const now = performance.now();
     audio?.unlock?.();
-    activePointerId = -1;
+    persistScore();
+    resultSaved = false;
+    releasePointer();
     leftHeld = false;
     rightHeld = false;
-    engine.startNewRun((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0));
+    engine.setKeyDir(0);
+    engine.startNewRun(resolveRunSeed(0x4b7c29));
     feel.reset?.();
     showPauseOverlay(false);
     showOverOverlay(false);
+    resumeGuardUntilMs = now + RESUME_GUARD_MS;
     lastTs = 0;
     syncHud();
   }
@@ -331,20 +374,22 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
     bgGrad = null;
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const x = (clientX - rect.left - offsetX) / (scale || 1);
-    const y = (clientY - rect.top - offsetY) / (scale || 1);
-    return { x, y };
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
+    tmpPt.x = (clientX - rect.left - offsetX) / (scale || 1);
+    tmpPt.y = (clientY - rect.top - offsetY) / (scale || 1);
+    return tmpPt;
   }
 
-  function playEvents() {
+  function playEvents(comfort) {
     if (!engine.evtCount) return;
     const nowMs = performance.now();
-    const comfort = Boolean(getSettings?.().comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -354,18 +399,18 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       if (type === EVT_FIRE) {
         if (nowMs - lastFireAudioMs >= FIRE_AUDIO_MS) {
           lastFireAudioMs = nowMs;
-          audio?.playLead?.(0, 72 + a * 2, 0.035, comfort ? 0.04 : 0.06);
+          audio?.playLead?.(audioNow, 72 + a * 2, 0.035, 0.06 * gainScale);
         }
       } else if (type === EVT_ENEMY_HIT) {
-        if (nowMs - lastKillAudioMs >= KILL_AUDIO_MS) {
-          lastKillAudioMs = nowMs;
-          audio?.playLead?.(0, 64, 0.04, 0.07);
+        if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
+          lastHitAudioMs = nowMs;
+          audio?.playLead?.(audioNow, 64, 0.04, 0.06 * gainScale);
         }
       } else if (type === EVT_ENEMY_KILL) {
         if (nowMs - lastKillAudioMs >= KILL_AUDIO_MS) {
           lastKillAudioMs = nowMs;
           const idx = Math.min(PENTATONIC.length - 1, engine.combo % PENTATONIC.length);
-          audio?.playLead?.(0, PENTATONIC[idx], 0.09, 0.12);
+          audio?.playLead?.(audioNow, PENTATONIC[idx], 0.09, 0.12 * gainScale);
         }
         const color =
           b === ENEMY_BOSS
@@ -376,15 +421,15 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
         feel.spawnBurst(engine.eX[a], engine.eY[a], comfort ? 5 : 10, color, 70, 200, 3.5, comfort);
       } else if (type === EVT_WAVE_CLEAR) {
         for (let k = 0; k < CHORD_WAVE.length; k++) {
-          audio?.playLead?.((audio?.currentTime || 0) + k * 0.04, CHORD_WAVE[k], 0.2, 0.12);
+          audio?.playLead?.(audioNow + k * 0.04, CHORD_WAVE[k], 0.2, 0.12 * gainScale);
         }
         feel.spawnRing(WORLD_W * 0.5, ARENA_TOP + 120, 14, comfort ? 60 : 110, comfort ? "#62aec7" : "#22d3ee", 0.34, 4, comfort);
       } else if (type === EVT_PLAYER_HIT) {
-        audio?.playBass?.(0, 45, 0.18, 0.14);
+        audio?.playBass?.(audioNow, 45, 0.18, 0.14 * gainScale);
         feel.spawnBurst(engine.playerX, PLAYER_Y, comfort ? 6 : 12, comfort ? "#c97482" : "#f43f5e", 80, 220, 4, comfort);
       } else if (type === EVT_GAME_OVER) {
         for (let k = 0; k < CHORD_OVER.length; k++) {
-          audio?.playLead?.((audio?.currentTime || 0) + k * 0.035, CHORD_OVER[k], 0.24, 0.12);
+          audio?.playLead?.(audioNow + k * 0.035, CHORD_OVER[k], 0.24, 0.12 * gainScale);
         }
         const isNewBest = persistScore();
         showOverOverlay(true, isNewBest);
@@ -399,8 +444,10 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
     if (e.button !== undefined && e.button !== 0) return;
     if (performance.now() < resumeGuardUntilMs) return;
     if (engine.status !== STATUS_PLAY) return;
+    if (e.target && e.target.closest?.('[data-ui-control="1"]')) return;
     if (activePointerId !== -1 && activePointerId !== e.pointerId) return;
 
+    canvasRect = canvas.getBoundingClientRect();
     const pt = clientToWorld(e.clientX, e.clientY);
     activePointerId = e.pointerId;
     dragOnRail = pt.y >= RAIL_TOP - 8;
@@ -437,26 +484,12 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
 
   function handlePointerUp(e) {
     if (activePointerId !== e.pointerId) return;
-    activePointerId = -1;
-    try {
-      if (canvas.hasPointerCapture?.(e.pointerId)) {
-        canvas.releasePointerCapture?.(e.pointerId);
-      }
-    } catch {
-      // Ignore release errors
-    }
+    releasePointer();
   }
 
   function handlePointerCancel(e) {
     if (activePointerId !== e.pointerId) return;
-    activePointerId = -1;
-    try {
-      if (canvas.hasPointerCapture?.(e.pointerId)) {
-        canvas.releasePointerCapture?.(e.pointerId);
-      }
-    } catch {
-      // Ignore release errors
-    }
+    releasePointer();
   }
 
   function syncKeyDir() {
@@ -466,23 +499,41 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
 
   function handleKeyDown(e) {
     if (destroyed) return;
-    if (e.target && e.target.closest?.("input, textarea, select")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
 
     const key = e.key;
     if (key === "Escape" || key === "p" || key === "P") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
+      else if (engine.status === STATUS_OVER && key === "Escape") {
+        persistScore();
+        onExit?.();
+      }
       return;
     }
 
-    if (key === "r" || key === "R") {
+    if ((engine.status === STATUS_PAUSED || engine.status === STATUS_OVER) && (key === "r" || key === "R")) {
+      if (e.repeat) return;
       e.preventDefault();
       restartGame();
       return;
     }
 
     if (engine.status === STATUS_OVER && (key === " " || key === "Enter")) {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       restartGame();
       return;
@@ -502,6 +553,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       rightHeld = true;
       syncKeyDir();
     } else if (key === " " || key === "ArrowUp" || key === "w" || key === "W") {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       audio?.unlock?.();
       engine.wakeStart();
@@ -520,11 +572,15 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
   }
 
   function handleVisibilityChange() {
-    if (document.hidden) pauseGame();
+    if (document.hidden && engine.status === STATUS_PLAY && engine.started) {
+      pauseGame();
+    }
   }
 
   function handleWindowBlur() {
-    pauseGame();
+    if (engine.status === STATUS_PLAY && engine.started) {
+      pauseGame();
+    }
   }
 
   function handleUiClick(e) {
@@ -533,8 +589,11 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
     btn.blur?.();
     const action = btn.getAttribute("data-action");
     audio?.playUiClick?.();
-    if (action === "exit") {
-      if (engine.score > 0 && engine.status !== STATUS_OVER) persistScore();
+    if (action === "pause") {
+      if (engine.status === STATUS_PLAY) pauseGame();
+      else if (engine.status === STATUS_PAUSED) resumeGame();
+    } else if (action === "exit") {
+      persistScore();
       onExit?.();
     } else if (action === "resume") {
       resumeGame();
@@ -560,9 +619,9 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
             ? theme.striker
             : theme.scout;
 
-    ctx.beginPath();
     if (type === ENEMY_SCOUT) {
       // Downward Triangle silhouette
+      ctx.beginPath();
       ctx.moveTo(x, y + r);
       ctx.lineTo(x + r, y - r * 0.8);
       ctx.lineTo(x - r, y - r * 0.8);
@@ -570,6 +629,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       ctx.fill();
     } else if (type === ENEMY_STRIKER) {
       // Diamond silhouette
+      ctx.beginPath();
       ctx.moveTo(x, y - r);
       ctx.lineTo(x + r, y);
       ctx.lineTo(x, y + r);
@@ -588,6 +648,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       }
     } else {
       // Boss Octagon Core + HP bar
+      ctx.beginPath();
       for (let s = 0; s < 8; s++) {
         const ang = (s * Math.PI) / 4 + Math.PI / 8;
         const px = x + Math.cos(ang) * r;
@@ -608,8 +669,7 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
-  function render(dt) {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(dt, comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     ctx.save();
@@ -703,10 +763,14 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       ctx.font = "600 12px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("左右滑動控艦 · 自動連射清場", WORLD_W * 0.5, RAIL_TOP - 14);
+      ctx.fillText(
+        hasDailySeed ? "每日同盤 · 左右滑動控艦 · 自動連射清場" : "左右滑動控艦 · 自動連射清場",
+        WORLD_W * 0.5,
+        RAIL_TOP - 14
+      );
     }
 
-    feel.render?.(ctx, WORLD_W, WORLD_H, { comfort });
+    feel.render?.(ctx);
     ctx.restore();
   }
 
@@ -716,11 +780,14 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
 
+    const comfort = Boolean(getSettings?.()?.comfortMode);
     engine.step(dt);
-    playEvents();
-    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
+    playEvents(comfort);
+    if (engine.status === STATUS_PLAY) {
+      feel.step(dt, comfort);
+    }
     syncHud();
-    render(dt);
+    render(dt, comfort);
     rafId = requestAnimationFrame(frame);
   }
 
@@ -742,8 +809,11 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      releasePointer();
+      persistScore();
       canvas.removeEventListener("pointerdown", handlePointerDown);
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerup", handlePointerUp);
@@ -756,7 +826,9 @@ export function mountNeonSwarm(container, { audio, getSettings, onExit, onScoreS
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       container.removeEventListener("click", handleUiClick);
       feel.reset?.();
+      canvasRect = null;
       bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
