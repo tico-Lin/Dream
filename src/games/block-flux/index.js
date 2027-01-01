@@ -10,14 +10,12 @@ import { FeelKit } from "../../core/feel-kit.js";
 import { recordGameResult, loadState } from "../../core/storage.js";
 import {
   BOARD_SIZE,
-  CELL_COUNT,
   TRAY_SIZE,
-  STATUS_PLAYING,
-  STATUS_LOST,
   EVT_PLACE,
   EVT_CLEAR,
   EVT_GAME_OVER,
   PIECE_DEFS,
+  makeMulberry32,
   BlockFluxEngine,
 } from "./engine.js";
 
@@ -43,7 +41,6 @@ const VIVID_PALETTE = {
   clearPreviewFill: "rgba(255, 209, 102, 0.32)",
   clearPreviewStroke: "#ffd166",
   pipLight: "rgba(255, 255, 255, 0.34)",
-  disabledOverlay: "rgba(15, 23, 42, 0.56)",
   disabledCross: "rgba(248, 113, 113, 0.78)",
   subText: "rgba(203, 213, 225, 0.72)",
   blocks: [
@@ -74,7 +71,6 @@ const COMFORT_PALETTE = {
   clearPreviewFill: "rgba(217, 194, 122, 0.24)",
   clearPreviewStroke: "#d9c27a",
   pipLight: "rgba(255, 255, 255, 0.22)",
-  disabledOverlay: "rgba(19, 23, 34, 0.62)",
   disabledCross: "rgba(212, 138, 138, 0.72)",
   subText: "rgba(203, 213, 225, 0.62)",
   blocks: [
@@ -120,22 +116,28 @@ function drawBlockCell(ctx, x, y, size, style, pipColor, alpha = 1) {
   ctx.restore();
 }
 
-export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountBlockFlux(container, { audio, dailySeed = null, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
   container.className = "game-stage block-flux-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("aria-label", "霓虹聚塊遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
   const initialBest = loadState().records["block-flux"]?.bestScore || 0;
+  const isDailyRun = Number.isFinite(dailySeed) && dailySeed !== null;
+
+  function createRunRng() {
+    return isDailyRun ? makeMulberry32((dailySeed >>> 0) || 1) : Math.random;
+  }
 
   const hud = document.createElement("div");
   hud.className = "bd-hud";
   hud.innerHTML = `
-    <button class="pill-btn" data-ui-control="1" id="bfBackBtn" aria-label="返回大廳">← 大廳</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="bfBackBtn" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box" aria-live="polite">
       <div class="bd-score-val" id="bfScore">0</div>
       <div class="bd-stems">
@@ -143,7 +145,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
         <span class="on" id="bfLines">消行 0</span>
       </div>
     </div>
-    <button class="pill-btn" data-ui-control="1" id="bfRestartBtn" aria-label="重新開始">↻</button>
+    <button type="button" class="pill-btn" data-ui-control="1" id="bfRestartBtn" aria-label="重新開始">↻</button>
   `;
   container.appendChild(hud);
 
@@ -151,6 +153,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "bfResultTitle");
   overlay.innerHTML = `
     <div class="bd-result-card">
       <div class="bd-result-rank" id="bfResultRank">B</div>
@@ -162,8 +165,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
         <div><span>累計消行</span><strong id="bfFinalLines">0</strong></div>
       </div>
       <div class="bd-result-actions">
-        <button class="primary-btn" id="bfPlayAgainBtn">再來一局</button>
-        <button class="ghost-btn" id="bfReturnHubBtn">返回大廳</button>
+        <button type="button" class="primary-btn" id="bfPlayAgainBtn">再來一局</button>
+        <button type="button" class="ghost-btn" id="bfReturnHubBtn">返回大廳</button>
       </div>
     </div>
   `;
@@ -182,7 +185,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   const playAgainBtn = overlay.querySelector("#bfPlayAgainBtn");
   const returnHubBtn = overlay.querySelector("#bfReturnHubBtn");
 
-  const engine = new BlockFluxEngine();
+  const engine = new BlockFluxEngine({ rng: createRunRng() });
   const feel = new FeelKit(110, 18);
 
   // Layout geometry (360x640 guaranteed boardY >= 166, cellSize = 40px, trayH >= 110px)
@@ -207,6 +210,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   let dragPointerType = "mouse";
   let dragX = 0;
   let dragY = 0;
+  let dragVx = 0;
+  let dragVy = 0;
   let hoverCol = -1;
   let hoverRow = -1;
   let hoverValid = false;
@@ -223,10 +228,12 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   let lastHudBest = initialBest;
 
   let destroyed = false;
+  let resultRecorded = false;
   let rafId = 0;
   let lastTs = 0;
   let bgGrad = null;
   let bgGradComfort = null;
+  let canvasRect = null;
 
   function isComfort() {
     return Boolean(getSettings?.().comfortMode);
@@ -272,6 +279,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
 
     bgGrad = null;
     bgGradComfort = null;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function syncHud() {
@@ -293,7 +301,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   }
 
   function persistBestScore() {
-    if (engine.score <= 0) return;
+    if (resultRecorded || engine.score <= 0) return;
+    resultRecorded = true;
     const saved = recordGameResult("block-flux", {
       score: engine.score,
       combo: engine.maxCombo,
@@ -313,11 +322,13 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
     finalScoreEl.textContent = engine.score.toLocaleString();
     finalBestEl.textContent = bestScore.toLocaleString();
     finalLinesEl.textContent = String(engine.totalLinesCleared);
+    const dailyTag = isDailyRun ? "・每日同盤" : "";
     resultSubEl.textContent =
       engine.maxCombo > 1
-        ? `最高連消 ${engine.maxCombo} 回合 · 點擊再挑戰`
-        : "已無可放置位置 · 點擊再來一局";
+        ? `最高連消 ${engine.maxCombo} 回合${dailyTag} · 點擊再挑戰`
+        : `已無可放置位置${dailyTag} · 點擊再來一局`;
     overlay.classList.remove("hidden");
+    playAgainBtn?.focus?.({ preventScroll: true });
   }
 
   function hideOverlay() {
@@ -342,8 +353,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
     const baseOffset = dragPointerType === "touch" ? Math.round(cellSize * 1.5) : 0;
     const halfH = def.h * cellSize * 0.5;
     const minCenterY = Math.max(boardY + halfH - cellSize * 0.35, 166 + halfH);
-    const vy = Math.max(minCenterY, py - baseOffset);
-    return { vx: px, vy };
+    dragVx = px;
+    dragVy = Math.max(minCenterY, py - baseOffset);
   }
 
   function updateHoverFromVisual(slot, vx, vy) {
@@ -376,7 +387,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
 
   function handlePlacementFeedback(flags, c, r, def) {
     const comfort = isComfort();
-    const now = audio?.ctx?.currentTime || 0;
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.72 : 1;
     const cx = boardX + (c + def.w * 0.5) * cellSize;
     const cy = boardY + (r + def.h * 0.5) * cellSize;
 
@@ -385,10 +397,10 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
       const steps = Math.min(5, lines + 1);
       for (let i = 0; i < steps; i++) {
         const midi = CLEAR_PENTATONIC[(i + Math.min(4, engine.combo)) % CLEAR_PENTATONIC.length];
-        audio?.playLead?.(now + i * 0.04, midi, 0.16, 0.17, false);
+        audio?.playLead?.(audioNow + i * 0.04, midi, 0.16, 0.17 * gainScale, false);
       }
       if (lines >= 2) {
-        audio?.playChord?.(now + 0.05, CHORD_MULTI, 0.42, 0.16, true);
+        audio?.playChord?.(audioNow + 0.05, CHORD_MULTI, 0.42, 0.16 * gainScale, true);
       }
       feel.spawnBurst(cx, cy, comfort ? 8 : 18 + lines * 4, comfort ? "#d9c27a" : "#ffd166", 70, 230, 3.8, comfort);
       feel.spawnRing(cx, cy, cellSize * 0.4, cellSize * (1.5 + lines * 0.4), comfort ? "#6fb8ac" : "#00f5d4", 0.34, 3.2, comfort);
@@ -401,8 +413,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
     }
 
     if (flags & EVT_GAME_OVER) {
-      audio?.playKick?.(now, 0.8);
-      audio?.playChord?.(now + 0.05, CHORD_OVER, 0.45, 0.15, true);
+      audio?.playKick?.(audioNow, 0.8 * gainScale);
+      audio?.playChord?.(audioNow + 0.05, CHORD_OVER, 0.45, 0.15 * gainScale, true);
       showGameOver();
     }
 
@@ -420,10 +432,12 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   }
 
   function startNewRun() {
+    persistBestScore();
     hideOverlay();
     clearDragState();
     kbSlot = -1;
-    engine.reset();
+    resultRecorded = false;
+    engine.reset({ rng: createRunRng() });
     feel.reset();
     syncHud();
   }
@@ -439,9 +453,9 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
     audio?.unlock?.();
     kbSlot = -1;
 
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    canvasRect = canvas.getBoundingClientRect();
+    const x = e.clientX - canvasRect.left;
+    const y = e.clientY - canvasRect.top;
 
     // Check 3-piece tray hitboxes (each slot >= 106x116px on 360x640)
     if (x >= trayX && x <= trayX + trayW && y >= trayY - 8 && y <= trayY + trayH + 12) {
@@ -459,8 +473,8 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
           // Ignore if synthetic event has no active pointer
         }
         const def = PIECE_DEFS[engine.tray[slot]];
-        const { vx, vy } = getVisualDragCenter(x, y, def);
-        updateHoverFromVisual(slot, vx, vy);
+        getVisualDragCenter(x, y, def);
+        updateHoverFromVisual(slot, dragVx, dragVy);
         audio?.playUiClick?.(720);
       }
     }
@@ -469,14 +483,14 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
   function onPointerMove(e) {
     if (destroyed || activePointerId === -1 || e.pointerId !== activePointerId) return;
     e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
     dragX = e.clientX - rect.left;
     dragY = e.clientY - rect.top;
     const pieceId = engine.tray[dragSlot];
     if (pieceId >= 0) {
       const def = PIECE_DEFS[pieceId];
-      const { vx, vy } = getVisualDragCenter(dragX, dragY, def);
-      updateHoverFromVisual(dragSlot, vx, vy);
+      getVisualDragCenter(dragX, dragY, def);
+      updateHoverFromVisual(dragSlot, dragVx, dragVy);
     }
   }
 
@@ -510,23 +524,62 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
 
   function onKeyDown(e) {
     if (destroyed) return;
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    const key = e.key;
     if (!overlay.classList.contains("hidden")) {
-      if (e.key === "Enter" || e.key === " ") {
+      if (key === "Escape") {
+        if (e.repeat) return;
+        e.preventDefault();
+        onReturnHubClick();
+        return;
+      }
+      if (key === "r" || key === "R") {
+        if (e.repeat) return;
+        e.preventDefault();
+        audio?.unlock?.();
+        startNewRun();
+        return;
+      }
+      if ((key === "Enter" || key === " ") && tag !== "BUTTON") {
+        if (e.repeat) return;
         e.preventDefault();
         playAgainBtn.click();
       }
       return;
     }
 
-    const key = e.key;
+    if (key === "Escape") {
+      if (e.repeat) return;
+      e.preventDefault();
+      if (activePointerId !== -1) {
+        clearDragState();
+        return;
+      }
+      if (kbSlot >= 0) {
+        kbSlot = -1;
+        engine.previewRowMask = 0;
+        engine.previewColMask = 0;
+        return;
+      }
+      onBackClick();
+      return;
+    }
+
+    if (activePointerId !== -1) return;
+    if ((key === "Enter" || key === " ") && tag === "BUTTON") return;
+
     if (key === "1" || key === "2" || key === "3") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       selectKeyboardSlot(Number(key) - 1);
       return;
     }
     if (key === "r" || key === "R") {
-      if (e.metaKey || e.ctrlKey) return;
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       startNewRun();
@@ -580,6 +633,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
       kbRow = kbRow < maxR ? kbRow + 1 : 0;
       engine.previewClear(kbSlot, kbCol, kbRow);
     } else if (key === "Enter" || key === " ") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       if (commitPlacement(kbSlot, kbCol, kbRow)) {
@@ -767,9 +821,9 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
     // 5. Floating dragged piece (lifted upward on touch, clamped clear of top HUD)
     if (dragSlot >= 0 && engine.tray[dragSlot] >= 0) {
       const def = PIECE_DEFS[engine.tray[dragSlot]];
-      const { vx, vy } = getVisualDragCenter(dragX, dragY, def);
-      const startX = vx - def.w * cellSize * 0.5;
-      const startY = vy - def.h * cellSize * 0.5;
+      getVisualDragCenter(dragX, dragY, def);
+      const startX = dragVx - def.w * cellSize * 0.5;
+      const startY = dragVy - def.h * cellSize * 0.5;
       const cells = def.cells;
       const style = pal.blocks[def.colorId];
       for (let i = 0; i < cells.length; i += 2) {
@@ -849,6 +903,7 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      persistBestScore();
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
       backBtn.removeEventListener("click", onBackClick);
@@ -863,6 +918,9 @@ export function mountBlockFlux(container, { audio, getSettings, onExit, onScoreS
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", computeLayout);
       feel.reset();
+      bgGrad = null;
+      bgGradComfort = null;
+      canvasRect = null;
       container.innerHTML = "";
     },
   };
