@@ -3,7 +3,8 @@
  * Zero external dependencies, portrait-optimized 360x640 arena (safe zone y >= 166),
  * WCAG 2.2 AAA huge tiles (100px for 3x3, 73.5px for 4x4), single-tap multi-tile row/column push
  * + directional swipe & desktop Arrow/WASD parity, dual-coded home-slot check/border + ghost slot numerals,
- * C-major pentatonic chimes, comfortMode low-glare static palette,
+ * deterministic dailySeed support for both 3x3 and 4x4 boards, C-major pentatonic chimes with comfort
+ * gain attenuation, comfortMode low-glare static palette,
  * and strict Test 59 zero-pressure compliance (NO visibilitychange / window.blur pause modals).
  */
 
@@ -16,17 +17,19 @@ import {
   BOARD_Y,
   BOARD_SIZE,
   STATE_PLAYING,
-  STATE_CLEARED,
   EVT_SLIDE,
   EVT_LOCK,
   EVT_CLEAR,
   EVT_NEW_RECORD,
   MAX_PARTICLES,
   getCellMetrics,
-  isSolvable,
   PrismSlideEngine,
 } from "./engine.js";
 
+const SLIDE_AUDIO_THROTTLE_MS = 40;
+const LOCK_AUDIO_THROTTLE_MS = 40;
+const SLOT_DASH = Object.freeze([6, 5]);
+const EMPTY_DASH = Object.freeze([]);
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_CLEAR = [60, 64, 67, 72, 76];
 const CHORD_RECORD = [64, 69, 72, 76];
@@ -80,7 +83,18 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.roundRect(x, y, w, h, r);
 }
 
-export function mountPrismSlide(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismSlide(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const dailyBaseSeed = hasDailySeed ? Math.trunc(dailySeed) >>> 0 : null;
+
+  function resolveRunSeed(size) {
+    if (dailyBaseSeed !== null) {
+      const salt = size === 4 ? 0x9e3779b1 : 0x517cc1b7;
+      return ((dailyBaseSeed ^ salt) >>> 0) || 1;
+    }
+    return ((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0) || 1;
+  }
+
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -115,6 +129,7 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
   overlay.className = "bd-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "psDialogTitle");
   overlay.style.display = "none";
   container.appendChild(overlay);
 
@@ -124,12 +139,12 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new PrismSlideEngine(3, Date.now() & 0xffffffff);
+  const engine = new PrismSlideEngine(3, resolveRunSeed(3));
 
   const savedRec = loadState()?.records?.["prism-slide"] || null;
   let bestScore = savedRec?.bestScore || 0;
   engine.setBestScoreRef(bestScore);
-  bestEl.textContent = String(bestScore);
+  if (bestEl) bestEl.textContent = String(bestScore);
 
   let viewW = WORLD_W;
   let viewH = WORLD_H;
@@ -139,13 +154,19 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
   let offsetY = 0;
   let canvasRect = null;
 
+  let cachedMetrics = getCellMetrics(3);
+  let cachedMetricsSize = 3;
+  let cachedNudgeIdx = -2;
+  const tmpPt = { x: 0, y: 0 };
+
   let bgGrad = null;
   let bgGradH = 0;
   let bgGradComfort = -1;
 
   let lastHudMoves = -1;
   let lastHudBest = -1;
-  let lastLeadAudioMs = 0;
+  let lastSlideAudioMs = 0;
+  let lastLockAudioMs = 0;
   let resultSaved = false;
   let destroyed = false;
   let rafId = 0;
@@ -162,7 +183,16 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     return Boolean(getSettings && getSettings().comfortMode);
   }
 
+  function getMetrics(size) {
+    if (size !== cachedMetricsSize) {
+      cachedMetrics = getCellMetrics(size);
+      cachedMetricsSize = size;
+    }
+    return cachedMetrics;
+  }
+
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, Math.round(rect.width || WORLD_W));
     viewH = Math.max(480, Math.round(rect.height || WORLD_H));
@@ -176,19 +206,19 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
-    canvasRect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
+    canvasRect = rect;
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvasRect || { left: 0, top: 0 };
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+    const left = canvasRect ? canvasRect.left || 0 : 0;
+    const top = canvasRect ? canvasRect.top || 0 : 0;
+    tmpPt.x = (clientX - left - offsetX) / scale;
+    tmpPt.y = (clientY - top - offsetY) / scale;
+    return tmpPt;
   }
 
   function hitTestCell(wx, wy) {
-    const m = getCellMetrics(engine.size);
+    const m = getMetrics(engine.size);
     const rx = wx - m.originX;
     const ry = wy - m.originY;
     if (rx < 0 || ry < 0) return -1;
@@ -203,13 +233,15 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     overlay.innerHTML = "";
   }
 
-  function showClearOverlay() {
+  function showClearOverlay(isNewBest = false) {
     const modeLabel = engine.size === 4 ? "4×4 標準" : "3×3 輕鬆";
     const nextSizeLabel = engine.size === 3 ? "挑戰 4×4" : "再來一局";
+    const prefix = hasDailySeed ? "每日同盤 ・ " : "";
+    overlay.setAttribute("aria-label", isNewBest ? "刷新紀錄" : "全盤歸位");
     overlay.innerHTML = `
       <div class="bd-card">
-        <h2 class="bd-title">全盤歸位</h2>
-        <p class="bd-sub">${modeLabel} ・ 零壓力完成</p>
+        <h2 id="psDialogTitle" class="bd-title">${isNewBest ? "刷新紀錄" : "全盤歸位"}</h2>
+        <p class="bd-sub">${prefix}${modeLabel} ・ 零壓力完成</p>
         <div class="bd-summary">
           <div class="bd-sum-item"><span>分數</span><strong>${engine.score}</strong></div>
           <div class="bd-sum-item"><span>步數</span><strong>${engine.moves}</strong></div>
@@ -223,20 +255,28 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function startBoard(nextSize) {
-    engine.reset(nextSize, Date.now() & 0xffffffff);
+    if (destroyed) return;
+    audio?.unlock?.();
+    engine.reset(nextSize, resolveRunSeed(nextSize));
     engine.setBestScoreRef(bestScore);
+    cachedNudgeIdx = -2;
+    feel.reset?.();
     if (modeBtn) modeBtn.textContent = nextSize === 4 ? "4×4" : "3×3";
     resultSaved = false;
+    lastSlideAudioMs = 0;
+    lastLockAudioMs = 0;
     hideOverlay();
     if (audio) audio.playUiClick(nextSize === 4 ? 720 : 600);
   }
 
   function saveFinalResult() {
-    if (resultSaved) return;
+    if (resultSaved || engine.score <= 0) return false;
     resultSaved = true;
+    const prevBest = bestScore;
     const rank =
       engine.score >= 2200 ? "S" : engine.score >= 1500 ? "A" : engine.score >= 1000 ? "B" : "C";
     const res = recordGameResult("prism-slide", {
@@ -249,33 +289,37 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       engine.setBestScoreRef(bestScore);
     }
     if (onScoreSaved) onScoreSaved(res);
+    return Boolean(res?.isNewBest ?? engine.score > prevBest);
   }
 
-  function processEvents() {
-    const comfort = isComfort();
+  function processEvents(comfort) {
+    if (!engine.eventCount) return;
     const now = performance.now();
+    const audioNow = audio?.currentTime || 0;
+    const gainScale = comfort ? 0.78 : 1;
+
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
       if (evt === EVT_SLIDE) {
-        if (audio && now - lastLeadAudioMs >= 40) {
-          lastLeadAudioMs = now;
+        if (audio && now - lastSlideAudioMs >= SLIDE_AUDIO_THROTTLE_MS) {
+          lastSlideAudioMs = now;
           const pitch = 520 + Math.min(3, engine.lastPushCount) * 70;
           audio.playUiClick(pitch);
         }
       } else if (evt === EVT_LOCK) {
-        if (audio && now - lastLeadAudioMs >= 40) {
-          lastLeadAudioMs = now;
+        if (audio && now - lastLockAudioMs >= LOCK_AUDIO_THROTTLE_MS) {
+          lastLockAudioMs = now;
           const midi = PENTATONIC[engine.combo % PENTATONIC.length];
-          audio.playLead(0, midi, 0.1, 0.2);
+          audio.playLead(audioNow, midi, 0.1, 0.2 * gainScale);
         }
         feel.addShake(0.12, comfort);
       } else if (evt === EVT_CLEAR) {
-        if (audio) audio.playChord(0, CHORD_CLEAR, 0.42, 0.24, true);
+        if (audio) audio.playChord(audioNow, CHORD_CLEAR, 0.42, 0.24 * gainScale, true);
         feel.addShake(0.4, comfort);
-        saveFinalResult();
-        showClearOverlay();
+        const isNewBest = saveFinalResult();
+        showClearOverlay(isNewBest);
       } else if (evt === EVT_NEW_RECORD) {
-        if (audio) audio.playChord(0, CHORD_RECORD, 0.32, 0.24, true);
+        if (audio) audio.playChord(audioNow, CHORD_RECORD, 0.32, 0.24 * gainScale, true);
       }
     }
   }
@@ -311,10 +355,12 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
   }
 
   function onPointerDown(e) {
+    if (destroyed) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (e.target && e.target.closest && e.target.closest('[data-ui-control="1"]')) return;
     if (engine.state !== STATE_PLAYING) return;
     if (e.cancelable) e.preventDefault();
-    canvasRect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : canvasRect;
+    audio?.unlock?.();
     activePointerId = e.pointerId ?? 0;
     pointerStartX = e.clientX;
     pointerStartY = e.clientY;
@@ -334,7 +380,7 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       Math.abs(dx) >= Math.abs(dy)
         ? engine.slideDir(0, dx > 0 ? 1 : -1)
         : engine.slideDir(dy > 0 ? 1 : -1, 0);
-    if (moved) processEvents();
+    if (moved) processEvents(isComfort());
   }
 
   function onPointerUp(e) {
@@ -346,7 +392,7 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     pointerSwiped = false;
     if (!swiped && cell >= 0 && engine.state === STATE_PLAYING) {
       if (engine.tapCell(cell)) {
-        processEvents();
+        processEvents(isComfort());
       }
     }
   }
@@ -358,7 +404,10 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
   }
 
   function onKeyDown(e) {
-    if (e.repeat) return;
+    if (destroyed || e.repeat) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target && (e.target.isContentEditable || e.target.closest?.("input, textarea, select"))) return;
+
     const code = e.code;
     if (code === "KeyR") {
       e.preventDefault();
@@ -385,11 +434,13 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       e.preventDefault();
       moved = engine.slideDir(0, 1);
     }
-    if (moved) processEvents();
+    if (moved) {
+      audio?.unlock?.();
+      processEvents(isComfort());
+    }
   }
 
-  function render() {
-    const comfort = isComfort();
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     if (!bgGrad || bgGradH !== viewH || bgGradComfort !== (comfort ? 1 : 0)) {
@@ -430,7 +481,7 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    const m = getCellMetrics(engine.size);
+    const m = getMetrics(engine.size);
     const radius = engine.size === 3 ? 12 : 10;
 
     // 1. Draw recessed board slots + ghost target numerals (zero-text onboarding!)
@@ -451,9 +502,10 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
         ctx.save();
         ctx.strokeStyle = theme.slotDash;
         ctx.lineWidth = 1.6;
-        ctx.setLineDash([6, 5]);
+        ctx.setLineDash(SLOT_DASH);
         drawRoundRect(ctx, sx + 2, sy + 2, m.cellSize - 4, m.cellSize - 4, radius - 1);
         ctx.stroke();
+        ctx.setLineDash(EMPTY_DASH);
         ctx.restore();
       }
 
@@ -464,9 +516,12 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
       }
     }
 
-    // Gentle 3-second zero-text nudge cue if player hasn't moved yet after 1.2s
-    const nudgeIdx =
-      engine.moves === 0 && engine.idleSec > 1.2 && !comfort ? engine.getNudgeTileIdx() : -1;
+    // Gentle 3-second zero-text nudge cue cached once per opening board (zero per-frame array GC)
+    let nudgeIdx = -1;
+    if (engine.moves === 0 && engine.idleSec > 1.2 && !comfort) {
+      if (cachedNudgeIdx === -2) cachedNudgeIdx = engine.getNudgeTileIdx();
+      nudgeIdx = cachedNudgeIdx;
+    }
     const nudgeAmt = nudgeIdx >= 0 ? Math.max(0, Math.sin((engine.idleSec - 1.2) * 4.5)) * 5 : 0;
     const er = Math.floor(engine.emptyIdx / engine.size);
     const ec = engine.emptyIdx % engine.size;
@@ -542,18 +597,22 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     ctx.fillStyle = theme.textSub;
     ctx.font = "600 13px system-ui, -apple-system, sans-serif";
     const modeTag = engine.size === 4 ? "4×4 標準" : "3×3 輕鬆";
-    ctx.fillText(`${modeTag}  ・  已歸位 ${lockedCount}/${totalTiles}`, WORLD_W * 0.5, 566);
+    ctx.fillText(
+      `${hasDailySeed ? "每日同盤  ・  " : ""}${modeTag}  ・  已歸位 ${lockedCount}/${totalTiles}`,
+      WORLD_W * 0.5,
+      566
+    );
 
     ctx.restore();
 
     if (engine.moves !== lastHudMoves) {
       lastHudMoves = engine.moves;
-      movesEl.textContent = String(engine.moves);
+      if (movesEl) movesEl.textContent = String(engine.moves);
     }
     const displayBest = Math.max(bestScore, engine.score);
     if (displayBest !== lastHudBest) {
       lastHudBest = displayBest;
-      bestEl.textContent = String(displayBest);
+      if (bestEl) bestEl.textContent = String(displayBest);
     }
   }
 
@@ -562,9 +621,10 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     const dt = lastFrameMs > 0 ? Math.min(0.05, (now - lastFrameMs) / 1000) : 1 / 60;
     lastFrameMs = now;
 
+    const comfort = isComfort();
     engine.step(dt);
-    feel.step(dt, isComfort());
-    render();
+    feel.step(dt, comfort);
+    render(comfort);
 
     rafId = requestAnimationFrame(frame);
   }
@@ -583,10 +643,8 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
   lastFrameMs = performance.now();
   rafId = requestAnimationFrame(frame);
 
-  // Sanity guard reference to isSolvable kept for build integrity
-  void isSolvable;
-
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
     hud.removeEventListener("click", onHudClick);
@@ -597,6 +655,11 @@ export function mountPrismSlide(container, { audio, getSettings, onExit, onScore
     window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    feel.reset?.();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
     container.innerHTML = "";
   };
 }
