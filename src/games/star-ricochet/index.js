@@ -6,7 +6,7 @@
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult, loadState } from "../../core/storage.js";
+import { recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -70,12 +70,13 @@ function getBrickPalette(hp, kind, comfortMode) {
   return table.t4;
 }
 
-export function mountStarRicochet(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountStarRicochet(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "game-stage star-ricochet-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  canvas.setAttribute("aria-label", "星軌彈射遊戲畫布");
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -84,7 +85,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   hud.innerHTML = `
     <button class="pill-btn" data-ui-control="1" id="srBackBtn" aria-label="返回大廳">← 大廳</button>
     <div class="bd-score-box">
-      <div class="bd-score-val" id="srScore">0</div>
+      <div class="bd-score-val" id="srScore" aria-live="polite">0</div>
       <div class="bd-stems">
         <span class="on" id="srWave">第 1 波</span>
         <span class="on" id="srBalls">● ×3</span>
@@ -109,9 +110,19 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   overlay.className = "bd-overlay hidden";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "遊戲結算");
   container.appendChild(overlay);
 
-  const engine = new StarRicochetEngine(makeMulberry32((Date.now() ^ 0x6b2f19) >>> 0));
+  const parsedDailySeed = dailySeed == null ? NaN : Number(dailySeed);
+  const hasDailySeed = Number.isFinite(parsedDailySeed);
+  const normalizedDailySeed = hasDailySeed ? (parsedDailySeed >>> 0) : 0;
+  function resolveRunSeed() {
+    return hasDailySeed
+      ? normalizedDailySeed
+      : ((Date.now() ^ ((Math.random() * 0xffffffff) >>> 0) ^ 0x6b2f19) >>> 0);
+  }
+
+  const engine = new StarRicochetEngine(makeMulberry32(resolveRunSeed()));
   const feel = new FeelKit(128, 18);
   const previewPts = new Float32Array(6);
 
@@ -185,7 +196,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   }
 
   function updatePointerWorld(clientX, clientY) {
-    const rect = canvasRect || canvas.getBoundingClientRect();
+    const rect = canvasRect;
     const left = rect && rect.width > 0 ? rect.left : 0;
     const top = rect && rect.height > 0 ? rect.top : 0;
     const safeScale = scale > 0 ? scale : 1;
@@ -199,7 +210,8 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       scoreEl.textContent = engine.score.toLocaleString();
     }
     const mult = engine.getSpeedMultiplier();
-    const waveText = mult > 1 ? `第 ${engine.wave} 波 · ${mult}×` : `第 ${engine.wave} 波`;
+    const baseWave = mult > 1 ? `第 ${engine.wave} 波 · ${mult}×` : `第 ${engine.wave} 波`;
+    const waveText = hasDailySeed ? `${baseWave} · 每日同盤` : baseWave;
     if (waveText !== lastHudWaveText) {
       lastHudWaveText = waveText;
       waveEl.textContent = waveText;
@@ -215,10 +227,29 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     }
   }
 
+  let activePlayAgainBtn = null;
+  let activeExitBtn = null;
+  function onPlayAgainClick(e) {
+    if (e && e.detail > 0 && activePlayAgainBtn) activePlayAgainBtn.blur();
+    restartGame();
+  }
+  function onOverlayExitClick(e) {
+    if (e && e.detail > 0 && activeExitBtn) activeExitBtn.blur();
+    audio.playUiClick(520);
+    onExit();
+  }
+  function detachOverlayListeners() {
+    if (activePlayAgainBtn) activePlayAgainBtn.removeEventListener("click", onPlayAgainClick);
+    if (activeExitBtn) activeExitBtn.removeEventListener("click", onOverlayExitClick);
+    activePlayAgainBtn = null;
+    activeExitBtn = null;
+  }
+
   function restartGame() {
     audio.unlock();
     audio.playUiClick(700);
-    engine.reset(makeMulberry32((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0));
+    detachOverlayListeners();
+    engine.reset(makeMulberry32(resolveRunSeed()));
     feel.reset();
     trailValid.fill(0);
     isDragging = false;
@@ -227,6 +258,10 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     resultShown = false;
     bannerText = "";
     bannerTimer = 0;
+    lastHudScore = -1;
+    lastHudWaveText = "";
+    lastHudBalls = -1;
+    lastHudShooting = null;
     overlay.classList.add("hidden");
     syncHud();
   }
@@ -234,6 +269,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   function showGameOverOverlay() {
     if (resultShown) return;
     resultShown = true;
+    lastHudShooting = false;
     recallBtn.classList.add("hidden");
 
     const summary = engine.getSummary();
@@ -250,12 +286,12 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     }
     if (typeof onScoreSaved === "function") onScoreSaved(result);
 
-    const saved = loadState().records["star-ricochet"];
-    const bestScore = saved ? saved.bestScore : summary.score;
+    const bestScore = result?.record?.bestScore ?? summary.score;
 
+    detachOverlayListeners();
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
-        <div class="bd-badge">STAR RICOCHET</div>
+        <div class="bd-badge">${hasDailySeed ? "STAR RICOCHET · 每日同盤" : "STAR RICOCHET"}</div>
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">★ 刷新個人最高紀錄！</div>' : ""}
         <div class="bd-big-score">${summary.score.toLocaleString()}</div>
@@ -274,16 +310,11 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     overlay.classList.remove("hidden");
     const playAgainBtn = overlay.querySelector("#srPlayAgainBtn");
     const exitBtn = overlay.querySelector("#srExitBtn");
+    activePlayAgainBtn = playAgainBtn;
+    activeExitBtn = exitBtn;
     if (playAgainBtn && typeof playAgainBtn.focus === "function") playAgainBtn.focus({ preventScroll: true });
-    playAgainBtn.addEventListener("click", (e) => {
-      if (e.detail > 0) playAgainBtn.blur();
-      restartGame();
-    });
-    exitBtn.addEventListener("click", (e) => {
-      if (e.detail > 0) exitBtn.blur();
-      audio.playUiClick(520);
-      onExit();
-    });
+    if (playAgainBtn) playAgainBtn.addEventListener("click", onPlayAgainClick);
+    if (exitBtn) exitBtn.addEventListener("click", onOverlayExitClick);
   }
 
   function handleEngineEvents() {
@@ -305,7 +336,7 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
           const idx = Math.min(PENTATONIC_MIDI.length - 1, Math.floor(Math.max(0, val - 1) / 2));
           audio.playLead(audioNow, PENTATONIC_MIDI[idx], comfort ? 0.1 : 0.08, 0.2 * gainScale);
         }
-        feel.spawnBurst(ex, ey, comfort ? 2 : 4, "#7dd3fc", 50, 140, 2.5);
+        feel.spawnBurst(ex, ey, 4, "#7dd3fc", 50, 140, 2.5, comfort);
       } else if (type === EVT_BRICK_BREAK) {
         if (audio.ctx && frameBreaks < 2 && throttleNow - lastBreakAudioSec >= AUDIO_BREAK_GAP_SEC) {
           lastBreakAudioSec = throttleNow;
@@ -320,14 +351,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
           }
         }
         const color = val === KIND_GOLD ? "#fde047" : "#38bdf8";
-        feel.spawnBurst(ex, ey, comfort ? 5 : 11, color, 80, 240, 3.6);
+        feel.spawnBurst(ex, ey, 11, color, 80, 240, 3.6, comfort);
         feel.spawnRing(ex, ey, 8, 44, color, 0.28, 3, comfort);
         feel.addShake(val === KIND_GOLD ? 0.32 : 0.16, comfort);
         feel.vibrate(10, comfort);
       } else if (type === EVT_PLUS_BALL) {
         if (audio.ctx) audio.playLead(audioNow, 84, 0.14, 0.26 * gainScale);
         feel.spawnRing(ex, ey, 6, 38, "#34d399", 0.3, 3, comfort);
-        feel.spawnBurst(ex, ey, comfort ? 4 : 8, "#34d399", 60, 180, 3);
+        feel.spawnBurst(ex, ey, 8, "#34d399", 60, 180, 3, comfort);
       } else if (type === EVT_ALL_CLEAR) {
         if (audio.ctx) {
           audio.playLead(audioNow, 72, 0.16, 0.2 * gainScale);
@@ -349,19 +380,20 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
   }
 
   let bgGrad = null;
-  let bgGradKey = "";
+  let bgGradH = 0;
+  let bgGradComfort = null;
 
   function render(frameTimeMs) {
     const comfort = Boolean(getSettings().comfortMode);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Cached background gradient (zero per-frame allocation)
-    const nextBgKey = `${viewH}|${comfort ? 1 : 0}`;
-    if (!bgGrad || bgGradKey !== nextBgKey) {
+    if (!bgGrad || bgGradH !== viewH || bgGradComfort !== comfort) {
       bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
       bgGrad.addColorStop(0, comfort ? "#121726" : "#0a0e1c");
       bgGrad.addColorStop(1, comfort ? "#182032" : "#070912");
-      bgGradKey = nextBgKey;
+      bgGradH = viewH;
+      bgGradComfort = comfort;
     }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
@@ -619,6 +651,10 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
 
   function onPointerMove(e) {
     if (!isDragging || e.pointerId !== activePointerId) return;
+    if (engine.state !== STATE_AIM) {
+      onPointerCancel(null);
+      return;
+    }
     if (e.cancelable) e.preventDefault();
     updatePointerWorld(e.clientX, e.clientY);
     const prevCancelled = aimCancelled;
@@ -633,7 +669,8 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     isDragging = false;
     activePointerId = -1;
     if (!aimCancelled && engine.state === STATE_AIM) {
-      if (audio.ctx) audio.playKick(audio.currentTime, 0.35);
+      const launchGain = 0.35 * (Boolean(getSettings().comfortMode) ? 0.78 : 1.0);
+      if (audio.ctx) audio.playKick(audio.currentTime, launchGain);
       engine.launch();
     }
     aimCancelled = false;
@@ -656,12 +693,19 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
     if (e.target && typeof e.target.closest === "function" && e.target.closest("[data-ui-control]")) return;
-    if (resultShown) return;
-
     if (e.code === "KeyR") {
       if (e.repeat) return;
       e.preventDefault();
       restartGame();
+      return;
+    }
+
+    if (resultShown) {
+      if (e.code === "Space" || e.code === "Enter") {
+        if (e.repeat) return;
+        e.preventDefault();
+        restartGame();
+      }
       return;
     }
 
@@ -675,8 +719,12 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
       } else if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowUp") {
         if (e.repeat) return;
         e.preventDefault();
+        isDragging = false;
+        activePointerId = -1;
+        aimCancelled = false;
         audio.unlock();
-        if (audio.ctx) audio.playKick(audio.currentTime, 0.35);
+        const launchGain = 0.35 * (Boolean(getSettings().comfortMode) ? 0.78 : 1.0);
+        if (audio.ctx) audio.playKick(audio.currentTime, launchGain);
         engine.launch();
       }
     } else if (engine.state === STATE_SHOOTING) {
@@ -689,22 +737,26 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     }
   }
 
-  backBtn.addEventListener("click", (e) => {
+  function onBackClick(e) {
     if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
-  });
+  }
 
-  restartBtn.addEventListener("click", (e) => {
+  function onRestartClick(e) {
     if (e.detail > 0) restartBtn.blur();
     restartGame();
-  });
+  }
 
-  recallBtn.addEventListener("click", (e) => {
+  function onRecallClick(e) {
     if (e.detail > 0) recallBtn.blur();
     audio.playUiClick(580);
     engine.recallBalls();
-  });
+  }
+
+  backBtn.addEventListener("click", onBackClick);
+  restartBtn.addEventListener("click", onRestartClick);
+  recallBtn.addEventListener("click", onRecallClick);
 
   canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
   canvas.addEventListener("lostpointercapture", onPointerCancel);
@@ -730,7 +782,14 @@ export function mountStarRicochet(container, { audio, getSettings, onExit, onSco
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
+    backBtn.removeEventListener("click", onBackClick);
+    restartBtn.removeEventListener("click", onRestartClick);
+    recallBtn.removeEventListener("click", onRecallClick);
+    detachOverlayListeners();
+    feel.reset?.();
     bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = null;
     container.innerHTML = "";
   };
 }
