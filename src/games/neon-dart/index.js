@@ -1,8 +1,9 @@
 /**
  * Dream 2.0 — NEON DART Cartridge (One-Tap Rotating Wheel Arcade)
  * Zero external dependencies, portrait-optimized 360x640 arena (top rim + darts y >= 198 >= 166 safe zone),
- * single-pointer anti-double-fire touch guard, dual-coded obstacle vs player darts,
- * comfortMode low-glare palette, zero-GC wheel shatter shards + A-minor pentatonic harmonics,
+ * single-pointer anti-double-fire touch guard, deterministic dailySeed support,
+ * dual-coded obstacle vs player darts, comfortMode low-glare palette + 0.78 audio gain,
+ * zero-GC wheel shatter shards + split-throttle A-minor pentatonic harmonics,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur, never auto-resume on focus, 180ms guard).
  */
 
@@ -31,6 +32,8 @@ const CHORD_SHATTER = [69, 72, 76, 81];
 const CHORD_CLASH = [57, 60, 63];
 const AUDIO_THROTTLE_MS = 40;
 const RESUME_GUARD_MS = 180;
+const GUIDE_LINE_DASH = Object.freeze([4, 6]);
+const EMPTY_DASH = Object.freeze([]);
 
 const VIVID_THEME = {
   bgTop: "#070b18",
@@ -102,9 +105,19 @@ function drawDartShape(ctx, isPlayer, theme) {
   ctx.fill();
 }
 
-export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const dailyBaseSeed = hasDailySeed ? (Number(dailySeed) >>> 0) : 0;
+
+  function resolveRunSeed(salt) {
+    if (hasDailySeed) {
+      return (((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1);
+    }
+    return (((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0) ^ salt) >>> 0) || 1;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -146,6 +159,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   overlay.className = "bd-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "ndModalTitle");
   overlay.style.display = "none";
   container.appendChild(overlay);
 
@@ -160,7 +174,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   const saved = loadState().records?.["neon-dart"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new NeonDartEngine((Date.now() & 0xfffffff) ^ 0x48b7d3);
+  const engine = new NeonDartEngine(resolveRunSeed(0x48b7d3));
 
   // Zero-GC shard & spark pools
   const MAX_SHARDS = 16;
@@ -190,9 +204,12 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   let bgGradComfort = null;
 
   let activePointerId = -1;
-  let lastAudioMs = 0;
+  let lastLaunchAudioMs = 0;
+  let lastEmbedAudioMs = 0;
   let pausedAtMs = 0;
+  let resumeGuardUntilMs = 0;
   let resultSaved = false;
+  let isNewBestRun = false;
 
   let lastStageText = "";
   let lastScoreText = "";
@@ -266,16 +283,19 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       rank: engine.getRank(),
       accuracy: engine.getAccuracy(),
     });
+    isNewBestRun = Boolean(updated?.isNewBest || engine.score > prevBest);
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated, engine.score > prevBest);
+      onScoreSaved(updated, isNewBestRun);
     }
   }
 
   function showPauseModal() {
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
+    overlay.setAttribute("aria-label", "遊戲已暫停");
     overlay.innerHTML = `
-      <div class="bd-modal">
-        <h2 class="bd-modal-title">已暫停</h2>
-        <p class="bd-modal-sub">第 ${engine.stage} 關 · 分數 ${engine.score}</p>
+      <div class="bd-modal" data-ui-control="1">
+        <h2 id="ndModalTitle" class="bd-modal-title">已暫停</h2>
+        <p class="bd-modal-sub">第 ${engine.stage} 關 · 分數 ${engine.score}${dailySuffix}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
           <button type="button" class="bd-btn-secondary" data-action="restart" data-ui-control="1">重新開始</button>
@@ -284,14 +304,18 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function showGameOverModal() {
     const rank = engine.getRank();
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
+    const titleText = isNewBestRun ? `新紀錄！評價 ${rank}` : `飛刃相撞 · 評價 ${rank}`;
+    overlay.setAttribute("aria-label", "本局結算");
     overlay.innerHTML = `
-      <div class="bd-modal">
-        <h2 class="bd-modal-title">飛刃相撞 · 評價 ${rank}</h2>
-        <p class="bd-modal-sub">抵達第 ${engine.stage} 關 · 分數 ${engine.score} · 最高連擊 ${engine.bestCombo}</p>
+      <div class="bd-modal" data-ui-control="1">
+        <h2 id="ndModalTitle" class="bd-modal-title">${titleText}</h2>
+        <p class="bd-modal-sub">抵達第 ${engine.stage} 關 · 分數 ${engine.score} · 最高連擊 ${engine.bestCombo}${dailySuffix}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再來一局</button>
           <button type="button" class="bd-btn-secondary" data-action="exit" data-ui-control="1">返回大廳</button>
@@ -299,6 +323,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function hideOverlay() {
@@ -307,6 +332,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function pauseGame() {
+    if (destroyed) return;
     if (engine.setPaused(true)) {
       pausedAtMs = performance.now();
       releasePointer();
@@ -315,21 +341,28 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function resumeGame() {
-    if (performance.now() - pausedAtMs < RESUME_GUARD_MS) return;
+    if (destroyed) return;
+    const now = performance.now();
+    if (now - pausedAtMs < RESUME_GUARD_MS) return;
     if (engine.setPaused(false)) {
+      resumeGuardUntilMs = now + RESUME_GUARD_MS;
       hideOverlay();
       lastTs = 0;
     }
   }
 
   function restartGame() {
+    const now = performance.now();
+    persistScore();
     resultSaved = false;
+    isNewBestRun = false;
     releasePointer();
     hideOverlay();
-    engine.reset((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0));
+    engine.reset(resolveRunSeed(0x69e2a5));
     feel.reset();
     shLife.fill(0);
     spLife.fill(0);
+    resumeGuardUntilMs = now + RESUME_GUARD_MS;
     lastTs = 0;
     syncHud();
   }
@@ -337,30 +370,32 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   function processEvents(nowMs) {
     const settings = getSettings?.() || {};
     const comfort = Boolean(settings.comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
       if (evt === EVT_LAUNCH) {
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastLaunchAudioMs >= AUDIO_THROTTLE_MS) {
+          lastLaunchAudioMs = nowMs;
           audio?.playUiClick?.(760);
         }
       } else if (evt === EVT_EMBED) {
         spawnSparks(WHEEL_X, WHEEL_Y + WHEEL_R, 7);
         feel.addShake(0.24, comfort);
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastEmbedAudioMs >= AUDIO_THROTTLE_MS) {
+          lastEmbedAudioMs = nowMs;
           const idx = Math.min(engine.combo - 1, PENTATONIC.length - 1);
-          audio?.playLead?.(0, PENTATONIC[Math.max(0, idx)], 0.12, 0.18);
+          audio?.playLead?.(audioNow, PENTATONIC[Math.max(0, idx)], 0.12, 0.18 * gainScale);
         }
       } else if (evt === EVT_STAGE_CLEAR) {
         spawnWheelShatter();
         feel.addShake(0.55, comfort);
-        audio?.playChord?.(0, CHORD_SHATTER, 0.36, 0.2, true);
+        audio?.playChord?.(audioNow, CHORD_SHATTER, 0.36, 0.2 * gainScale, true);
       } else if (evt === EVT_CLASH) {
         spawnSparks(WHEEL_X, WHEEL_Y + WHEEL_R + 4, 12);
         feel.addShake(0.6, comfort);
-        audio?.playChord?.(0, CHORD_CLASH, 0.28, 0.18, true);
+        audio?.playChord?.(audioNow, CHORD_CLASH, 0.28, 0.18 * gainScale, true);
         persistScore();
         showGameOverModal();
       }
@@ -381,6 +416,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   }
 
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, rect.width || WORLD_W);
     viewH = Math.max(480, rect.height || WORLD_H);
@@ -403,6 +439,8 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
 
   function handlePointerDown(e) {
     if (destroyed || engine.status !== STATUS_PLAY) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (performance.now() < resumeGuardUntilMs) return;
     if (e.target && e.target.closest?.('[data-ui-control="1"]')) return;
     if (activePointerId !== -1) return;
 
@@ -427,13 +465,38 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (e.code === "Escape" || e.code === "KeyP") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
+      else if (engine.status === STATUS_OVER && e.code === "Escape") {
+        persistScore();
+        onExit?.();
+      }
       return;
     }
-    if (engine.status === STATUS_OVER && (e.code === "KeyR" || e.code === "Space" || e.code === "Enter")) {
+    if ((engine.status === STATUS_PAUSED || engine.status === STATUS_OVER) && e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
+      restartGame();
+      return;
+    }
+    if (engine.status === STATUS_OVER && (e.code === "Space" || e.code === "Enter")) {
+      if (e.repeat || isButtonFocus) return;
       e.preventDefault();
       restartGame();
       return;
@@ -441,6 +504,8 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
     if (
       engine.status === STATUS_PLAY &&
       !e.repeat &&
+      !isButtonFocus &&
+      performance.now() >= resumeGuardUntilMs &&
       (e.code === "Space" || e.code === "Enter" || e.code === "ArrowUp" || e.code === "KeyW")
     ) {
       e.preventDefault();
@@ -484,8 +549,9 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
   function render(dt, settings) {
     const comfort = Boolean(settings.comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+    const isPlaying = engine.status === STATUS_PLAY;
 
-    feel.step(dt, comfort);
+    if (isPlaying) feel.step(dt, comfort);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -498,16 +564,15 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
     ctx.fillStyle = comfort ? bgGradComfort : bgGrad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-    // Subtle vertical launch guide line
-    ctx.save();
-    ctx.setLineDash([4, 6]);
+    // Subtle vertical launch guide line (zero-GC hoisted dash)
+    ctx.setLineDash(GUIDE_LINE_DASH);
     ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(WHEEL_X, WHEEL_Y + WHEEL_R + 12);
     ctx.lineTo(WHEEL_X, LAUNCH_Y - 12);
     ctx.stroke();
-    ctx.restore();
+    ctx.setLineDash(EMPTY_DASH);
 
     // Central wheel + embedded darts (hidden briefly during shatter celebration)
     if (engine.clearDelay <= 0) {
@@ -592,14 +657,16 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       ctx.restore();
     }
 
-    // Wheel shatter shards
+    // Wheel shatter shards (frozen during pause)
     for (let i = 0; i < MAX_SHARDS; i++) {
       if (shLife[i] <= 0) continue;
-      shLife[i] -= dt;
-      shX[i] += shVx[i] * dt;
-      shY[i] += shVy[i] * dt;
-      shVy[i] += 420 * dt;
-      shRot[i] += shVrot[i] * dt;
+      if (isPlaying) {
+        shLife[i] -= dt;
+        shX[i] += shVx[i] * dt;
+        shY[i] += shVy[i] * dt;
+        shVy[i] += 420 * dt;
+        shRot[i] += shVrot[i] * dt;
+      }
       const a = Math.max(0, shLife[i] / 0.42);
       ctx.save();
       ctx.globalAlpha = comfort ? a * 0.65 : a;
@@ -615,19 +682,21 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       ctx.restore();
     }
 
-    // Sparks
+    // Sparks (frozen during pause, zero save/restore inside loop)
+    const sparkAlphaScale = comfort ? 0.6 : 1;
+    ctx.fillStyle = theme.spark;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (spLife[i] <= 0) continue;
-      spLife[i] -= dt;
-      spX[i] += spVx[i] * dt;
-      spY[i] += spVy[i] * dt;
+      if (isPlaying) {
+        spLife[i] -= dt;
+        spX[i] += spVx[i] * dt;
+        spY[i] += spVy[i] * dt;
+      }
       const a = Math.max(0, spLife[i] * 3.5);
-      ctx.save();
-      ctx.globalAlpha = comfort ? a * 0.6 : a;
-      ctx.fillStyle = theme.spark;
+      ctx.globalAlpha = a * sparkAlphaScale;
       ctx.fillRect(spX[i] - 2.5, spY[i] - 2.5, 5, 5);
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
 
     // Bottom remaining-dart indicator pips (dual-coded filled vs hollow circles)
     const pipSpacing = 16;
@@ -654,7 +723,11 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-      ctx.fillText("輕點螢幕射出飛刃，避開已插飛刃", WHEEL_X, 514);
+      ctx.fillText(
+        hasDailySeed ? "每日同盤 · 輕點螢幕射出飛刃，避開已插飛刃" : "輕點螢幕射出飛刃，避開已插飛刃",
+        WHEEL_X,
+        514
+      );
     }
 
     ctx.restore();
@@ -690,6 +763,7 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
       cancelAnimationFrame(rafId);
       releasePointer();
@@ -703,6 +777,9 @@ export function mountNeonDart(container, { audio, getSettings, onExit, onScoreSa
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleWindowBlur);
+      feel.reset?.();
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
