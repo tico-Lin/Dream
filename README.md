@@ -1,6 +1,6 @@
 # Dream 2.0 — 現代版跨平台遊戲天堂（Arcade Hub）
 
-**目前版本：`v2.102.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
+**目前版本：`v2.103.0`** ｜ **44 款可玩純 ESM 獨立卡帶 + 1 款經典封存舊作（`heresy-132`）**
 
 Dream 2.0 是零外部依賴、純原生 ES Modules 打造的跨平台街機與益智大廳，支援 **Web、Mobile PWA（直屏單手與多指友善、60/120Hz）與 Tauri v2 桌面端**。全館秉持「3 秒無字上手、單一極致核心手感、卡帶式完全隔離、零年齡刻板印象」四大設計準則。
 
@@ -57,6 +57,7 @@ npm run build:web
 
 ## 近期版本摘要
 
+- **v2.103.0**：主軸 D 王牌深化《光稜分流 PRISM SORT》修復破紀錄重複音效、`trackId` 三檔混分與 `render()` 每幀物件／陣列 GC × 接入 `dailySeed` 每日同盤（全館第 18 款，邏輯益智象限 6/15→7/15）— 維持 `engine.js` 零改動、零新增 CSS 與 Test 59 零壓力回合制規範，移除與大廳重複之 `playNewBestFanfare()`、統一 `audio?.currentTime` 與 `comfortMode` `0.78` 柔音增益；補齊 `trackId: engine.modeId` 分檔存分（平滑相容舊版 `standard` 成績）與 `lastPersistedScore` 去重及離開／切檔／卸載存分；以零衝突種子映射接入 `dailySeed`（含 `0` 邊界與三檔自然分流）並於過關彈窗標註 `每日同盤`；以模組暫存物件與複用圓角陣列徹底消除每幀 50+ 物件與陣列配置；補齊 `onKeyDown` 修飾鍵／表單／按鈕焦點守衛、`Escape` 存分退出、`<canvas>` `aria-label`、難度列 `role="group"`/`aria-pressed` 與 `destroy()` 完整清理，全館 30/30 通用合約測試通過。
 - **v2.102.0**：主軸 D 王牌深化《稜鏡掃雷 PRISM SWEEP》修復過關無條件誤播破紀錄音效 × 接入 `dailySeed` 每日同盤（全館第 17 款，邏輯益智象限 5/15→6/15）、存分去重與鍵盤／無障礙強化 — 維持 `engine.js` 零改動、零新增 CSS、Test 11 與 Test 59 零壓力回合制規範，移除 `EVT_WIN` 誤播且與大廳重複之 `playNewBestFanfare()` 並統一 `audio?.currentTime` 與 `comfortMode` 柔音增益；三檔難度搭配連勝盤次鹽值派生決定性 `makeMulberry32` 種子確保同日同檔一致且連勝不重複盤面，於開局提示與結算顯示 `每日同盤`；加入 `lastPersistedScore` 防重覆記次並於重開／卸載補齊 `persistBestScore()`；補齊 `onKeyDown` 修飾鍵／表單／按鈕焦點與 `e.repeat` 守衛、結算 `Escape`/`R` 快捷鍵，以及 `<canvas>` `aria-label`、彈窗 `aria-labelledby`、`type="button"` 與漸層快取釋放，全館 30/30 通用合約測試通過。
 - **v2.101.0**：主軸 D 王牌深化《光稜打磚塊 PRISM BREAKER》接入 `dailySeed` 每日同盤（全館第 16 款，物理彈射象限 2/10→3/10）× 修復重開／卸載漏存分、`Ctrl/Cmd+R` 快捷鍵劫持與護眼柔音／無障礙強化 — 維持 `engine.js` 零改動、零新增 CSS、Test 9 與 Test 58 嚴格暫停規範，三檔難度以獨立鹽值派生決定性 `mulberry32` 種子並於結算顯示 `・每日同盤`；於 `startNewRun()` 與 `destroy()` 補齊 `persistScore()` 杜絕重開、切檔或卸載遺失分數；補齊 `onKeyDown` `SELECT`/`isContentEditable` 與 `meta`/`ctrl`/`alt` 修飾鍵守衛及結算 `Escape` 返回大廳；統一 `audio?.currentTime` 與 `comfortMode` 柔音增益、抽離共用 `computeRank()`、補齊 `<canvas>` `aria-label`、彈窗 `aria-labelledby`、`type="button"` 與 `destroy()` 快取釋放，全館 30/30 通用合約測試通過。
 - **v2.100.0**：主軸 D 王牌深化《星雨接接樂 PULSE CATCH》修復 P0 `playHat` 護眼音量參數錯位 × 接入 `dailySeed` 每日同盤（全館第 15 款，街機反應象限 4/12→5/12）、零重排快取與鍵盤焦點強化 — 維持 `engine.js` 零改動、零新增 CSS 與 Test 58 嚴格暫停規範，修正 `playHat(nowSec, false, comfort ? 0.12 : 0.18)` 消除誤播開鈸與 2.2×–3.3× 過響缺陷並統一 `audio?.currentTime`；建構與 `startNewRun()` 皆重建 `makeMulberry32(dailySeed)` 確保同日重開完全同盤並於結算顯示 `・每日同盤`；於 `computeLayout()`／`onPointerDown()` 快取 `canvasRect` 消除滑鼠移動強制重排；補齊 `onKeyDown` 按鈕／表單焦點防劫持、`e.repeat`、暫停／結算 `R` 重開與 `Escape` 退出，以及 `<canvas>` `aria-label`、彈窗 `aria-labelledby`、`type="button"` 與 `destroy()` 存分／快取歸零，全館 30/30 通用合約測試通過。
