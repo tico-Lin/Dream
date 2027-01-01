@@ -1,11 +1,12 @@
 /**
  * Dream 2.0 — NEON HOP Cartridge (Classic Orthogonal Traffic Crossing Arcade)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 168 safe zone),
- * tap-to-hop-forward + clear-threshold swipe left/right/back (zero D-pad occlusion),
+ * tap-to-hop-forward + instant pointermove swipe left/right/back (zero D-pad occlusion),
  * 120Hz fixed-timestep anti-tunneling, player-forgiving hitboxes, close-call bonus,
  * dual-coded directional vehicles (headlights + chevron stripes), comfortMode palette,
- * pentatonic ascending hop audio, and strict Test 58 real-time auto-pause
- * (visibilitychange + window.blur idempotent pause, focus never auto-resumes, 180ms resume guard).
+ * deterministic dailySeed support, pentatonic ascending hop audio with comfort gain attenuation,
+ * and strict Test 58 real-time auto-pause (visibilitychange + window.blur idempotent pause,
+ * focus never auto-resumes, 180ms resume guard, full FeelKit freeze during pause).
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -15,12 +16,10 @@ import {
   WORLD_H,
   ARENA_TOP,
   ARENA_BOTTOM,
-  COLS,
   CELL,
   LANE_POOL,
   WRAP_W,
   LANE_SAFE,
-  LANE_ROAD,
   DIR_UP,
   DIR_DOWN,
   DIR_LEFT,
@@ -39,11 +38,13 @@ import {
 
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_MEDIAN = [60, 64, 67, 72];
+const CHORD_RECORD = [64, 67, 71, 76];
 const CHORD_OVER = [52, 55, 58];
 
 const SWIPE_THRESHOLD = 22;
 const RESUME_GUARD_MS = 180;
-const AUDIO_THROTTLE_MS = 35;
+const HOP_AUDIO_THROTTLE_MS = 35;
+const CLOSE_AUDIO_THROTTLE_MS = 80;
 
 const VIVID_THEME = {
   bgTop: "#070c1a",
@@ -79,10 +80,6 @@ const COMFORT_THEME = {
   textSub: "rgba(203, 213, 225, 0.72)",
 };
 
-function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
 function drawRoundRect(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w * 0.5, h * 0.5);
   ctx.beginPath();
@@ -98,7 +95,17 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const dailyBaseSeed = hasDailySeed ? Math.trunc(dailySeed) >>> 0 : null;
+
+  function resolveRunSeed() {
+    if (dailyBaseSeed !== null) {
+      return ((dailyBaseSeed ^ 0x517cc1b7) >>> 0) || 1;
+    }
+    return ((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0)) || 1;
+  }
+
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -133,6 +140,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
         <span class="bd-label">最高</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
+      <button type="button" class="bd-btn-icon" data-action="pause" data-ui-control="1" aria-label="暫停遊戲">⏸</button>
     </div>
   `;
   container.appendChild(hud);
@@ -141,14 +149,16 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   pauseOverlay.className = "bd-overlay hidden";
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
+  pauseOverlay.setAttribute("aria-labelledby", "nhPauseTitle");
   pauseOverlay.setAttribute("aria-label", "遊戲已暫停");
   pauseOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2>已暫停</h2>
-      <p class="bd-sub">點擊繼續即可恢復穿越</p>
+      <h2 id="nhPauseTitle">已暫停</h2>
+      <p class="bd-sub">${hasDailySeed ? "每日同盤 · 點擊繼續即可恢復穿越" : "點擊繼續即可恢復穿越"}</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
         <button type="button" class="bd-btn-ghost" data-action="restart" data-ui-control="1">重新開始</button>
+        <button type="button" class="bd-btn-ghost" data-action="exit" data-ui-control="1">返回大廳</button>
       </div>
     </div>
   `;
@@ -158,10 +168,11 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   overOverlay.className = "bd-overlay hidden";
   overOverlay.setAttribute("role", "dialog");
   overOverlay.setAttribute("aria-modal", "true");
+  overOverlay.setAttribute("aria-labelledby", "nhOverTitle");
   overOverlay.setAttribute("aria-label", "本局結算");
   overOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2 data-field="overTitle">本局結束</h2>
+      <h2 id="nhOverTitle" data-field="overTitle">本局結束</h2>
       <p class="bd-sub" data-field="overStats">分數 0 · 推進 0 列</p>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再來一局</button>
@@ -175,6 +186,8 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   const scoreEl = hud.querySelector('[data-field="score"]');
   const comboEl = hud.querySelector('[data-field="combo"]');
   const bestEl = hud.querySelector('[data-field="best"]');
+  const resumeBtn = pauseOverlay.querySelector('[data-action="resume"]');
+  const restartOverBtn = overOverlay.querySelector('[data-action="restart"]');
   const overTitleEl = overOverlay.querySelector('[data-field="overTitle"]');
   const overStatsEl = overOverlay.querySelector('[data-field="overStats"]');
 
@@ -183,8 +196,14 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
   const saved = loadState().records?.["neon-hop"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
+  let runStartBest = bestScore;
+  let newBestAnnounced = false;
+  let resultSaved = false;
 
-  const engine = new NeonHopEngine((Date.now() & 0xfffffff) ^ 0x62b4d9);
+  const engine = new NeonHopEngine(resolveRunSeed());
+
+  // Zero-GC reusable scratch object for player world position
+  const playerPos = { x: 0, row: 0, arc: 0 };
 
   let dpr = 1;
   let viewW = WORLD_W;
@@ -198,9 +217,11 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   let activePointerId = -1;
   let downX = 0;
   let downY = 0;
+  let pointerSwiped = false;
   let pausedAtMs = 0;
   let resumeGuardUntilMs = 0;
-  let lastAudioMs = 0;
+  let lastHopAudioMs = 0;
+  let lastCloseAudioMs = 0;
 
   let lastRowsText = "";
   let lastScoreText = "";
@@ -210,6 +231,16 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   let rafId = 0;
   let lastTs = 0;
   let destroyed = false;
+
+  function readPlayerPos() {
+    const t = engine.hopT;
+    const ease = t < 1 ? 1 - (1 - t) * (1 - t) : 1;
+    const col = engine.fromCol + (engine.playerCol - engine.fromCol) * ease;
+    playerPos.x = col * CELL + CELL * 0.5;
+    playerPos.row = engine.fromRow + (engine.playerRow - engine.fromRow) * ease;
+    playerPos.arc = t < 1 ? Math.sin(t * Math.PI) : 0;
+    return playerPos;
+  }
 
   function syncHud() {
     const rTxt = `${engine.maxRow}`;
@@ -236,8 +267,9 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
   }
 
   function persistScore() {
+    if (resultSaved || engine.score <= 0) return false;
+    resultSaved = true;
     const prevBest = bestScore;
-    if (engine.score > bestScore) bestScore = engine.score;
     const rank =
       engine.maxRow >= 40 ? "S" : engine.maxRow >= 24 ? "A" : engine.maxRow >= 12 ? "B" : "C";
     const updated = recordGameResult("neon-hop", {
@@ -246,21 +278,28 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       rank,
       accuracy: Math.min(100, Math.round((engine.maxRow / Math.max(1, engine.maxRow + 4)) * 100)),
     });
+    if (engine.score > bestScore) bestScore = engine.score;
     if (typeof onScoreSaved === "function") {
       onScoreSaved(updated);
     }
-    return engine.score > prevBest;
+    return Boolean(updated?.isNewBest ?? engine.score > prevBest);
   }
 
   function showPauseOverlay(show) {
     pauseOverlay.classList.toggle("hidden", !show);
+    if (show) {
+      resumeBtn?.focus?.({ preventScroll: true });
+    }
   }
 
   function showOverOverlay(show, isNewBest = false) {
     overOverlay.classList.toggle("hidden", !show);
     if (show) {
+      const reasonLabel = engine.deathReason === 2 ? "掃描線吞沒" : "車流碰撞";
+      const prefix = hasDailySeed ? "每日同盤 · " : "";
       overTitleEl.textContent = isNewBest ? "新紀錄！" : "本局結束";
-      overStatsEl.textContent = `分數 ${engine.score} · 推進 ${engine.maxRow} 列 · 擦身 ${engine.closeCalls} 次`;
+      overStatsEl.textContent = `${prefix}${reasonLabel} · 分數 ${engine.score} · 推進 ${engine.maxRow} 列 · 擦身 ${engine.closeCalls} 次`;
+      restartOverBtn?.focus?.({ preventScroll: true });
     }
   }
 
@@ -269,6 +308,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     if (engine.setPaused(true)) {
       pausedAtMs = performance.now();
       activePointerId = -1;
+      pointerSwiped = false;
       showPauseOverlay(true);
     }
   }
@@ -286,9 +326,18 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
   function restartGame() {
     if (destroyed) return;
+    if (engine.score > 0 && !resultSaved) persistScore();
     audio?.unlock?.();
     activePointerId = -1;
-    engine.startNewRun((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0));
+    pointerSwiped = false;
+    pausedAtMs = 0;
+    resumeGuardUntilMs = 0;
+    lastHopAudioMs = 0;
+    lastCloseAudioMs = 0;
+    resultSaved = false;
+    runStartBest = bestScore;
+    newBestAnnounced = false;
+    engine.startNewRun(resolveRunSeed());
     feel.reset?.();
     showPauseOverlay(false);
     showOverOverlay(false);
@@ -312,12 +361,14 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
     bgGrad = null;
+    bgGradComfort = null;
   }
 
-  function playEvents() {
+  function playEvents(comfort) {
     if (!engine.evtCount) return;
     const nowMs = performance.now();
-    const comfort = Boolean(getSettings?.().comfortMode);
+    const audioNow = audio?.currentTime || 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.evtCount; i++) {
       const type = engine.evtType[i];
@@ -325,34 +376,48 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       const b = engine.evtB[i];
 
       if (type === EVT_HOP) {
-        if (nowMs - lastAudioMs >= AUDIO_THROTTLE_MS) {
-          lastAudioMs = nowMs;
+        if (nowMs - lastHopAudioMs >= HOP_AUDIO_THROTTLE_MS) {
+          lastHopAudioMs = nowMs;
           const idx = Math.min(PENTATONIC.length - 1, engine.combo % PENTATONIC.length);
           const midi = a === DIR_UP ? PENTATONIC[idx] : 52;
-          audio?.playLead?.(0, midi, 0.06, 0.11);
+          audio?.playLead?.(audioNow, midi, 0.06, 0.11 * gainScale);
         }
       } else if (type === EVT_MEDIAN) {
         for (let k = 0; k < CHORD_MEDIAN.length; k++) {
-          audio?.playLead?.((audio?.currentTime || 0) + k * 0.035, CHORD_MEDIAN[k], 0.18, 0.11);
+          audio?.playLead?.(audioNow + k * 0.035, CHORD_MEDIAN[k], 0.18, 0.11 * gainScale);
         }
-        const pos = engine.getPlayerWorldPos();
+        const pos = readPlayerPos();
         feel.spawnRing(pos.x, engine.rowToWorldY(pos.row), 10, comfort ? 44 : 74, comfort ? "#68b596" : "#34d399", 0.3, 3.5, comfort);
       } else if (type === EVT_CLOSE_CALL) {
-        audio?.playLead?.(0, 81, 0.09, 0.13);
-        const pos = engine.getPlayerWorldPos();
+        if (nowMs - lastCloseAudioMs >= CLOSE_AUDIO_THROTTLE_MS) {
+          lastCloseAudioMs = nowMs;
+          audio?.playLead?.(audioNow, 81, 0.09, 0.13 * gainScale);
+        }
+        const pos = readPlayerPos();
         feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), 6, comfort ? "#cfb05c" : "#fbbf24", 70, 170, 3.5, comfort);
+        feel.addShake(0.28, comfort);
       } else if (type === EVT_HIT) {
         for (let k = 0; k < CHORD_OVER.length; k++) {
-          audio?.playLead?.((audio?.currentTime || 0) + k * 0.03, CHORD_OVER[k], 0.22, 0.12);
+          audio?.playLead?.(audioNow + k * 0.03, CHORD_OVER[k], 0.22, 0.12 * gainScale);
         }
-        const pos = engine.getPlayerWorldPos();
+        const pos = readPlayerPos();
         feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), comfort ? 6 : 12, comfort ? "#c97482" : "#f43f5e", 80, 220, 4, comfort);
+        feel.addShake(0.55, comfort);
         const isNewBest = persistScore();
         showOverOverlay(true, isNewBest);
       } else if (type === EVT_ADVANCE && b >= 5) {
-        const pos = engine.getPlayerWorldPos();
+        const pos = readPlayerPos();
         feel.spawnBurst(pos.x, engine.rowToWorldY(pos.row), 4, comfort ? "#62aec7" : "#22d3ee", 60, 140, 3, comfort);
       }
+    }
+
+    if (runStartBest > 0 && !newBestAnnounced && engine.status === STATUS_PLAY && engine.score > runStartBest) {
+      newBestAnnounced = true;
+      for (let k = 0; k < CHORD_RECORD.length; k++) {
+        audio?.playLead?.(audioNow + k * 0.035, CHORD_RECORD[k], 0.18, 0.1 * gainScale);
+      }
+      const pos = readPlayerPos();
+      feel.spawnRing(pos.x, engine.rowToWorldY(pos.row), 12, comfort ? 50 : 84, comfort ? "#cfb05c" : "#fbbf24", 0.34, 3.5, comfort);
     }
 
     engine.clearEvents();
@@ -368,6 +433,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     activePointerId = e.pointerId;
     downX = e.clientX;
     downY = e.clientY;
+    pointerSwiped = false;
     try {
       canvas.setPointerCapture?.(e.pointerId);
     } catch {
@@ -376,9 +442,35 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     audio?.unlock?.();
   }
 
+  function handlePointerMove(e) {
+    if (activePointerId !== e.pointerId || pointerSwiped) return;
+    if (destroyed || engine.status !== STATUS_PLAY) return;
+    if (performance.now() < resumeGuardUntilMs) return;
+
+    const dx = e.clientX - downX;
+    const dy = e.clientY - downY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX < SWIPE_THRESHOLD && absY < SWIPE_THRESHOLD) return;
+
+    pointerSwiped = true;
+    let dir = DIR_UP;
+    if (absX > absY) {
+      dir = dx > 0 ? DIR_RIGHT : DIR_LEFT;
+    } else {
+      dir = dy > 0 ? DIR_DOWN : DIR_UP;
+    }
+
+    engine.queueHop(dir);
+    playEvents(Boolean(getSettings?.()?.comfortMode));
+    syncHud();
+  }
+
   function handlePointerUp(e) {
     if (activePointerId !== e.pointerId) return;
+    const alreadySwiped = pointerSwiped;
     activePointerId = -1;
+    pointerSwiped = false;
     try {
       if (canvas.hasPointerCapture?.(e.pointerId)) {
         canvas.releasePointerCapture?.(e.pointerId);
@@ -387,6 +479,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       // Ignore release errors
     }
 
+    if (alreadySwiped) return;
     if (destroyed || engine.status !== STATUS_PLAY) return;
     if (performance.now() < resumeGuardUntilMs) return;
 
@@ -405,13 +498,14 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     }
 
     engine.queueHop(dir);
-    playEvents();
+    playEvents(Boolean(getSettings?.()?.comfortMode));
     syncHud();
   }
 
   function handlePointerCancel(e) {
     if (activePointerId !== e.pointerId) return;
     activePointerId = -1;
+    pointerSwiped = false;
     try {
       if (canvas.hasPointerCapture?.(e.pointerId)) {
         canvas.releasePointerCapture?.(e.pointerId);
@@ -423,10 +517,12 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
   function handleKeyDown(e) {
     if (destroyed) return;
-    if (e.target && e.target.closest?.("input, textarea, select")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target && (e.target.isContentEditable || e.target.closest?.("input, textarea, select"))) return;
 
     const key = e.key;
     if (key === "Escape" || key === "p" || key === "P") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
@@ -434,12 +530,15 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     }
 
     if (key === "r" || key === "R") {
+      if (e.repeat) return;
       e.preventDefault();
       restartGame();
       return;
     }
 
     if (engine.status === STATUS_OVER && (key === " " || key === "Enter")) {
+      if (e.repeat) return;
+      if (e.target?.closest?.("button, [data-ui-control]")) return;
       e.preventDefault();
       restartGame();
       return;
@@ -447,6 +546,8 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
     if (engine.status !== STATUS_PLAY) return;
     if (performance.now() < resumeGuardUntilMs) return;
+
+    if (key === " " && e.target?.closest?.("button, [data-ui-control]")) return;
 
     let dir = 0;
     if (key === "ArrowUp" || key === "w" || key === "W" || key === " ") dir = DIR_UP;
@@ -458,7 +559,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       e.preventDefault();
       audio?.unlock?.();
       engine.queueHop(dir);
-      playEvents();
+      playEvents(Boolean(getSettings?.()?.comfortMode));
       syncHud();
     }
   }
@@ -478,8 +579,11 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     const action = btn.getAttribute("data-action");
     audio?.playUiClick?.();
     if (action === "exit") {
-      if (engine.score > 0 && engine.status !== STATUS_OVER) persistScore();
+      if (engine.score > 0 && !resultSaved) persistScore();
       onExit?.();
+    } else if (action === "pause") {
+      if (engine.status === STATUS_PLAY) pauseGame();
+      else if (engine.status === STATUS_PAUSED) resumeGame();
     } else if (action === "resume") {
       resumeGame();
     } else if (action === "restart") {
@@ -509,8 +613,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     ctx.fillRect(hx, top + h - 9, 4, 5);
   }
 
-  function render() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     ctx.save();
@@ -525,7 +628,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(offsetX + (feel.shakeX || 0) * scale, offsetY + (feel.shakeY || 0) * scale);
     ctx.scale(scale, scale);
 
     // Clip to safe play arena (y >= ARENA_TOP = 168 >= 166)
@@ -576,8 +679,8 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       }
     }
 
-    // Draw player glider/hopper with squash-stretch hop arc
-    const pos = engine.getPlayerWorldPos();
+    // Draw player glider/hopper with squash-stretch hop arc & directional arrow
+    const pos = readPlayerPos();
     const py = engine.rowToWorldY(pos.row);
     const lift = pos.arc * 8;
     const scalePop = 1 + pos.arc * 0.16;
@@ -595,7 +698,10 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Directional inner arrow indicator (dual-coded orientation)
+    // Directional inner arrow indicator rotated by engine.facing
+    if (engine.facing === DIR_RIGHT) ctx.rotate(Math.PI * 0.5);
+    else if (engine.facing === DIR_DOWN) ctx.rotate(Math.PI);
+    else if (engine.facing === DIR_LEFT) ctx.rotate(-Math.PI * 0.5);
     ctx.fillStyle = theme.playerCore;
     ctx.beginPath();
     ctx.moveTo(0, -7);
@@ -615,12 +721,16 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       ctx.font = "600 12px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("點擊前跳 · 左右滑動變換位置", WORLD_W * 0.5, ARENA_BOTTOM - 16);
+      ctx.fillText(
+        hasDailySeed ? "每日同盤 · 點擊前跳 · 滑動變向" : "點擊前跳 · 滑動變向",
+        WORLD_W * 0.5,
+        ARENA_BOTTOM - 16
+      );
     }
 
     ctx.restore();
 
-    feel.render?.(ctx, WORLD_W, WORLD_H, { comfort });
+    feel.render?.(ctx);
     ctx.restore();
   }
 
@@ -630,15 +740,19 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
 
-    engine.step(dt);
-    playEvents();
-    feel.step(dt, Boolean(getSettings?.()?.comfortMode));
+    const comfort = Boolean(getSettings?.()?.comfortMode);
+    if (engine.status !== STATUS_PAUSED) {
+      engine.step(dt);
+      playEvents(comfort);
+      feel.step(dt, comfort);
+    }
     syncHud();
-    render();
+    render(comfort);
     rafId = requestAnimationFrame(frame);
   }
 
   canvas.addEventListener("pointerdown", handlePointerDown);
+  canvas.addEventListener("pointermove", handlePointerMove);
   canvas.addEventListener("pointerup", handlePointerUp);
   canvas.addEventListener("pointercancel", handlePointerCancel);
   canvas.addEventListener("lostpointercapture", handlePointerCancel);
@@ -654,9 +768,12 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
 
   return {
     destroy() {
+      if (destroyed) return;
+      if (engine.score > 0 && !resultSaved) persistScore();
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
       canvas.removeEventListener("pointerdown", handlePointerDown);
+      canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerup", handlePointerUp);
       canvas.removeEventListener("pointercancel", handlePointerCancel);
       canvas.removeEventListener("lostpointercapture", handlePointerCancel);
@@ -667,6 +784,7 @@ export function mountNeonHop(container, { audio, getSettings, onExit, onScoreSav
       container.removeEventListener("click", handleUiClick);
       feel.reset?.();
       bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
