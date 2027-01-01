@@ -40,6 +40,8 @@ const CHORD_CLEAR = [69, 72, 76, 81];
 const CHORD_OVER = [57, 60, 63];
 const AUDIO_THROTTLE_MS = 40;
 const RESUME_GUARD_MS = 180;
+const DANGER_DASH = Object.freeze([6, 6]);
+const RAY_DASH = Object.freeze([5, 6]);
 
 const VIVID_COLORS = [
   "",
@@ -136,7 +138,7 @@ function drawBubble(ctx, cx, cy, r, kind, palette, comfort) {
   }
 }
 
-export function mountPrismBubble(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismBubble(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
 
@@ -194,7 +196,15 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   const saved = loadState().records?.["prism-bubble"];
   let bestScore = Math.max(0, Number(saved?.bestScore || 0));
 
-  const engine = new PrismBubbleEngine((Date.now() & 0xfffffff) ^ 0x49c3a7);
+  const hasDailySeed = Number.isFinite(dailySeed);
+  const activeDailySeed = hasDailySeed ? ((((dailySeed >>> 0) ^ 0x517cc1b7) >>> 0) || 1) : 0;
+
+  function resolveRunSeed() {
+    if (hasDailySeed) return activeDailySeed;
+    return (((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0)) >>> 0) || 1;
+  }
+
+  const engine = new PrismBubbleEngine(resolveRunSeed());
 
   // Zero-GC falling avalanche bubbles & pop sparks
   const MAX_FALL = 40;
@@ -221,6 +231,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
 
@@ -236,6 +247,8 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   let lastScoreText = "";
   let lastComboText = "";
   let lastBestText = "";
+  let lastDropsLeft = -1;
+  let lastDropsText = "";
 
   let rafId = 0;
   let lastTs = 0;
@@ -308,10 +321,12 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   }
 
   function showPauseModal() {
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
+    overlay.setAttribute("aria-labelledby", "pbModalTitle");
     overlay.innerHTML = `
       <div class="bd-modal">
-        <h2 class="bd-modal-title">已暫停</h2>
-        <p class="bd-modal-sub">第 ${engine.wave} 波 · 分數 ${engine.score}</p>
+        <h2 class="bd-modal-title" id="pbModalTitle">已暫停</h2>
+        <p class="bd-modal-sub">第 ${engine.wave} 波 · 分數 ${engine.score}${dailySuffix}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
           <button type="button" class="bd-btn-secondary" data-action="restart" data-ui-control="1">重新開始</button>
@@ -320,14 +335,17 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function showGameOverModal() {
     const rank = engine.getRank();
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
+    overlay.setAttribute("aria-labelledby", "pbModalTitle");
     overlay.innerHTML = `
       <div class="bd-modal">
-        <h2 class="bd-modal-title">防線突破 · 評價 ${rank}</h2>
-        <p class="bd-modal-sub">第 ${engine.wave} 波 · 分數 ${engine.score} · 最高連消 ${engine.bestCombo}</p>
+        <h2 class="bd-modal-title" id="pbModalTitle">防線突破 · 評價 ${rank}</h2>
+        <p class="bd-modal-sub">第 ${engine.wave} 波 · 分數 ${engine.score} · 最高連消 ${engine.bestCombo}${dailySuffix}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再來一局</button>
           <button type="button" class="bd-btn-secondary" data-action="exit" data-ui-control="1">返回大廳</button>
@@ -335,10 +353,12 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function hideOverlay() {
     overlay.style.display = "none";
+    overlay.removeAttribute("aria-labelledby");
     overlay.innerHTML = "";
   }
 
@@ -361,10 +381,13 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   }
 
   function restartGame() {
+    persistScore();
     resultSaved = false;
+    keyLeft = false;
+    keyRight = false;
     releasePointer();
     hideOverlay();
-    engine.reset((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0));
+    engine.reset(resolveRunSeed());
     feel.reset();
     fLife.fill(0);
     spLife.fill(0);
@@ -375,6 +398,8 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   function processEvents(nowMs) {
     const settings = getSettings?.() || {};
     const comfort = Boolean(settings.comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
@@ -394,22 +419,22 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
         }
         feel.addShake(0.28, comfort);
         const idx = Math.min(engine.combo - 1, PENTATONIC.length - 1);
-        audio?.playLead?.(0, PENTATONIC[Math.max(0, idx)], 0.14, 0.18);
+        audio?.playLead?.(audioNow, PENTATONIC[Math.max(0, idx)], 0.14, 0.18 * gainScale);
       } else if (evt === EVT_DROP) {
         for (let k = 0; k < engine.droppedCount; k++) {
           spawnFall(engine.droppedX[k], engine.droppedY[k], engine.droppedColor[k]);
         }
         feel.addShake(0.42, comfort);
-        audio?.playChord?.(0, CHORD_CLEAR, 0.24, 0.16);
+        audio?.playChord?.(audioNow, CHORD_CLEAR, 0.24, 0.16 * gainScale);
       } else if (evt === EVT_CEILING_PUSH) {
         feel.addShake(0.22, comfort);
-        audio?.playLead?.(0, 57, 0.1, 0.12);
+        audio?.playLead?.(audioNow, 57, 0.1, 0.12 * gainScale);
       } else if (evt === EVT_WAVE_CLEAR) {
         feel.addShake(0.55, comfort);
-        audio?.playChord?.(0, CHORD_CLEAR, 0.36, 0.2, true);
+        audio?.playChord?.(audioNow, CHORD_CLEAR, 0.36, 0.2 * gainScale, true);
       } else if (evt === EVT_GAME_OVER) {
         feel.addShake(0.55, comfort);
-        audio?.playChord?.(0, CHORD_OVER, 0.3, 0.18, true);
+        audio?.playChord?.(audioNow, CHORD_OVER, 0.3, 0.18 * gainScale, true);
         persistScore();
         showGameOverModal();
       }
@@ -431,7 +456,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
     return {
       x: (clientX - rect.left - offsetX) / scale,
       y: (clientY - rect.top - offsetY) / scale,
@@ -466,6 +491,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     bgGradComfort = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bgGradComfort.addColorStop(0, COMFORT_THEME.bgTop);
     bgGradComfort.addColorStop(1, COMFORT_THEME.bgBottom);
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function handlePointerDown(e) {
@@ -474,6 +500,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     if (activePointerId !== -1) return;
 
     audio?.unlock?.();
+    canvasRect = canvas.getBoundingClientRect();
     const pt = clientToWorld(e.clientX, e.clientY);
     if (hitSwap(pt.x, pt.y)) {
       if (engine.swapBubble()) audio?.playUiClick?.(560);
@@ -513,26 +540,54 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (e.code === "Escape" || e.code === "KeyP") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
+      else if (engine.status === STATUS_OVER && e.code === "Escape") {
+        persistScore();
+        onExit?.();
+      }
       return;
     }
-    if (engine.status === STATUS_OVER && (e.code === "KeyR" || e.code === "Space" || e.code === "Enter")) {
+    if ((engine.status === STATUS_OVER || engine.status === STATUS_PAUSED) && e.code === "KeyR") {
+      if (e.repeat) return;
       e.preventDefault();
       restartGame();
       return;
     }
+    if (engine.status === STATUS_OVER && (e.code === "Space" || e.code === "Enter")) {
+      if (e.repeat || isButtonFocus) return;
+      e.preventDefault();
+      restartGame();
+      return;
+    }
+    if (engine.status !== STATUS_PLAY) return;
+
     if (e.code === "ArrowLeft" || e.code === "KeyA") keyLeft = true;
     else if (e.code === "ArrowRight" || e.code === "KeyD") keyRight = true;
     else if (e.code === "KeyS" || e.code === "ShiftLeft" || e.code === "ShiftRight") {
+      if (e.repeat) return;
       if (engine.swapBubble()) audio?.playUiClick?.(560);
     } else if (
-      engine.status === STATUS_PLAY &&
       !e.repeat &&
       (e.code === "Space" || e.code === "Enter" || e.code === "ArrowUp" || e.code === "KeyW")
     ) {
+      if (isButtonFocus && (e.code === "Space" || e.code === "Enter")) return;
       e.preventDefault();
       audio?.unlock?.();
       if (engine.fire()) {
@@ -581,7 +636,8 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
     const palette = comfort ? COMFORT_COLORS : VIVID_COLORS;
 
-    feel.step(dt, comfort);
+    const isPlaying = engine.status === STATUS_PLAY;
+    if (isPlaying) feel.step(dt, comfort);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -606,7 +662,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
 
     // Dashed danger boundary line
     ctx.save();
-    ctx.setLineDash([6, 6]);
+    ctx.setLineDash(DANGER_DASH);
     ctx.strokeStyle = theme.dangerLine;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -618,7 +674,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     // Single-bounce laser aim sightline
     if (engine.status === STATUS_PLAY && !engine.flying) {
       ctx.save();
-      ctx.setLineDash([5, 6]);
+      ctx.setLineDash(RAY_DASH);
       ctx.strokeStyle = theme.rayColor;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -649,10 +705,12 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     // Falling avalanche bubbles
     for (let i = 0; i < MAX_FALL; i++) {
       if (fLife[i] <= 0) continue;
-      fLife[i] -= dt;
-      fX[i] += fVx[i] * dt;
-      fY[i] += fVy[i] * dt;
-      fVy[i] += 760 * dt;
+      if (isPlaying) {
+        fLife[i] -= dt;
+        fX[i] += fVx[i] * dt;
+        fY[i] += fVy[i] * dt;
+        fVy[i] += 760 * dt;
+      }
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, fLife[i] * 2));
       drawBubble(ctx, fX[i], fY[i], BUBBLE_R * 0.92, fColor[i], palette, comfort);
@@ -662,9 +720,11 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     // Pop sparks
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (spLife[i] <= 0) continue;
-      spLife[i] -= dt;
-      spX[i] += spVx[i] * dt;
-      spY[i] += spVy[i] * dt;
+      if (isPlaying) {
+        spLife[i] -= dt;
+        spX[i] += spVx[i] * dt;
+        spY[i] += spVy[i] * dt;
+      }
       const a = Math.max(0, spLife[i] * 3.5);
       ctx.save();
       ctx.globalAlpha = comfort ? a * 0.6 : a;
@@ -685,11 +745,15 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
 
     // Ceiling-drop countdown pips (left of shooter)
     const dropsLeft = Math.max(0, engine.shotsPerDrop - engine.shotsSinceDrop);
+    if (dropsLeft !== lastDropsLeft) {
+      lastDropsLeft = dropsLeft;
+      lastDropsText = `下壓 ${dropsLeft}`;
+    }
     ctx.fillStyle = theme.textSub;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = "600 11px system-ui, -apple-system, sans-serif";
-    ctx.fillText(`下壓 ${dropsLeft}`, 74, SHOOTER_Y);
+    ctx.fillText(lastDropsText, 74, SHOOTER_Y);
 
     // Next-bubble swap button (WCAG AAA 68x52px)
     ctx.fillStyle = theme.btnBg;
@@ -714,7 +778,7 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
     if (!engine.started && engine.status === STATUS_PLAY) {
       ctx.fillStyle = theme.textSub;
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-      ctx.fillText("拖曳瞄準放開射出 · 同色 3 顆消除", SHOOTER_X, DANGER_Y + 22);
+      ctx.fillText(hasDailySeed ? "每日同盤 · 拖曳瞄準放開射出" : "拖曳瞄準放開射出 · 同色 3 顆消除", SHOOTER_X, DANGER_Y + 22);
     }
 
     ctx.restore();
@@ -757,7 +821,10 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
+      keyLeft = false;
+      keyRight = false;
       cancelAnimationFrame(rafId);
       releasePointer();
       persistScore();
@@ -772,6 +839,10 @@ export function mountPrismBubble(container, { audio, getSettings, onExit, onScor
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleWindowBlur);
+      feel.reset();
+      canvasRect = null;
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
