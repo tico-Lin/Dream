@@ -6,7 +6,7 @@
  * comfortMode low-glare palette + dual visual coding (ring+chevron vs diamond+bars, dashed goal lines),
  * >= 45ms throttled pentatonic rally audio + hit-stop smash impact,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur idempotent pause,
- * focus never auto-resumes, 180ms resume guard).
+ * never auto-resumes on window regain, 180ms resume guard).
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -26,9 +26,7 @@ import {
   PUCK_R,
   WIN_GOALS,
   TRAIL_CAP,
-  MODE_CHILL,
   MODE_STANDARD,
-  MODE_INTENSE,
   MODE_META,
   STATUS_PLAY,
   STATUS_PAUSED,
@@ -53,6 +51,7 @@ const GOAL_DIGITS = ["0", "1", "2", "3", "4", "5"];
 const RESUME_GUARD_MS = 180;
 const HIT_AUDIO_MS = 45;
 const WALL_AUDIO_MS = 50;
+const GOAL_LINE_DASH = Object.freeze([7, 6]);
 
 const VIVID_THEME = {
   bgTop: "#060a17",
@@ -96,13 +95,27 @@ const COMFORT_THEME = {
   textSub: "rgba(203, 213, 225, 0.72)",
 };
 
-function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
-export function mountNeonRally(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonRally(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = dailySeed != null && Number.isFinite(Number(dailySeed));
+  const dailyBaseSeed = hasDailySeed ? (Number(dailySeed) >>> 0) : 0;
+
+  function resolveRunSeed(salt, modeIndex) {
+    if (hasDailySeed) {
+      return (((dailyBaseSeed ^ 0x517cc1b7 ^ Math.imul(modeIndex + 1, 0x9e3779b1)) >>> 0) || 1);
+    }
+    return (((Date.now() & 0xfffffff) ^ salt) >>> 0) || 1;
+  }
+
+  function readTierBest(modeIndex) {
+    const rec = loadState().records?.["neon-rally"];
+    const modeId = MODE_META[modeIndex]?.id || "standard";
+    const trackBest = Number(rec?.tracks?.[modeId]?.bestScore || 0);
+    if (trackBest > 0) return trackBest;
+    return modeId === "standard" ? Math.max(0, Number(rec?.bestScore || 0)) : 0;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
@@ -135,6 +148,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
         <span class="bd-label">最高</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
+      <button type="button" class="bd-btn-icon" data-action="pause" data-ui-control="1" aria-label="暫停遊戲">⏸</button>
     </div>
   `;
   container.appendChild(hud);
@@ -144,18 +158,20 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   pauseOverlay.setAttribute("role", "dialog");
   pauseOverlay.setAttribute("aria-modal", "true");
   pauseOverlay.setAttribute("aria-label", "遊戲已暫停");
+  pauseOverlay.setAttribute("aria-labelledby", "nrPauseTitle");
   pauseOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2>已暫停</h2>
-      <p class="bd-sub">選擇節奏難度或點擊繼續對戰</p>
-      <div class="bd-actions" style="margin-bottom:8px;">
-        <button type="button" class="bd-btn-ghost" data-mode="0" data-ui-control="1">輕鬆</button>
-        <button type="button" class="bd-btn-ghost" data-mode="1" data-ui-control="1">標準</button>
-        <button type="button" class="bd-btn-ghost" data-mode="2" data-ui-control="1">挑戰</button>
+      <h2 id="nrPauseTitle">已暫停</h2>
+      <p class="bd-sub">選擇節奏難度或點擊繼續對戰${hasDailySeed ? " · 每日同盤" : ""}</p>
+      <div class="bd-actions" role="group" aria-label="難度切換" style="margin-bottom:8px;">
+        <button type="button" class="bd-btn-ghost" data-mode="0" data-ui-control="1" aria-pressed="false">輕鬆</button>
+        <button type="button" class="bd-btn-ghost" data-mode="1" data-ui-control="1" aria-pressed="true">標準</button>
+        <button type="button" class="bd-btn-ghost" data-mode="2" data-ui-control="1" aria-pressed="false">挑戰</button>
       </div>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續遊戲</button>
         <button type="button" class="bd-btn-ghost" data-action="restart" data-ui-control="1">重新開始</button>
+        <button type="button" class="bd-btn-ghost" data-action="exit" data-ui-control="1">返回大廳</button>
       </div>
     </div>
   `;
@@ -166,14 +182,15 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   overOverlay.setAttribute("role", "dialog");
   overOverlay.setAttribute("aria-modal", "true");
   overOverlay.setAttribute("aria-label", "本局結算");
+  overOverlay.setAttribute("aria-labelledby", "nrOverTitle");
   overOverlay.innerHTML = `
     <div class="bd-card" data-ui-control="1">
-      <h2 data-field="overTitle">對戰結束</h2>
+      <h2 id="nrOverTitle" data-field="overTitle">對戰結束</h2>
       <p class="bd-sub" data-field="overStats">比分 0 : 0 · 分數 0</p>
-      <div class="bd-actions" style="margin-bottom:8px;">
-        <button type="button" class="bd-btn-ghost" data-mode="0" data-ui-control="1">輕鬆</button>
-        <button type="button" class="bd-btn-ghost" data-mode="1" data-ui-control="1">標準</button>
-        <button type="button" class="bd-btn-ghost" data-mode="2" data-ui-control="1">挑戰</button>
+      <div class="bd-actions" role="group" aria-label="難度切換" style="margin-bottom:8px;">
+        <button type="button" class="bd-btn-ghost" data-mode="0" data-ui-control="1" aria-pressed="false">輕鬆</button>
+        <button type="button" class="bd-btn-ghost" data-mode="1" data-ui-control="1" aria-pressed="true">標準</button>
+        <button type="button" class="bd-btn-ghost" data-mode="2" data-ui-control="1" aria-pressed="false">挑戰</button>
       </div>
       <div class="bd-actions">
         <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再戰一局</button>
@@ -193,10 +210,8 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   const ctx = canvas.getContext("2d");
   const feel = new FeelKit();
 
-  const saved = loadState().records?.["neon-rally"];
-  let bestScore = Math.max(0, Number(saved?.bestScore || 0));
-
-  const engine = new NeonRallyEngine((Date.now() & 0xfffffff) ^ 0x51a7c3, MODE_STANDARD);
+  let bestScore = readTierBest(MODE_STANDARD);
+  const engine = new NeonRallyEngine(resolveRunSeed(0x51a7c3, MODE_STANDARD), MODE_STANDARD);
 
   // Pre-allocated hit sparks (zero-GC)
   const MAX_SPARKS = 24;
@@ -208,12 +223,16 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   const spColor = new Uint8Array(MAX_SPARKS); // 0=gold, 1=cyan, 2=rose
   let spCursor = 0;
 
+  // Scratch pointer coordinates (zero-GC)
+  const tmpPt = { x: 0, y: 0 };
+
   let dpr = 1;
   let viewW = WORLD_W;
   let viewH = WORLD_H;
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  let canvasRect = null;
   let bgGrad = null;
   let bgGradComfort = null;
 
@@ -231,10 +250,12 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   let pausedAtMs = 0;
   let resumeGuardUntilMs = 0;
   let lastHitAudioMs = 0;
+  let lastSmashAudioMs = 0;
   let lastWallAudioMs = 0;
   let hitStopSec = 0;
   let goalFlashSec = 0;
   let goalFlashColor = 1;
+  let resultSaved = false;
 
   let lastModeText = "";
   let lastGoalsText = "";
@@ -265,8 +286,10 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     for (let i = 0; i < allModeBtns.length; i++) {
       const btn = allModeBtns[i];
       const idx = Number(btn.getAttribute("data-mode"));
-      btn.classList.toggle("bd-btn-primary", idx === engine.modeIndex);
-      btn.classList.toggle("bd-btn-ghost", idx !== engine.modeIndex);
+      const active = idx === engine.modeIndex;
+      btn.classList.toggle("bd-btn-primary", active);
+      btn.classList.toggle("bd-btn-ghost", !active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
     }
   }
 
@@ -295,6 +318,8 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   }
 
   function persistScore() {
+    if (resultSaved || engine.score <= 0) return;
+    resultSaved = true;
     const prevBest = bestScore;
     if (engine.score > bestScore) bestScore = engine.score;
     const modeId = MODE_META[engine.modeIndex].id;
@@ -306,15 +331,17 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
       trackId: modeId,
     });
     if (typeof onScoreSaved === "function") {
-      onScoreSaved(updated, engine.score > prevBest);
+      onScoreSaved(updated, Boolean(updated?.isNewBest || updated?.isTrackBest || engine.score > prevBest));
     }
   }
 
   function showOverOverlay() {
+    const dailySuffix = hasDailySeed ? " · 每日同盤" : "";
     overTitleEl.textContent = engine.playerWon ? "勝利！霓虹稱霸" : "惜敗！再拚一局";
-    overStatsEl.textContent = `比分 ${engine.playerGoals} : ${engine.aiGoals} · 分數 ${engine.score} · 最高連擊 ${engine.bestRally}`;
+    overStatsEl.textContent = `比分 ${engine.playerGoals} : ${engine.aiGoals} · 分數 ${engine.score} · 最高連擊 ${engine.bestRally}${dailySuffix}`;
     syncModeButtons();
     overOverlay.classList.remove("hidden");
+    overOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function pauseGame() {
@@ -328,6 +355,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     keyDown = false;
     syncModeButtons();
     pauseOverlay.classList.remove("hidden");
+    pauseOverlay.querySelector(".bd-btn-primary")?.focus?.({ preventScroll: true });
   }
 
   function resumeGame() {
@@ -341,16 +369,26 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   }
 
   function restartGame(newModeIndex = engine.modeIndex) {
+    const now = performance.now();
+    persistScore();
+    resultSaved = false;
+    keyLeft = false;
+    keyRight = false;
+    keyUp = false;
+    keyDown = false;
     pauseOverlay.classList.add("hidden");
     overOverlay.classList.add("hidden");
     releasePointer();
+    feel.reset();
     hitStopSec = 0;
     goalFlashSec = 0;
+    resumeGuardUntilMs = now + RESUME_GUARD_MS;
     for (let i = 0; i < MAX_SPARKS; i++) spLife[i] = 0;
-    engine.reset((Date.now() & 0xfffffff) ^ 0x73c9e1, newModeIndex);
+    engine.reset(resolveRunSeed(0x73c9e1, newModeIndex), newModeIndex);
+    bestScore = readTierBest(engine.modeIndex);
     syncModeButtons();
     syncHud();
-    lastTs = performance.now();
+    lastTs = now;
   }
 
   function releasePointer() {
@@ -366,17 +404,15 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
-  function clientToWorldX(clientX) {
-    const rect = canvas.getBoundingClientRect();
-    return (clientX - rect.left - offsetX) / scale;
-  }
-
-  function clientToWorldY(clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return (clientY - rect.top - offsetY) / scale;
+  function clientToWorld(clientX, clientY) {
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
+    tmpPt.x = (clientX - rect.left - offsetX) / scale;
+    tmpPt.y = (clientY - rect.top - offsetY) / scale;
+    return tmpPt;
   }
 
   function resize() {
+    if (destroyed) return;
     const rect = container.getBoundingClientRect();
     viewW = Math.max(320, rect.width || WORLD_W);
     viewH = Math.max(480, rect.height || WORLD_H);
@@ -395,6 +431,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     bgGradComfort = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bgGradComfort.addColorStop(0, COMFORT_THEME.bgTop);
     bgGradComfort.addColorStop(1, COMFORT_THEME.bgBottom);
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function handlePointerDown(e) {
@@ -413,8 +450,10 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
       // Ignore synthetic pointer events
     }
 
-    const wx = clientToWorldX(e.clientX);
-    const wy = clientToWorldY(e.clientY);
+    canvasRect = canvas.getBoundingClientRect();
+    const pt = clientToWorld(e.clientX, e.clientY);
+    const wx = pt.x;
+    const wy = pt.y;
 
     // Relative drag anywhere, with gentle jump if tapping directly inside lower court
     const distToStriker = Math.hypot(wx - engine.pX, wy - engine.pY);
@@ -431,11 +470,10 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   function handlePointerMove(e) {
     if (destroyed || e.pointerId !== activePointerId) return;
     if (engine.status !== STATUS_PLAY) return;
-    const wx = clientToWorldX(e.clientX);
-    const wy = clientToWorldY(e.clientY);
+    const pt = clientToWorld(e.clientX, e.clientY);
     engine.setPlayerTarget(
-      dragStartStrikerX + (wx - dragAnchorWorldX),
-      dragStartStrikerY + (wy - dragAnchorWorldY)
+      dragStartStrikerX + (pt.x - dragAnchorWorldX),
+      dragStartStrikerY + (pt.y - dragAnchorWorldY)
     );
   }
 
@@ -447,27 +485,62 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const isButtonFocus = target?.tagName === "BUTTON";
+
     if (e.code === "Escape" || e.code === "KeyP") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.status === STATUS_PLAY) pauseGame();
       else if (engine.status === STATUS_PAUSED) resumeGame();
+      else if (engine.status === STATUS_OVER && e.code === "Escape") {
+        persistScore();
+        onExit?.();
+      }
+      return;
+    }
+    if ((engine.status === STATUS_PAUSED || engine.status === STATUS_OVER) && e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
+      restartGame(engine.modeIndex);
+      return;
+    }
+    if (engine.status === STATUS_OVER && (e.code === "Space" || e.code === "Enter")) {
+      if (e.repeat || isButtonFocus) return;
+      e.preventDefault();
+      restartGame(engine.modeIndex);
       return;
     }
     if (engine.status !== STATUS_PLAY) return;
+    if (performance.now() < resumeGuardUntilMs) return;
 
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
+      if (e.code === "ArrowLeft") e.preventDefault();
       keyLeft = true;
       audio?.unlock?.();
       engine.wakeStart();
     } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+      if (e.code === "ArrowRight") e.preventDefault();
       keyRight = true;
       audio?.unlock?.();
       engine.wakeStart();
     } else if (e.code === "ArrowUp" || e.code === "KeyW") {
+      if (e.code === "ArrowUp") e.preventDefault();
       keyUp = true;
       audio?.unlock?.();
       engine.wakeStart();
     } else if (e.code === "ArrowDown" || e.code === "KeyS") {
+      if (e.code === "ArrowDown") e.preventDefault();
       keyDown = true;
       audio?.unlock?.();
       engine.wakeStart();
@@ -494,6 +567,8 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     if (modeBtn) {
       modeBtn.blur?.();
       const idx = Number(modeBtn.getAttribute("data-mode"));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= MODE_META.length) return;
+      if (engine.status === STATUS_PAUSED && idx === engine.modeIndex) return;
       restartGame(idx);
       return;
     }
@@ -503,7 +578,11 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     btn.blur?.();
     const action = btn.getAttribute("data-action");
     if (action === "exit") {
+      persistScore();
       onExit?.();
+    } else if (action === "pause") {
+      if (engine.status === STATUS_PLAY) pauseGame();
+      else if (engine.status === STATUS_PAUSED) resumeGame();
     } else if (action === "resume") {
       resumeGame();
     } else if (action === "restart") {
@@ -514,29 +593,31 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   function processEvents(nowMs) {
     const settings = getSettings?.() || {};
     const comfort = Boolean(settings.comfortMode);
+    const audioNow = audio?.currentTime ?? audio?.ctx?.currentTime ?? 0;
+    const gainScale = comfort ? 0.78 : 1;
 
     for (let i = 0; i < engine.eventCount; i++) {
       const evt = engine.events[i];
       if (evt === EVT_SMASH_HIT) {
-        if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
-          lastHitAudioMs = nowMs;
+        if (nowMs - lastSmashAudioMs >= HIT_AUDIO_MS) {
+          lastSmashAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.rally, PENTATONIC.length - 1)];
-          audio?.playLead?.(0, note + 12, 0.1, 0.18);
+          audio?.playLead?.(audioNow, note + 12, 0.1, 0.18 * gainScale);
         }
         hitStopSec = comfort ? 0.014 : 0.028;
-        feel.addShake(0.40, comfort);
+        feel.addShake(0.4, comfort);
         spawnSparks(engine.lastHitX, engine.lastHitY, 12, 0, 1.35);
       } else if (evt === EVT_PLAYER_HIT) {
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
           lastHitAudioMs = nowMs;
           const note = PENTATONIC[Math.min(engine.rally, PENTATONIC.length - 1)];
-          audio?.playLead?.(0, note, 0.08, 0.14);
+          audio?.playLead?.(audioNow, note, 0.08, 0.14 * gainScale);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 7, 1, 1.0);
       } else if (evt === EVT_AI_HIT) {
         if (nowMs - lastHitAudioMs >= HIT_AUDIO_MS) {
           lastHitAudioMs = nowMs;
-          audio?.playLead?.(0, 55, 0.07, 0.11);
+          audio?.playLead?.(audioNow, 55, 0.07, 0.11 * gainScale);
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 6, 2, 0.9);
       } else if (evt === EVT_WALL_HIT) {
@@ -546,23 +627,23 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
         }
         spawnSparks(engine.lastHitX, engine.lastHitY, 4, 0, 0.7);
       } else if (evt === EVT_PLAYER_GOAL) {
-        audio?.playChord?.(0, CHORD_GOAL, 0.24, 0.16, true);
+        audio?.playChord?.(audioNow, CHORD_GOAL, 0.24, 0.16 * gainScale, true);
         feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 1;
         spawnSparks(RINK_CENTER_X, RINK_TOP + 12, 16, 1, 1.5);
       } else if (evt === EVT_AI_GOAL) {
-        audio?.playBass?.(0, 54, 0.22, 0.14);
+        audio?.playBass?.(audioNow, 54, 0.22, 0.14 * gainScale);
         feel.addShake(0.55, comfort);
         goalFlashSec = 0.25;
         goalFlashColor = 2;
         spawnSparks(RINK_CENTER_X, RINK_BOTTOM - 12, 14, 2, 1.4);
       } else if (evt === EVT_MATCH_WIN) {
-        audio?.playChord?.(0, CHORD_WIN, 0.42, 0.18, true);
+        audio?.playChord?.(audioNow, CHORD_WIN, 0.42, 0.18 * gainScale, true);
         persistScore();
         showOverOverlay();
       } else if (evt === EVT_MATCH_LOSE) {
-        audio?.playChord?.(0, CHORD_LOSE, 0.35, 0.16, true);
+        audio?.playChord?.(audioNow, CHORD_LOSE, 0.35, 0.16 * gainScale, true);
         persistScore();
         showOverOverlay();
       }
@@ -572,16 +653,16 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
   function render(dt, settings) {
     const comfort = Boolean(settings.comfortMode);
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
+    const isPlaying = engine.status === STATUS_PLAY;
 
-    feel.step(dt, Boolean(getSettings?.().comfortMode));
-    const shake = { x: feel.shakeX, y: feel.shakeY };
+    if (isPlaying) feel.step(dt, comfort);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = theme.bgTop;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    ctx.translate(offsetX + shake.x * scale, offsetY + shake.y * scale);
+    ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
     // Stage gradient backdrop
@@ -665,7 +746,7 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
 
     // Dashed goal lines (dual visual coding: solid walls vs dashed goals)
     ctx.save();
-    ctx.setLineDash([7, 6]);
+    ctx.setLineDash(GOAL_LINE_DASH);
     ctx.lineWidth = 3;
     ctx.strokeStyle = theme.goalAI;
     ctx.beginPath();
@@ -680,19 +761,19 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     ctx.stroke();
     ctx.restore();
 
-    // Puck trail (zero-GC ring buffer)
+    // Puck trail (zero-GC ring buffer, single fillStyle + alpha reset)
     if (engine.trailLen > 1 && engine.serveTimer <= 0) {
+      const alphaScale = comfort ? 0.24 : 0.36;
+      ctx.fillStyle = theme.puckFill;
       for (let i = 0; i < engine.trailLen; i++) {
         const idx = (engine.trailHead - engine.trailLen + i + TRAIL_CAP) % TRAIL_CAP;
         const t = (i + 1) / engine.trailLen;
-        ctx.save();
-        ctx.globalAlpha = t * (comfort ? 0.24 : 0.36);
-        ctx.fillStyle = theme.puckFill;
+        ctx.globalAlpha = t * alphaScale;
         ctx.beginPath();
         ctx.arc(engine.trailX[idx], engine.trailY[idx], PUCK_R * (0.45 + t * 0.45), 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
     }
 
     // AI Striker (Dual-coded: Rose outer ring + hollow diamond + downward double-bar)
@@ -740,27 +821,29 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
       ctx.stroke();
     }
 
-    // Hit sparks
+    // Hit sparks (frozen during pause, zero save/restore inside loop)
+    const sparkAlphaScale = comfort ? 0.65 : 1;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (spLife[i] <= 0) continue;
-      spLife[i] -= dt;
-      spX[i] += spVx[i] * dt;
-      spY[i] += spVy[i] * dt;
+      if (isPlaying) {
+        spLife[i] -= dt;
+        spX[i] += spVx[i] * dt;
+        spY[i] += spVy[i] * dt;
+      }
       const alpha = Math.max(0, spLife[i] * 3.1);
-      ctx.save();
-      ctx.globalAlpha = comfort ? alpha * 0.65 : alpha;
+      ctx.globalAlpha = alpha * sparkAlphaScale;
       ctx.fillStyle =
         spColor[i] === 1 ? theme.playerOuter : spColor[i] === 2 ? theme.aiOuter : theme.puckFill;
       ctx.fillRect(spX[i] - 2.5, spY[i] - 2.5, 5, 5);
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
 
     // Pre-start 3-second zero-text cue
     if (!engine.started && engine.status === STATUS_PLAY) {
       ctx.fillStyle = theme.textSub;
       ctx.font = "600 14px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("拖曳下方半場或按方向鍵開球", RINK_CENTER_X, RINK_MID_Y + 74);
+      ctx.fillText(hasDailySeed ? "每日同盤 · 拖曳下方半場或按方向鍵開球" : "拖曳下方半場或按方向鍵開球", RINK_CENTER_X, RINK_MID_Y + 74);
     }
 
     ctx.restore();
@@ -773,9 +856,8 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
     const rawDt = lastTs > 0 ? Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)) : 1 / 60;
     lastTs = ts;
 
-    if (goalFlashSec > 0) goalFlashSec = Math.max(0, goalFlashSec - rawDt);
-
     if (engine.status === STATUS_PLAY) {
+      if (goalFlashSec > 0) goalFlashSec = Math.max(0, goalFlashSec - rawDt);
       if (hitStopSec > 0) {
         hitStopSec = Math.max(0, hitStopSec - rawDt);
       } else {
@@ -819,9 +901,15 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
 
   return {
     destroy() {
+      if (destroyed) return;
       destroyed = true;
+      keyLeft = false;
+      keyRight = false;
+      keyUp = false;
+      keyDown = false;
       cancelAnimationFrame(rafId);
       releasePointer();
+      persistScore();
       canvas.removeEventListener("pointerdown", handlePointerDown);
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerup", handlePointerEnd);
@@ -833,6 +921,10 @@ export function mountNeonRally(container, { audio, getSettings, onExit, onScoreS
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleWindowBlur);
+      feel.reset();
+      canvasRect = null;
+      bgGrad = null;
+      bgGradComfort = null;
       container.innerHTML = "";
     },
   };
