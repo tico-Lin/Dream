@@ -184,6 +184,7 @@ export class NeonVolleyEngine {
     this.keyLeft = false;
     this.keyRight = false;
     this.pointerActive = false;
+    this.pJumpBuffer = 0;
     return true;
   }
 

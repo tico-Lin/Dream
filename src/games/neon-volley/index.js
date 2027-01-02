@@ -3,7 +3,7 @@
  * Zero external dependencies, zero virtual buttons, zero-occlusion bottom touch rail
  * (drag horizontally to move, tap or quick flick-up to jump) + desktop Arrow/AD/Space parity,
  * colorblind dual-coded P1 (circle) & AI (diamond) domes, height-scaled landing shadow ring,
- * pentatonic rally audio + spike chords, comfortMode low-glare static palette,
+ * pentatonic rally audio + priority-arbitrated spike/win chords, comfortMode low-glare static palette,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur, never auto-resume on focus, 180ms guard).
  */
 
@@ -114,7 +114,10 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
-  canvas.setAttribute("aria-label", "星弧排球 NEON VOLLEY 遊戲舞台");
+  if (typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "星弧排球 NEON VOLLEY 遊戲舞台");
+  }
   container.appendChild(canvas);
 
   const hud = document.createElement("div");
@@ -156,7 +159,7 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   const savedRec = loadState()?.records?.["neon-volley"] || null;
   let bestScore = savedRec?.bestScore || 0;
   engine.setBestScoreRef(bestScore);
-  bestEl.textContent = String(bestScore);
+  if (bestEl) bestEl.textContent = String(bestScore);
 
   let viewW = WORLD_W;
   let viewH = WORLD_H;
@@ -172,6 +175,7 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   let lastHudScore = -1;
   let lastHudBest = -1;
+  let lastHudDiff = -1;
   let lastAudioMs = 0;
   let resumeGuardUntil = 0;
   let setResultSaved = false;
@@ -186,8 +190,24 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   let pointerStartMs = 0;
   let pointerFlickJumped = false;
 
+  const _pt = { x: 0, y: 0 };
+
   function isComfort() {
     return Boolean(getSettings && getSettings().comfortMode);
+  }
+
+  function audioNow() {
+    return audio?.ctx?.currentTime ?? audio?.currentTime ?? 0;
+  }
+
+  function releaseActivePointer() {
+    if (activePointerId === null) return;
+    const pid = activePointerId;
+    activePointerId = null;
+    try {
+      canvas.releasePointerCapture?.(pid);
+    } catch {}
+    engine.releasePointer();
   }
 
   function resize() {
@@ -204,25 +224,32 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
     bgGrad = null;
   }
 
-  function clientToWorld(clientX, clientY) {
-    if (!canvasRect) canvasRect = canvas.getBoundingClientRect();
-    return {
-      x: (clientX - canvasRect.left - offsetX) / scale,
-      y: (clientY - canvasRect.top - offsetY) / scale,
-    };
+  function clientToWorld(clientX, clientY, out) {
+    const rect = canvasRect || canvas.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      out.x = -999;
+      out.y = -999;
+      return out;
+    }
+    out.x = (clientX - rect.left - offsetX) / scale;
+    out.y = (clientY - rect.top - offsetY) / scale;
+    return out;
   }
 
   function syncHud() {
     if (engine.score !== lastHudScore) {
       lastHudScore = engine.score;
-      scoreEl.textContent = String(engine.score);
+      if (scoreEl) scoreEl.textContent = String(engine.score);
     }
     const displayBest = Math.max(bestScore, engine.score);
     if (displayBest !== lastHudBest) {
       lastHudBest = displayBest;
-      bestEl.textContent = String(displayBest);
+      if (bestEl) bestEl.textContent = String(displayBest);
     }
-    diffBtn.textContent = getDifficultyLabel(engine.difficulty);
+    if (engine.difficulty !== lastHudDiff) {
+      lastHudDiff = engine.difficulty;
+      if (diffBtn) diffBtn.textContent = getDifficultyLabel(engine.difficulty);
+    }
   }
 
   function saveResult(won) {
@@ -246,14 +273,31 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   function hideOverlay() {
     overlay.style.display = "none";
+    if (typeof overlay.removeAttribute === "function") {
+      overlay.removeAttribute("aria-labelledby");
+    }
     overlay.innerHTML = "";
   }
 
+  function focusPrimaryOverlayBtn() {
+    const primary = overlay.querySelector(".bd-btn-primary");
+    if (primary && typeof primary.focus === "function") {
+      try {
+        primary.focus({ preventScroll: true });
+      } catch {
+        primary.focus();
+      }
+    }
+  }
+
   function showPauseOverlay() {
+    if (typeof overlay.setAttribute === "function") {
+      overlay.setAttribute("aria-labelledby", "nvPauseTitle");
+    }
     overlay.innerHTML = `
       <div class="bd-card">
         <div class="bd-card-kicker">NEON VOLLEY ・ ${getDifficultyLabel(engine.difficulty)}</div>
-        <h2 class="bd-card-title">已暫停</h2>
+        <h2 class="bd-card-title" id="nvPauseTitle">已暫停</h2>
         <div class="bd-card-stats">
           <div><span>比數</span><strong>${engine.playerPoints} : ${engine.aiPoints}</strong></div>
           <div><span>最長來回</span><strong>${engine.bestRally}</strong></div>
@@ -267,15 +311,20 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
       </div>
     `;
     overlay.style.display = "flex";
+    focusPrimaryOverlayBtn();
   }
 
   function showSetOverOverlay(won) {
     const title = won ? "本局獲勝" : "本局結束";
     const cta = won ? "再戰一局" : "重新挑戰";
+    const kickerExtra = engine.recordBroken ? " ・ NEW BEST" : "";
+    if (typeof overlay.setAttribute === "function") {
+      overlay.setAttribute("aria-labelledby", "nvOverTitle");
+    }
     overlay.innerHTML = `
       <div class="bd-card">
-        <div class="bd-card-kicker">${getDifficultyLabel(engine.difficulty)} ・ ${engine.playerPoints} : ${engine.aiPoints}</div>
-        <h2 class="bd-card-title">${title}</h2>
+        <div class="bd-card-kicker">${getDifficultyLabel(engine.difficulty)} ・ ${engine.playerPoints} : ${engine.aiPoints}${kickerExtra}</div>
+        <h2 class="bd-card-title" id="nvOverTitle">${title}</h2>
         <div class="bd-card-stats">
           <div><span>總分</span><strong>${engine.score}</strong></div>
           <div><span>最長來回</span><strong>${engine.bestRally}</strong></div>
@@ -289,12 +338,13 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
       </div>
     `;
     overlay.style.display = "flex";
+    focusPrimaryOverlayBtn();
   }
 
   function pauseGame() {
     if (destroyed) return;
     if (engine.pause()) {
-      activePointerId = null;
+      releaseActivePointer();
       showPauseOverlay();
     }
   }
@@ -309,7 +359,19 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   }
 
   function flushEvents(nowMs) {
+    if (engine.eventCount <= 0) return;
     const comfort = isComfort();
+    const volScale = comfort ? 0.76 : 1.0;
+    const at = audioNow();
+
+    // Priority-arbitrate same-frame chords so EVT_SET_WIN + EVT_NEW_RECORD + EVT_POINT_PLAYER never stack 3x playChord()
+    let hasSetWin = false;
+    let hasSetLose = false;
+    let hasNewRecord = false;
+    let hasPointPlayer = false;
+    let hasPointAi = false;
+    let hasSpike = false;
+
     for (let i = 0; i < engine.eventCount; i++) {
       const t = engine.evtType[i];
       const b = engine.evtB[i];
@@ -317,42 +379,63 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
         if (audio && nowMs - lastAudioMs >= 32) {
           lastAudioMs = nowMs;
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, b % PENTATONIC.length)];
-          audio.playLead(0, note - 12, 0.11, 0.16);
+          audio.playLead?.(at, note - 12, 0.11, 0.16 * volScale);
         }
         feel.addShake(0.14, comfort);
       } else if (t === EVT_HIT_SET) {
         if (audio && nowMs - lastAudioMs >= 32) {
           lastAudioMs = nowMs;
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, b % PENTATONIC.length)];
-          audio.playLead(0, note, 0.12, 0.18);
+          audio.playLead?.(at, note, 0.12, 0.18 * volScale);
         }
         feel.addShake(0.2, comfort);
       } else if (t === EVT_HIT_SPIKE) {
-        if (audio) audio.playChord(0, CHORD_SPIKE, 0.22, 0.22, true);
+        hasSpike = true;
         feel.addShake(0.42, comfort);
       } else if (t === EVT_WALL_BOUNCE) {
         if (audio && nowMs - lastAudioMs >= 40) {
           lastAudioMs = nowMs;
-          audio.playUiClick(0.9);
+          audio.playUiClick?.(612);
         }
       } else if (t === EVT_POINT_PLAYER) {
-        if (audio) audio.playChord(0, CHORD_POINT, 0.30, 0.20, true);
+        hasPointPlayer = true;
         feel.addShake(0.32, comfort);
       } else if (t === EVT_POINT_AI) {
-        if (audio) audio.playLead(0, 52, 0.22, 0.15);
+        hasPointAi = true;
         feel.addShake(0.28, comfort);
       } else if (t === EVT_SET_WIN) {
-        if (audio) audio.playChord(0, CHORD_WIN, 0.50, 0.24, true);
-        saveResult(true);
-        showSetOverOverlay(true);
+        hasSetWin = true;
       } else if (t === EVT_SET_LOSE) {
-        if (audio) audio.playChord(0, CHORD_LOSE, 0.42, 0.20, true);
-        saveResult(false);
-        showSetOverOverlay(false);
+        hasSetLose = true;
       } else if (t === EVT_NEW_RECORD) {
-        if (audio) audio.playChord(0, CHORD_WIN, 0.35, 0.18, true);
+        hasNewRecord = true;
       }
     }
+
+    if (audio) {
+      if (hasSetWin) {
+        audio.playChord?.(at, CHORD_WIN, 0.50, 0.24 * volScale, true);
+      } else if (hasSetLose) {
+        audio.playChord?.(at, CHORD_LOSE, 0.42, 0.20 * volScale, true);
+      } else if (hasNewRecord) {
+        audio.playChord?.(at, CHORD_WIN, 0.35, 0.18 * volScale, true);
+      } else if (hasPointPlayer) {
+        audio.playChord?.(at, CHORD_POINT, 0.30, 0.20 * volScale, true);
+      } else if (hasPointAi) {
+        audio.playLead?.(at, 52, 0.22, 0.15 * volScale);
+      } else if (hasSpike) {
+        audio.playChord?.(at, CHORD_SPIKE, 0.22, 0.22 * volScale, true);
+      }
+    }
+
+    if (hasSetWin) {
+      saveResult(true);
+      showSetOverOverlay(true);
+    } else if (hasSetLose) {
+      saveResult(false);
+      showSetOverOverlay(false);
+    }
+
     engine.clearEvents();
   }
 
@@ -366,13 +449,16 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   function handlePointerDown(e) {
     if (destroyed || engine.state !== STATE_PLAYING) return;
+    if (e.isPrimary === false) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (performance.now() < resumeGuardUntil) return;
     if (e.target && e.target.closest && e.target.closest('[data-ui-control="1"]')) return;
     if (activePointerId !== null) return;
 
     audio?.unlock?.();
-    canvasRect = canvas.getBoundingClientRect();
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const x = _pt.x;
+    const y = _pt.y;
     activePointerId = e.pointerId;
     pointerStartX = x;
     pointerStartY = y;
@@ -391,7 +477,9 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   function handlePointerMove(e) {
     if (destroyed || activePointerId === null || e.pointerId !== activePointerId) return;
     if (engine.state !== STATE_PLAYING) return;
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const x = _pt.x;
+    const y = _pt.y;
     const targetX = y >= FLOOR_Y - 12 ? mapRailXToPlayerX(x) : x;
     engine.setPointerTarget(targetX);
 
@@ -404,15 +492,13 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   function handlePointerUp(e) {
     if (activePointerId === null || e.pointerId !== activePointerId) return;
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const x = _pt.x;
+    const y = _pt.y;
     const elapsed = performance.now() - pointerStartMs;
     const dist = Math.hypot(x - pointerStartX, y - pointerStartY);
 
-    activePointerId = null;
-    try {
-      canvas.releasePointerCapture(e.pointerId);
-    } catch {}
-    engine.releasePointer();
+    releaseActivePointer();
 
     // Short crisp tap triggers jump (if not already flick-jumped)
     if (!pointerFlickJumped && elapsed < 220 && dist < 18 && engine.state === STATE_PLAYING) {
@@ -425,7 +511,7 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
     if (!btn) return;
     if (e.detail > 0) btn.blur();
     audio?.unlock?.();
-    audio?.playUiClick?.(1.0);
+    audio?.playUiClick?.(680);
 
     const action = btn.dataset.action;
     if (action === "exit") {
@@ -446,7 +532,7 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
     if (!btn) return;
     if (e.detail > 0) btn.blur();
     audio?.unlock?.();
-    audio?.playUiClick?.(1.05);
+    audio?.playUiClick?.(714);
 
     const action = btn.dataset.action;
     if (action === "resume") {
@@ -476,9 +562,23 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key;
+    const t = e.target;
+    if (
+      t &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.tagName === "BUTTON" ||
+        t.isContentEditable ||
+        (typeof t.closest === "function" && t.closest("[data-ui-control]")))
+    ) {
+      if (key !== "Escape") return;
+    }
 
     if (key === "Escape" || key === "p" || key === "P") {
+      if (e.repeat) return;
       e.preventDefault();
       if (engine.state === STATE_PAUSED) resumeGame();
       else if (engine.state === STATE_PLAYING || engine.state === STATE_POINT_PAUSE) pauseGame();
@@ -488,11 +588,13 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
     if (engine.state === STATE_SET_OVER) {
       if (key === "Enter" || key === " ") {
+        if (e.repeat) return;
         e.preventDefault();
         hideOverlay();
         const keepScore = engine.playerPoints >= WIN_POINTS;
         setResultSaved = false;
         engine.resetSet(keepScore);
+        resumeGuardUntil = performance.now() + RESUME_GUARD_MS;
         syncHud();
       }
       return;
@@ -518,14 +620,14 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
         engine.triggerJump();
       }
     } else if (key === "r" || key === "R") {
-      if (!e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        hideOverlay();
-        setResultSaved = false;
-        engine.resetSet(false);
-        syncHud();
-      }
+      if (e.repeat) return;
+      e.preventDefault();
+      hideOverlay();
+      setResultSaved = false;
+      engine.resetSet(false);
+      syncHud();
     } else if (key === "m" || key === "M") {
+      if (e.repeat) return;
       e.preventDefault();
       hideOverlay();
       setResultSaved = false;
@@ -535,6 +637,7 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   }
 
   function handleKeyUp(e) {
+    if (destroyed) return;
     const key = e.key;
     if (key === "ArrowLeft" || key === "a" || key === "A") engine.keyLeft = false;
     if (key === "ArrowRight" || key === "d" || key === "D") engine.keyRight = false;
@@ -738,13 +841,15 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
 
   function frame(nowMs) {
     if (destroyed) return;
-    const dt = lastFrameMs ? (nowMs - lastFrameMs) / 1000 : 0.016;
+    const dt = lastFrameMs ? Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000)) : 0.016;
     lastFrameMs = nowMs;
 
     const comfort = isComfort();
-    feel.step(dt, comfort);
-    engine.step(dt, comfort);
-    flushEvents(nowMs);
+    if (engine.state !== STATE_PAUSED) {
+      feel.step(dt, comfort);
+      engine.step(dt, comfort);
+      flushEvents(nowMs);
+    }
     syncHud();
     render();
 
@@ -769,8 +874,21 @@ export function mountNeonVolley(container, { audio, getSettings, onExit, onScore
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    releaseActivePointer();
+    engine.keyLeft = false;
+    engine.keyRight = false;
+    engine.pJumpBuffer = 0;
+    feel.reset();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", handleKeyDown);
     window.removeEventListener("keyup", handleKeyUp);
