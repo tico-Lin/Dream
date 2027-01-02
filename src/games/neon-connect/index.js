@@ -3,12 +3,12 @@
  * Zero external dependencies, portrait-optimized 360x640 logical arena (BOARD_TOP = 228 >= 166 safe zone),
  * 48px-wide full-column tap zones (WCAG 2.2 AAA >= 44px), dual-coded discs (Cyan ring vs Magenta diamond),
  * bottom >= 44px mode/rematch controls (輕鬆 / 標準 / 挑戰 + ↺ 新局), comfortMode low-glare palette,
- * pentatonic column-mapped chimes, desktop Arrow/WASD/1-7/Space/R parity,
- * and strict Test 59 zero-pressure turn-based compliance (NEVER pops pause modals on focus loss).
+ * deterministic per-tier dailySeed & DRM2- trackId isolation, pentatonic column-mapped chimes,
+ * desktop Arrow/WASD/1-7/Space/R parity, and strict Test 59 zero-pressure turn-based compliance.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
-import { recordGameResult } from "../../core/storage.js";
+import { loadState, recordGameResult } from "../../core/storage.js";
 import {
   WORLD_W,
   WORLD_H,
@@ -27,7 +27,9 @@ import {
   EMPTY,
   PLAYER,
   AI,
+  MODE_RELAXED,
   MODE_STANDARD,
+  MODE_CHALLENGE,
   STATE_PLAYER_TURN,
   STATE_DROPPING,
   STATE_AI_THINK,
@@ -46,6 +48,7 @@ import {
 
 const LANDING_DASH = Object.freeze([4, 4]);
 const EMPTY_DASH = Object.freeze([]);
+const MODE_TRACK_IDS = Object.freeze(["relaxed", "standard", "challenge"]);
 
 // Column-mapped pentatonic scale (7 columns)
 const COL_NOTES = [64, 67, 69, 72, 74, 76, 79];
@@ -99,6 +102,18 @@ const COMFORT_THEME = {
   particles: ["#62aec7", "#c27d9e", "#d6be6b"],
 };
 
+function getTrackId(mode) {
+  return MODE_TRACK_IDS[mode] || "standard";
+}
+
+function readTierBest(mode) {
+  const rec = loadState()?.records?.["neon-connect"];
+  if (!rec) return 0;
+  const trackBest = rec.tracks?.[getTrackId(mode)]?.bestScore;
+  if (typeof trackBest === "number" && trackBest > 0) return trackBest;
+  return mode === MODE_STANDARD ? (rec.bestScore || 0) : 0;
+}
+
 /**
  * Dual-coded disc renderer:
  *  - PLAYER (1): Solid circle + crisp inner ring
@@ -138,19 +153,37 @@ function drawDisc(ctx, piece, cx, cy, r, theme, alpha = 1) {
   ctx.restore();
 }
 
-export function mountNeonConnect(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonConnect(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "game-stage";
+
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+
+  function dailySeedForMode(mode) {
+    if (!hasDailySeed) {
+      return ((Date.now() ^ Math.imul((mode | 0) + 1, 0x9e3779b9)) >>> 0) || 1;
+    }
+    const base = dailySeed >>> 0;
+    const salt = mode === MODE_RELAXED ? 0x13579bdf : mode === MODE_CHALLENGE ? 0x2468ace1 : 0x5a5a5a5a;
+    return (((base ^ salt) + Math.imul((mode | 0) + 1, 0x9e3779b9)) >>> 0) || 1;
+  }
+
+  function audioNow() {
+    return audio?.ctx?.currentTime ?? audio?.currentTime ?? 0;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
   canvas.style.touchAction = "none";
-  canvas.setAttribute("aria-label", "霓虹四子棋遊戲畫布");
+  if (typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "霓虹四子棋遊戲畫布");
+  }
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new NeonConnectEngine(MODE_STANDARD);
+  const engine = new NeonConnectEngine(MODE_STANDARD, dailySeedForMode(MODE_STANDARD));
 
   // Top HUD overlay (strictly above y = 166 safe zone; reuses shared .bd-hud & .pill-btn)
   const hud = document.createElement("div");
@@ -162,6 +195,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       <div class="bd-stems">
         <span class="on" data-k="wins">勝場 0</span>
         <span class="on" data-k="streak">連勝 0</span>
+        <span class="on" data-k="best">最佳 0</span>
       </div>
     </div>
     <button type="button" class="pill-btn" data-ui-control="1" id="ncRestartBtn" aria-label="重新開始">↻</button>
@@ -172,6 +206,7 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   const restartBtn = hud.querySelector("#ncRestartBtn");
   const hudWinsEl = hud.querySelector('[data-k="wins"]');
   const hudStreakEl = hud.querySelector('[data-k="streak"]');
+  const hudBestEl = hud.querySelector('[data-k="best"]');
   const hudScoreEl = hud.querySelector('[data-k="score"]');
 
   let viewW = WORLD_W;
@@ -186,8 +221,11 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   let bgGradH = 0;
   let bgGradComfort = -1;
 
+  let tierBest = readTierBest(engine.mode);
+  let isNewBest = false;
   let lastHudWins = -1;
   let lastHudStreak = -1;
+  let lastHudBest = -1;
   let lastHudScore = -1;
 
   let lastFrameMs = 0;
@@ -229,75 +267,114 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   }
 
   function syncHud() {
+    const displayBest = Math.max(tierBest, engine.score);
     if (engine.wins !== lastHudWins) {
       lastHudWins = engine.wins;
-      hudWinsEl.textContent = `勝場 ${engine.wins}`;
+      if (hudWinsEl) hudWinsEl.textContent = `勝場 ${engine.wins}`;
     }
     if (engine.winStreak !== lastHudStreak) {
       lastHudStreak = engine.winStreak;
-      hudStreakEl.textContent = `連勝 ${engine.winStreak}`;
+      if (hudStreakEl) hudStreakEl.textContent = `連勝 ${engine.winStreak}`;
+    }
+    if (displayBest !== lastHudBest) {
+      lastHudBest = displayBest;
+      if (hudBestEl) hudBestEl.textContent = `最佳 ${displayBest}`;
     }
     if (engine.score !== lastHudScore) {
       lastHudScore = engine.score;
-      hudScoreEl.textContent = String(engine.score);
+      if (hudScoreEl) hudScoreEl.textContent = String(engine.score);
     }
   }
 
   let persistedScore = 0;
   function persistProgress() {
     if (engine.score <= 0 || engine.score <= persistedScore) return;
+    const prevBest = tierBest;
     persistedScore = engine.score;
     const res = recordGameResult("neon-connect", {
       score: engine.score,
       combo: engine.bestStreak,
       rank: engine.score >= 2500 ? "S" : engine.score >= 1500 ? "A" : engine.score >= 700 ? "B" : "C",
+      trackId: getTrackId(engine.mode),
     });
+    if (engine.score > prevBest || res?.isNewBest) {
+      isNewBest = true;
+    }
+    tierBest = Math.max(tierBest, engine.score);
     if (typeof onScoreSaved === "function") {
       onScoreSaved(res);
     }
+  }
+
+  function switchMode(nextMode) {
+    if (nextMode === engine.mode) return;
+    persistProgress();
+    engine.resetSession();
+    persistedScore = 0;
+    isNewBest = false;
+    engine.setMode(nextMode, false, dailySeedForMode(nextMode));
+    tierBest = readTierBest(engine.mode);
+    handleEvents();
+    syncHud();
+  }
+
+  function restartFresh() {
+    persistProgress();
+    isNewBest = false;
+    engine.newMatch(PLAYER, false, hasDailySeed ? dailySeedForMode(engine.mode) : null);
+    handleEvents();
+    syncHud();
+  }
+
+  function rematch() {
+    isNewBest = false;
+    engine.newMatch();
+    handleEvents();
+    syncHud();
   }
 
   function handleEvents() {
     const evt = engine.consumeEvents();
     if (!evt) return;
     const comfort = Boolean(getSettings?.().comfortMode);
-    const audioNow = audio?.currentTime || 0;
+    const t = audioNow();
 
     if (evt & EVT_MODE_CHANGE) {
-      audio?.playUiClick?.(1.1);
+      audio?.playUiClick?.(748);
     }
     if (evt & EVT_NEW_GAME) {
-      audio?.playUiClick?.(0.92);
+      audio?.playUiClick?.(626);
     }
     if (evt & EVT_COL_INVALID) {
-      audio?.playUiClick?.(0.55);
+      audio?.playUiClick?.(374);
     }
     if (evt & EVT_DROP_START) {
       const col = Math.max(0, Math.min(COLS - 1, engine.dropCol));
-      audio?.playUiClick?.(0.84 + col * 0.05);
+      audio?.playUiClick?.(571 + col * 34);
     }
     if (evt & EVT_LAND) {
       const col = Math.max(0, Math.min(COLS - 1, engine.lastCol));
       const baseNote = COL_NOTES[col];
       const note = engine.board[engine.lastRow * COLS + col] === PLAYER ? baseNote : baseNote - 5;
-      audio?.playLead?.(audioNow, note, 0.09, comfort ? 0.12 : 0.16, false);
+      audio?.playLead?.(t, note, 0.09, comfort ? 0.12 : 0.16, false);
       feel.addShake(0.14, comfort);
     }
     if (evt & EVT_PLAYER_WIN) {
-      audio?.playChord?.(audioNow, CHORD_WIN, 0.55, comfort ? 0.19 : 0.25, true);
+      audio?.playChord?.(t, CHORD_WIN, 0.55, comfort ? 0.19 : 0.25, true);
       feel.addShake(0.42, comfort);
       persistProgress();
     } else if (evt & EVT_AI_WIN) {
-      audio?.playChord?.(audioNow, CHORD_LOSE, 0.45, comfort ? 0.15 : 0.2, true);
+      audio?.playChord?.(t, CHORD_LOSE, 0.45, comfort ? 0.15 : 0.2, true);
       feel.addShake(0.28, comfort);
     } else if (evt & EVT_DRAW) {
-      audio?.playChord?.(audioNow, CHORD_DRAW, 0.4, comfort ? 0.14 : 0.18, true);
+      audio?.playChord?.(t, CHORD_DRAW, 0.4, comfort ? 0.14 : 0.18, true);
       persistProgress();
     }
   }
 
   function onPointerMove(e) {
     if (destroyed) return;
+    if (e.isPrimary === false) return;
     clientToWorld(e.clientX, e.clientY, _pt);
     if (_pt.x >= BOARD_LEFT && _pt.x < BOARD_RIGHT && _pt.y >= 172 && _pt.y <= BOARD_BOTTOM) {
       const col = Math.floor((_pt.x - BOARD_LEFT) / CELL_SIZE);
@@ -307,9 +384,10 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
 
   function onPointerDown(e) {
     if (destroyed) return;
+    if (e.isPrimary === false) return;
     if (e.target?.closest?.('[data-ui-control="1"]')) return;
     if (e.button !== undefined && e.button !== 0) return;
-    canvasRect = canvas.getBoundingClientRect();
+    audio?.unlock?.();
     clientToWorld(e.clientX, e.clientY, _pt);
     const wx = _pt.x;
     const wy = _pt.y;
@@ -317,26 +395,20 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
     // Bottom WCAG 2.2 AAA mode buttons
     for (let i = 0; i < MODE_BTNS.length; i++) {
       if (hitRect(wx, wy, MODE_BTNS[i])) {
-        engine.setMode(MODE_BTNS[i].mode);
-        handleEvents();
-        syncHud();
+        switchMode(MODE_BTNS[i].mode);
         return;
       }
     }
 
     // New match / rematch button
     if (hitRect(wx, wy, RESET_BTN)) {
-      engine.newMatch();
-      handleEvents();
-      syncHud();
+      restartFresh();
       return;
     }
 
     // Tap anywhere on board after game over to start instant alternating rematch
     if (engine.state === STATE_GAME_OVER && wx >= BOARD_LEFT && wx <= BOARD_RIGHT && wy >= 172 && wy <= BOARD_BOTTOM) {
-      engine.newMatch();
-      handleEvents();
-      syncHud();
+      rematch();
       return;
     }
 
@@ -361,12 +433,11 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       if (typeof onExit === "function") onExit();
       return;
     }
+    audio?.unlock?.();
     if (e.code === "KeyR") {
       if (e.repeat) return;
       e.preventDefault();
-      engine.newMatch();
-      handleEvents();
-      syncHud();
+      restartFresh();
       return;
     }
     if (e.code === "ArrowLeft" || e.code === "KeyA") {
@@ -383,12 +454,12 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       if (e.repeat) return;
       e.preventDefault();
       if (engine.state === STATE_GAME_OVER) {
-        engine.newMatch();
+        rematch();
       } else {
         engine.dropInColumn(engine.selectedCol);
+        handleEvents();
+        syncHud();
       }
-      handleEvents();
-      syncHud();
       return;
     }
     // Direct column keys 1..7
@@ -424,7 +495,15 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
-    // 1. Top status / drop-preview zone (y = 172..224)
+    // 1. Top status / drop-preview zone (y = 172..224, strictly >= 166 safe zone)
+    if (hasDailySeed) {
+      ctx.fillStyle = theme.textSub;
+      ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText("每日同盤", BOARD_RIGHT, 174);
+    }
+
     if (engine.state === STATE_PLAYER_TURN) {
       const col = engine.selectedCol;
       const cx = BOARD_LEFT + col * CELL_SIZE + CELL_SIZE * 0.5;
@@ -439,10 +518,17 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
       ctx.fillText("對手落子中…", WORLD_W * 0.5, PREVIEW_Y);
     } else if (engine.state === STATE_GAME_OVER) {
       ctx.fillStyle = engine.winner === PLAYER ? theme.playerFill : engine.winner === AI ? theme.aiFill : theme.textMain;
-      ctx.font = "700 18px system-ui, -apple-system, sans-serif";
+      ctx.font = "700 17px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const label = engine.winner === PLAYER ? "四連獲勝! 點擊棋盤再開" : engine.winner === AI ? "對手連線! 點擊棋盤再戰" : "平手! 點擊棋盤再開";
+      const label =
+        engine.winner === PLAYER
+          ? isNewBest
+            ? "四連獲勝 · NEW BEST!"
+            : "四連獲勝! 點擊棋盤再開"
+          : engine.winner === AI
+            ? "對手連線! 點擊棋盤再戰"
+            : "平手! 點擊棋盤再開";
       ctx.fillText(label, WORLD_W * 0.5, PREVIEW_Y);
     }
 
@@ -600,16 +686,16 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
 
   function onBackClick() {
     backBtn?.blur?.();
-    audio?.playUiClick?.(0.75);
+    audio?.unlock?.();
+    audio?.playUiClick?.(510);
     persistProgress();
     if (typeof onExit === "function") onExit();
   }
 
   function onRestartClick() {
     restartBtn?.blur?.();
-    engine.newMatch();
-    handleEvents();
-    syncHud();
+    audio?.unlock?.();
+    restartFresh();
   }
 
   backBtn?.addEventListener("click", onBackClick);
@@ -622,8 +708,12 @@ export function mountNeonConnect(container, { audio, getSettings, onExit, onScor
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     persistProgress();
     feel.reset();
     bgGrad = null;
