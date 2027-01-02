@@ -1,8 +1,9 @@
 /**
  * Dream 2.0 — PRISM FLOW Pure Headless Zero-GC Engine (5x5 / 6x6)
  * Full-grid orthogonal color-pair path puzzle with curated 100% Hamiltonian-partition levels,
- * D4 dihedral symmetry transforms (8x geometric variants per level), drag-step interpolation,
- * intuitive backtracking, clean cross-path cutting, and keyboard cursor parity.
+ * deterministic dailySeed level order + D4 dihedral symmetry transforms (8x geometric variants
+ * per level), isolated cosmetic particle PRNG, drag-step interpolation, intuitive backtracking,
+ * clean cross-path cutting, and keyboard cursor parity.
  */
 
 export const WORLD_W = 360;
@@ -59,6 +60,16 @@ export const LEVELS_6X6 = [
   [[20,21,15,14,8,9],[3,2,1,0,6,7,13,12,18,19,25],[24,30,31,32,26],[27,33,34,35],[29,28,22,23,17],[16,10,4,5,11]],
   [[31,30,24,18,12,6,0,1,7,13,19,25,26,32,33],[34,35,29,28,27,21,20,14,15],[16,22,23],[17,11,5],[4,10,9],[8,2,3]],
 ];
+
+function mix32(x) {
+  let h = x >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
 
 export function getCellMetrics(gridSize) {
   const n = gridSize === 6 ? 6 : 5;
@@ -120,8 +131,12 @@ export function validateLevel(paths, n) {
 }
 
 export class PrismFlowEngine {
-  constructor(gridSize = 5, seed = 1337) {
+  constructor(gridSize = 5, seed = 1337, dailySeed = null) {
     this.seed = (seed >>> 0) || 1337;
+    this.fxSeed = ((this.seed ^ 0x9e3779b9) >>> 0) || 1;
+    this.hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+    this.dailySeed = this.hasDailySeed ? (Math.trunc(dailySeed) >>> 0) : 0;
+
     this.gridSize = gridSize === 6 ? 6 : 5;
     this.totalCells = this.gridSize * this.gridSize;
     this.pairCount = 0;
@@ -142,7 +157,6 @@ export class PrismFlowEngine {
     this.activePair = -1;
     this.dragMoved = false;
     this.dragStartedOnFilledEndpoint = false;
-    this.dragStartLen = 0;
 
     // Keyboard cursor state
     this.cursorCell = 0;
@@ -157,6 +171,14 @@ export class PrismFlowEngine {
     this.epA = new Int8Array(MAX_PAIRS);
     this.epB = new Int8Array(MAX_PAIRS);
     this.solutionPaths = [];
+    this._dailyOrder = new Uint8Array(LEVELS_5X5.length);
+    this._stats = {
+      connectedPairs: 0,
+      pairCount: 0,
+      filledCells: 0,
+      totalCells: this.totalCells,
+      allConnectedNotFull: false,
+    };
 
     // Zero-GC particles
     this.pX = new Float32Array(MAX_PARTICLES);
@@ -178,11 +200,28 @@ export class PrismFlowEngine {
     this.loadLevel(0);
   }
 
+  // Strictly isolated cosmetic particle PRNG (never affects deterministic dailySeed board order)
   _rand() {
-    let t = (this.seed += 0x6d2b79f5) | 0;
+    let t = (this.fxSeed += 0x6d2b79f5) | 0;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  _buildDailyOrder(len) {
+    if (this._dailyOrder.length !== len) {
+      this._dailyOrder = new Uint8Array(len);
+    }
+    for (let i = 0; i < len; i++) this._dailyOrder[i] = i;
+    const salt = this.gridSize === 6 ? 0x9e3779b9 : 0x5f3759df;
+    let state = mix32(this.dailySeed ^ salt) || 1;
+    for (let i = len - 1; i > 0; i--) {
+      state = mix32(state + 0x6d2b79f5);
+      const j = state % (i + 1);
+      const tmp = this._dailyOrder[i];
+      this._dailyOrder[i] = this._dailyOrder[j];
+      this._dailyOrder[j] = tmp;
+    }
   }
 
   _pushEvent(type, a = 0, b = 0) {
@@ -206,6 +245,12 @@ export class PrismFlowEngine {
     this.gridSize = next;
     this.totalCells = next * next;
     this.levelIndex = 0;
+    this.boardsCleared = 0;
+    this.streak = 0;
+    this.bestStreak = 0;
+    this.score = 0;
+    this.recordBroken = false;
+    this.hasInteracted = false;
     this.loadLevel(0);
   }
 
@@ -213,12 +258,26 @@ export class PrismFlowEngine {
     const bank = this.gridSize === 6 ? LEVELS_6X6 : LEVELS_5X5;
     const n = this.gridSize;
     this.levelIndex = ((index % bank.length) + bank.length) % bank.length;
-    const base = bank[this.levelIndex];
     const cycle = Math.floor(index / bank.length);
 
-    // Deterministic yet varied D4 transform on replay cycles & higher levels
-    const rot = (cycle + this.levelIndex) & 3;
-    const flip = ((cycle >> 1) + (this.levelIndex >> 2)) & 1;
+    let bankIdx = this.levelIndex;
+    let rot = (cycle + this.levelIndex) & 3;
+    let flip = ((cycle >> 1) + (this.levelIndex >> 2)) & 1;
+
+    if (this.hasDailySeed) {
+      this._buildDailyOrder(bank.length);
+      bankIdx = this._dailyOrder[this.levelIndex];
+      const symHash = mix32(
+        this.dailySeed ^
+          Math.imul(n, 0x27d4eb2d) ^
+          Math.imul(cycle + 1, 0x165667b1) ^
+          Math.imul(this.levelIndex + 1, 0x9e3779b9)
+      );
+      rot = symHash & 3;
+      flip = (symHash >>> 2) & 1;
+    }
+
+    const base = bank[bankIdx];
 
     this.endpointAt.fill(-1);
     this.ownerAt.fill(-1);
@@ -364,7 +423,6 @@ export class PrismFlowEngine {
       this.activePair = ep;
       this.dragMoved = false;
       this.dragStartedOnFilledEndpoint = hadPath;
-      this.dragStartLen = 1;
       this.cursorCell = cell;
       return true;
     }
@@ -378,7 +436,6 @@ export class PrismFlowEngine {
         this.activePair = owner;
         this.dragMoved = false;
         this.dragStartedOnFilledEndpoint = false;
-        this.dragStartLen = idx + 1;
         this.cursorCell = cell;
         return true;
       }
@@ -572,13 +629,13 @@ export class PrismFlowEngine {
     for (let i = 0; i < this.totalCells; i++) {
       if (this.ownerAt[i] >= 0) filledCells++;
     }
-    return {
-      connectedPairs,
-      pairCount: this.pairCount,
-      filledCells,
-      totalCells: this.totalCells,
-      allConnectedNotFull: connectedPairs === this.pairCount && filledCells < this.totalCells,
-    };
+    const s = this._stats;
+    s.connectedPairs = connectedPairs;
+    s.pairCount = this.pairCount;
+    s.filledCells = filledCells;
+    s.totalCells = this.totalCells;
+    s.allConnectedNotFull = connectedPairs === this.pairCount && filledCells < this.totalCells;
+    return s;
   }
 
   _checkBoardClear() {
@@ -618,7 +675,7 @@ export class PrismFlowEngine {
   }
 
   step(dt, comfort = false) {
-    const clamped = dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt;
+    const clamped = !Number.isFinite(dt) || dt < 0 ? 0 : dt > 0.05 ? 0.05 : dt;
     this.time += clamped;
     if (this.clearAnimTimer > 0) {
       this.clearAnimTimer = Math.max(0, this.clearAnimTimer - clamped);
