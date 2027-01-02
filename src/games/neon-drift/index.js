@@ -71,12 +71,26 @@ const RAIL_STROKE_LUT = Object.freeze(
   })
 );
 
-export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreSaved }) {
+function createSeededRng(seed) {
+  let a = (Math.trunc(seed) >>> 0) || 0x9e3779b9;
+  return function nextRand() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null } = {}) {
   container.innerHTML = "";
   container.className = "game-stage neon-drift-stage";
 
   const canvas = document.createElement("canvas");
   canvas.className = "game-canvas";
+  if (typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "極速霓虹衝刺遊戲畫布");
+  }
   container.appendChild(canvas);
   const ctx = canvas.getContext("2d");
 
@@ -101,7 +115,9 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   overlay.setAttribute("aria-modal", "true");
   container.appendChild(overlay);
 
-  const engine = new NeonDriftEngine();
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+  const createRunRng = () => (hasDailySeed ? createSeededRng(dailySeed) : Math.random);
+  const engine = new NeonDriftEngine(createRunRng());
   const feel = new FeelKit(140, 20);
 
   const scoreEl = hud.querySelector("#ndScore");
@@ -199,10 +215,11 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   function renderPauseOverlay() {
     overlay.classList.remove("hidden");
+    if (typeof overlay.setAttribute === "function") overlay.setAttribute("aria-labelledby", "ndPauseTitle");
     overlay.innerHTML = `
       <div class="bd-card" data-ui-control="1">
-        <div class="bd-badge">NEON DRIFT · 已暫停</div>
-        <h2 class="bd-title">剩餘 ${engine.timeLeft.toFixed(1)} 秒</h2>
+        <div class="bd-badge">NEON DRIFT · 已暫停${hasDailySeed ? " · 每日同盤" : ""}</div>
+        <h2 class="bd-title" id="ndPauseTitle">剩餘 ${engine.timeLeft.toFixed(1)} 秒</h2>
         <div class="bd-actions">
           <button class="primary-cta" data-ui-control="1" id="ndResumeBtn" type="button">▶ 繼續衝刺</button>
           <button class="secondary-cta" data-ui-control="1" id="ndPauseRestartBtn" type="button">↻ 重來</button>
@@ -259,6 +276,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   function startNewRun() {
     unlockAndSyncAudio();
+    engine._rng = createRunRng();
     engine.reset();
     feel.reset();
     floatTimer = 0;
@@ -280,11 +298,12 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
 
   function showResults(summary, isNewBest) {
     overlay.classList.remove("hidden");
+    if (typeof overlay.setAttribute === "function") overlay.setAttribute("aria-labelledby", "ndResultTitle");
     overlay.innerHTML = `
       <div class="bd-card bd-results" data-ui-control="1">
         <div class="bd-rank-badge rank-${summary.rank}">${summary.rank}</div>
         ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
-        <h2 class="bd-title">極速霓虹衝刺</h2>
+        <h2 class="bd-title" id="ndResultTitle">極速霓虹衝刺${hasDailySeed ? " · 每日同盤" : ""}</h2>
         <div class="bd-big-score">${summary.score.toLocaleString()}</div>
         <div class="bd-stats-grid">
           <div><span>貼身擦彈</span><strong>${summary.grazeCount} 次</strong></div>
@@ -434,6 +453,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   }
 
   function onPointerDown(e) {
+    if (e.isPrimary === false) return;
     if (e.target && e.target.closest && e.target.closest("[data-ui-control]")) return;
     if (engine.finished || engine.paused || pointerDown || performance.now() < resumeGuardUntilMs) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -490,7 +510,7 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   function onKeyDown(e) {
     if (engine.finished || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
     if (e.repeat) return;
 
     if (e.code === "Escape" || e.code === "KeyP") {
@@ -521,17 +541,20 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown);
 
-  backBtn.addEventListener("click", (e) => {
+  function onBackClick(e) {
     if (e.detail > 0) backBtn.blur();
     audio.playUiClick(520);
     onExit();
-  });
+  }
 
-  restartBtn.addEventListener("click", (e) => {
+  function onRestartClick(e) {
     if (e.detail > 0) restartBtn.blur();
     audio.playUiClick(660);
     startNewRun();
-  });
+  }
+
+  backBtn.addEventListener("click", onBackClick);
+  restartBtn.addEventListener("click", onRestartClick);
 
   function drawObstacle(ox, oy, ow, oh, kind, grazed, comfort) {
     const x = ox - ow * 0.5;
@@ -791,16 +814,18 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     const rawDt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 1 / 60;
     lastFrameMs = nowMs;
 
-    if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - rawDt);
-    if (tetherTimer > 0) tetherTimer = Math.max(0, tetherTimer - rawDt);
+    if (!engine.paused) {
+      if (floatTimer > 0) floatTimer = Math.max(0, floatTimer - rawDt);
+      if (tetherTimer > 0) tetherTimer = Math.max(0, tetherTimer - rawDt);
 
-    // Honor FeelKit hitStop without freezing audio clock
-    const simDt = feel.hitStopSec > 0 ? 0 : rawDt;
-    if (simDt > 0) engine.step(simDt);
+      // Honor FeelKit hitStop without freezing audio clock
+      const simDt = feel.hitStopSec > 0 ? 0 : rawDt;
+      if (simDt > 0) engine.step(simDt);
 
-    scheduleGroove();
-    flushEngineEvents();
-    feel.step(rawDt, Boolean(getSettings().comfortMode));
+      scheduleGroove();
+      flushEngineEvents();
+      feel.step(rawDt, Boolean(getSettings().comfortMode));
+    }
 
     if (!engine.paused && !engine.finished) {
       syncHud();
@@ -823,8 +848,12 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
-    cancelAnimationFrame(rafId);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     window.removeEventListener("resize", resize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("pointerdown", onPointerDown);
@@ -834,6 +863,13 @@ export function mountNeonDrift(container, { audio, getSettings, onExit, onScoreS
     window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("keydown", onKeyDown);
+    backBtn.removeEventListener("click", onBackClick);
+    restartBtn.removeEventListener("click", onRestartClick);
+    feel.reset();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
     container.innerHTML = "";
   };
 }
