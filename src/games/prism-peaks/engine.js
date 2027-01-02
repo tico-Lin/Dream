@@ -1,7 +1,8 @@
 /**
  * Dream 2.0 — PRISM PEAKS Engine (Zero-Pressure Compact Twin-Peak ±1 Solitaire)
  * Zero external dependencies, zero-GC hot loop, deterministic reverse-constructed 100% solvable deals,
- * 360x640 portrait geometry (all cards 50x66px >= 44px WCAG 2.2 AAA, y >= 198 > 166 safe zone),
+ * particle-isolated xorshift32 PRNG (safe for seed === 0 & dailySeed replay),
+ * 360x640 portrait geometry (all cards 50x66px >= 44px WCAG 2.2 AAA, y >= 196 > 166 safe zone),
  * ±1 rank matching with A <-> K wrap, pentatonic streak escalation, and 3 objective tiers (輕鬆 / 標準 / 挑戰).
  */
 
@@ -165,11 +166,18 @@ function wrapRank(r) {
   return r;
 }
 
+function normalizeSeed(seed) {
+  if (typeof seed === "number" && Number.isFinite(seed)) {
+    return (Math.trunc(seed) >>> 0) || 0x9e3779b9;
+  }
+  return ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
+}
+
 export class PrismPeaksEngine {
-  constructor(initialMode = MODE_STANDARD, initialSeed = 0) {
+  constructor(initialMode = MODE_STANDARD, initialSeed = null) {
     this.mode = MODE_STANDARD;
     this.state = STATE_PLAYING;
-    this.rngState = (initialSeed >>> 0) || ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
+    this.rngState = normalizeSeed(initialSeed);
 
     // Tableau state (zero-GC TypedArrays)
     this.cardCount = 0;
@@ -239,6 +247,10 @@ export class PrismPeaksEngine {
     this.setMode(initialMode, false);
   }
 
+  setSeed(seed) {
+    this.rngState = normalizeSeed(seed);
+  }
+
   _nextRand() {
     let x = this.rngState | 0;
     x ^= x << 13;
@@ -252,18 +264,24 @@ export class PrismPeaksEngine {
     return Math.floor(this._nextRand() * maxExclusive);
   }
 
-  setMode(mode, emit = true) {
+  setMode(mode, emit = true, seed = null) {
     const m = mode === MODE_RELAXED || mode === MODE_CHALLENGE ? mode : MODE_STANDARD;
     this.mode = m;
     this.score = 0;
     this.streak = 0;
     this.bestStreak = 0;
     this.clears = 0;
+    if (seed !== null && seed !== undefined) {
+      this.setSeed(seed);
+    }
     this.dealNewBoard(false);
     if (emit) this.events |= EVT_MODE_CHANGE;
   }
 
-  dealNewBoard(emit = true, keepScore = false) {
+  dealNewBoard(emit = true, keepScore = false, seed = null) {
+    if (seed !== null && seed !== undefined) {
+      this.setSeed(seed);
+    }
     const cfg = MODE_CONFIGS[this.mode];
     const layout = cfg.layout;
     const n = layout.length;
@@ -580,17 +598,18 @@ export class PrismPeaksEngine {
   }
 
   _spawnBurst(cx, cy, count, colorIdx) {
+    // Visual particles use independent Math.random() so gameplay PRNG remains strictly deterministic
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
       if (!this.pActive[i]) {
-        const ang = (Math.PI * 2 * spawned) / count + this._nextRand() * 0.4;
-        const spd = 65 + this._nextRand() * 145;
+        const ang = (Math.PI * 2 * spawned) / count + Math.random() * 0.4;
+        const spd = 65 + Math.random() * 145;
         this.pActive[i] = 1;
         this.pX[i] = cx;
         this.pY[i] = cy;
         this.pVx[i] = Math.cos(ang) * spd;
         this.pVy[i] = Math.sin(ang) * spd - 30;
-        this.pMaxLife[i] = 0.34 + this._nextRand() * 0.24;
+        this.pMaxLife[i] = 0.34 + Math.random() * 0.24;
         this.pLife[i] = this.pMaxLife[i];
         this.pColorIdx[i] = colorIdx % 3;
         spawned++;
