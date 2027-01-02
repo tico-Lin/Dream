@@ -3,7 +3,8 @@
  * Zero external dependencies, portrait-optimized 360x640 arena,
  * single-finger relative drag steering (zero finger occlusion) + desktop Arrow/A/D parity,
  * opposite-edge wrap-around ghost preview, 3 dual-coded platform types (Solid / Moving / Fragile) + Spring Pads,
- * world-space best-score dashed horizon line, C-major pentatonic ascent chimes, comfortMode low-glare palette,
+ * deterministic dailySeed platform course, world-space best-score dashed horizon line,
+ * C-major pentatonic ascent chimes, comfortMode low-glare palette,
  * and strict Test 58 real-time auto-pause (visibilitychange + window.blur, never auto-resume on focus, 180ms guard).
  */
 
@@ -31,10 +32,15 @@ import {
 } from "./engine.js";
 
 const RESUME_GUARD_MS = 180;
+const BOUNCE_AUDIO_THROTTLE_MS = 45;
 const PENTATONIC = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_SPRING = [64, 69, 72, 76];
 const CHORD_RECORD = [60, 64, 67, 72];
 const CHORD_OVER = [57, 60, 64];
+
+const FRAGILE_DASH = Object.freeze([7, 4]);
+const BEST_DASH = Object.freeze([6, 6]);
+const SOLID_DASH = Object.freeze([]);
 
 const VIVID_THEME = {
   bgTop: "#050a16",
@@ -70,6 +76,12 @@ const COMFORT_THEME = {
   particles: ["#62aec7", "#c27d9e", "#d6be6b"],
 };
 
+function computeDailyRunSeed(dailySeed) {
+  const base = Math.trunc(dailySeed) >>> 0;
+  const mixed = Math.imul((base ^ 0x9e3779b1) >>> 0, 0x27d4eb2d) >>> 0;
+  return mixed || 1;
+}
+
 function drawPlatform(ctx, x, y, w, h, type, hasSpring, theme) {
   ctx.save();
   if (type === PLAT_SOLID) {
@@ -104,11 +116,11 @@ function drawPlatform(ctx, x, y, w, h, type, hasSpring, theme) {
     // Fragile platform: dashed amber bar + crack notch
     ctx.strokeStyle = theme.fragileFill;
     ctx.lineWidth = 2;
-    ctx.setLineDash([7, 4]);
+    ctx.setLineDash(FRAGILE_DASH);
     ctx.beginPath();
     ctx.roundRect(x + 1, y + 1, w - 2, h - 2, 4);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.setLineDash(SOLID_DASH);
     // Center crack X glyph
     const cx = x + w * 0.5;
     const cy = y + h * 0.5;
@@ -163,13 +175,20 @@ function drawJumper(ctx, x, y, squash, facing, theme, alpha = 1) {
   ctx.restore();
 }
 
-export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountNeonClimb(
+  container,
+  { audio, getSettings, onExit, onScoreSaved, dailySeed = null }
+) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+  const activeDailySeed = hasDailySeed ? computeDailyRunSeed(dailySeed) : null;
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "星梯躍升 NEON CLIMB 遊戲舞台");
   container.appendChild(canvas);
 
@@ -197,6 +216,7 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   overlay.className = "bd-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "nc-modal-title");
   overlay.style.display = "none";
   container.appendChild(overlay);
 
@@ -205,10 +225,11 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new NeonClimbEngine();
+  const engine = new NeonClimbEngine(activeDailySeed);
 
   const savedRec = loadState()?.records?.["neon-climb"] || null;
   let bestScore = savedRec?.bestScore || 0;
+  let cachedBestLabel = bestScore > 0 ? `BEST ${bestScore}` : "";
   engine.setBestScoreRef(bestScore);
   bestEl.textContent = String(bestScore);
 
@@ -218,7 +239,6 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
-  let canvasRect = null;
 
   let bgGrad = null;
   let bgGradH = 0;
@@ -228,6 +248,8 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   let lastHudBest = -1;
   let resultSaved = false;
   let pausedAtMs = 0;
+  let resumeGuardUntilMs = 0;
+  let lastBounceAudioMs = 0;
   let lastFrameMs = 0;
   let rafId = 0;
   let destroyed = false;
@@ -237,6 +259,11 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   let heldRight = false;
   let activePointerId = null;
   let lastPointerClientX = 0;
+
+  function audioNow() {
+    const t = audio?.currentTime;
+    return typeof t === "number" && Number.isFinite(t) ? t : 0;
+  }
 
   function clearInputs() {
     heldLeft = false;
@@ -254,7 +281,6 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
-    canvasRect = canvas.getBoundingClientRect();
     bgGrad = null;
   }
 
@@ -271,25 +297,29 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   }
 
   function saveFinalScore() {
-    if (resultSaved || engine.score <= 0) return;
+    if (resultSaved || engine.score <= 0) return null;
     resultSaved = true;
-    const prevBest = bestScore;
-    if (engine.score > bestScore) bestScore = engine.score;
+    if (engine.score > bestScore) {
+      bestScore = engine.score;
+      cachedBestLabel = `BEST ${bestScore}`;
+    }
     const updated = recordGameResult("neon-climb", {
-        score: engine.score,
-        combo: engine.bestCombo,
-        rank: engine.getRank(),
-      });
+      score: engine.score,
+      combo: engine.bestCombo,
+      rank: engine.getRank(),
+    });
     if (typeof onScoreSaved === "function") {
       onScoreSaved(updated);
     }
+    return updated;
   }
 
   function showPauseModal() {
+    const dailyTag = hasDailySeed ? " · 每日同盤" : "";
     overlay.innerHTML = `
       <div class="bd-modal">
-        <h2 class="bd-modal-title">已暫停</h2>
-        <p class="bd-modal-sub">高度 ${engine.score} · 最高 ${Math.max(bestScore, engine.score)}</p>
+        <h2 class="bd-modal-title" id="nc-modal-title">已暫停</h2>
+        <p class="bd-modal-sub">高度 ${engine.score} · 最高 ${Math.max(bestScore, engine.score)}${dailyTag}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="resume" data-ui-control="1">繼續攀升</button>
           <button type="button" class="bd-btn-secondary" data-action="restart" data-ui-control="1">重新開始</button>
@@ -298,14 +328,20 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector('[data-action="resume"]')?.focus?.({ preventScroll: true });
   }
 
-  function showGameOverModal() {
+  function showGameOverModal(isNewBest = false) {
     const rank = engine.getRank();
+    const dailyTag = hasDailySeed ? " · 每日同盤" : "";
+    const badgeHtml = isNewBest
+      ? '<div class="bd-new-best">NEW BEST ・ 刷新紀錄</div>'
+      : "";
     overlay.innerHTML = `
       <div class="bd-modal">
-        <h2 class="bd-modal-title">墜落結算 · 評價 ${rank}</h2>
-        <p class="bd-modal-sub">高度 ${engine.score} · 最高 ${Math.max(bestScore, engine.score)} · 彈跳 ${engine.bounces} 次</p>
+        <h2 class="bd-modal-title" id="nc-modal-title">墜落結算 · 評價 ${rank}</h2>
+        ${badgeHtml}
+        <p class="bd-modal-sub">高度 ${engine.score} · 最高 ${Math.max(bestScore, engine.score)} · 彈跳 ${engine.bounces} 次${dailyTag}</p>
         <div class="bd-modal-actions">
           <button type="button" class="bd-btn-primary" data-action="restart" data-ui-control="1">再來一局</button>
           <button type="button" class="bd-btn-secondary" data-action="exit" data-ui-control="1">返回大廳</button>
@@ -313,6 +349,7 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     overlay.style.display = "flex";
+    overlay.querySelector('[data-action="restart"]')?.focus?.({ preventScroll: true });
   }
 
   function hideOverlay() {
@@ -329,49 +366,60 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   }
 
   function resumeGame() {
-    if (performance.now() - pausedAtMs < RESUME_GUARD_MS) return;
+    const now = performance.now();
+    if (now - pausedAtMs < RESUME_GUARD_MS) return;
     if (engine.setPaused(false)) {
+      resumeGuardUntilMs = now + RESUME_GUARD_MS;
       hideOverlay();
       lastFrameMs = 0;
     }
   }
 
   function restartGame() {
+    saveFinalScore();
     resultSaved = false;
     clearInputs();
     hideOverlay();
     engine.setBestScoreRef(bestScore);
-    engine.reset((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0));
+    const nextSeed = hasDailySeed
+      ? activeDailySeed
+      : ((Date.now() & 0xfffffff) ^ ((Math.random() * 0xffff) | 0)) || 1;
+    engine.reset(nextSeed);
     feel.reset();
     lastFrameMs = 0;
     syncHud();
   }
 
-  function handleEvents() {
+  function handleEvents(comfort, nowMs) {
     const evt = engine.consumeEvents();
     if (!evt) return;
-    const comfort = Boolean(getSettings?.().comfortMode);
+    const gainScale = comfort ? 0.76 : 1;
+    const t = audioNow();
 
     if (evt & EVT_SPRING) {
-      audio?.playChord?.(0, CHORD_SPRING, 0.28, 0.22, false);
+      audio?.playChord?.(t, CHORD_SPRING, 0.28, 0.22 * gainScale, false);
       feel.addShake(0.32, comfort);
     } else if (evt & EVT_BOUNCE) {
-      const idx = engine.bounces % PENTATONIC.length;
-      audio?.playLead?.(0, PENTATONIC[idx], 0.08, 0.15, false);
+      if (nowMs - lastBounceAudioMs >= BOUNCE_AUDIO_THROTTLE_MS) {
+        lastBounceAudioMs = nowMs;
+        const idx = Math.min(PENTATONIC.length - 1, Math.max(0, engine.combo % PENTATONIC.length));
+        audio?.playLead?.(t, PENTATONIC[idx], 0.08, 0.15 * gainScale, false);
+      }
       feel.addShake(0.1, comfort);
     }
     if (evt & EVT_SHATTER) {
-      audio?.playUiClick?.(0.68);
+      audio?.playUiClick?.(460);
+      feel.addShake(0.16, comfort);
     }
     if (evt & EVT_NEW_RECORD) {
-      audio?.playChord?.(0, CHORD_RECORD, 0.36, 0.2, false);
+      audio?.playChord?.(t, CHORD_RECORD, 0.36, 0.2 * gainScale, false);
     }
     if (evt & EVT_GAME_OVER) {
-      audio?.playChord?.(0, CHORD_OVER, 0.45, 0.22, true);
+      audio?.playChord?.(t, CHORD_OVER, 0.45, 0.22 * gainScale, true);
       feel.addShake(0.45, comfort);
       clearInputs();
-      saveFinalScore();
-      showGameOverModal();
+      const saved = saveFinalScore();
+      showGameOverModal(Boolean(saved?.isNewBest));
     }
   }
 
@@ -380,8 +428,9 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     const btn = e.target?.closest?.("[data-action]");
     if (!btn) return;
     if (e.detail > 0 && typeof btn.blur === "function") btn.blur();
+    audio?.unlock?.();
     const act = btn.getAttribute("data-action");
-    audio?.playUiClick?.(1.0);
+    audio?.playUiClick?.(680);
     if (act === "pause") {
       if (engine.state === STATE_PLAYING) pauseGame();
       else if (engine.state === STATE_PAUSED) resumeGame();
@@ -390,14 +439,18 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     } else if (act === "restart") {
       restartGame();
     } else if (act === "exit") {
+      saveFinalScore();
       if (typeof onExit === "function") onExit();
     }
   }
 
   function onPointerDown(e) {
     if (destroyed || engine.state !== STATE_PLAYING) return;
+    if (e.isPrimary === false || activePointerId !== null) return;
     if (e.button !== undefined && e.button !== 0) return;
-    canvasRect = canvas.getBoundingClientRect();
+    if (e.target?.closest?.('[data-ui-control="1"]')) return;
+    if (performance.now() < resumeGuardUntilMs) return;
+    audio?.unlock?.();
     activePointerId = e.pointerId;
     lastPointerClientX = e.clientX;
     if (typeof canvas.setPointerCapture === "function") {
@@ -424,25 +477,51 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+
     const k = e.key;
     if (k === "Escape" || k === "p" || k === "P") {
+      if (e.repeat) return;
       e.preventDefault();
+      audio?.unlock?.();
       if (engine.state === STATE_PLAYING) pauseGame();
       else if (engine.state === STATE_PAUSED) resumeGame();
       return;
     }
     if (k === "r" || k === "R") {
+      if (e.repeat) return;
+      if (engine.state === STATE_PAUSED) return;
+      e.preventDefault();
+      audio?.unlock?.();
       restartGame();
       return;
     }
     if (engine.state === STATE_OVER && (k === " " || k === "Enter")) {
+      if (e.repeat) return;
+      if (target?.closest?.('button, [data-ui-control="1"]')) return;
       e.preventDefault();
+      audio?.unlock?.();
       restartGame();
       return;
     }
+    if (engine.state !== STATE_PLAYING) return;
     if (k === "ArrowLeft" || k === "a" || k === "A") {
+      if (k === "ArrowLeft") e.preventDefault();
+      audio?.unlock?.();
       heldLeft = true;
     } else if (k === "ArrowRight" || k === "d" || k === "D") {
+      if (k === "ArrowRight") e.preventDefault();
+      audio?.unlock?.();
       heldRight = true;
     }
   }
@@ -470,8 +549,7 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     }
   }
 
-  function render() {
-    const comfort = Boolean(getSettings?.().comfortMode);
+  function render(comfort) {
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -501,25 +579,26 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     }
     ctx.stroke();
 
-    // World-space best-score horizon line (zero-text motivation)
+    // World-space best-score horizon line aligned to score formula (alt*0.5 + springsHit*50)
     if (bestScore > 0) {
-      const bestWorldY = 520 - bestScore * 2;
+      const targetAlt = Math.max(0, bestScore - engine.springsHit * 50) * 2;
+      const bestWorldY = 520 - targetAlt;
       const bestScreenY = bestWorldY - engine.camY;
       if (bestScreenY > 150 && bestScreenY < WORLD_H - 20) {
         ctx.save();
         ctx.strokeStyle = theme.bestLine;
         ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 6]);
+        ctx.setLineDash(BEST_DASH);
         ctx.beginPath();
         ctx.moveTo(12, bestScreenY);
         ctx.lineTo(WORLD_W - 12, bestScreenY);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(SOLID_DASH);
         ctx.fillStyle = theme.bestLine;
         ctx.font = "700 10px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "right";
         ctx.textBaseline = "bottom";
-        ctx.fillText(`BEST ${bestScore}`, WORLD_W - 14, bestScreenY - 3);
+        ctx.fillText(cachedBestLabel, WORLD_W - 14, bestScreenY - 3);
         ctx.restore();
       }
     }
@@ -572,14 +651,14 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
     lastFrameMs = nowMs;
 
     const comfort = Boolean(getSettings?.().comfortMode);
-    feel.step(dt, comfort);
     if (engine.state === STATE_PLAYING) {
+      feel.step(dt, comfort);
       const steer = (heldRight ? 1 : 0) - (heldLeft ? 1 : 0);
       engine.step(dt, steer);
-      handleEvents();
+      handleEvents(comfort, nowMs);
       syncHud();
     }
-    render();
+    render(comfort);
 
     rafId = window.requestAnimationFrame(frame);
   }
@@ -601,8 +680,14 @@ export function mountNeonClimb(container, { audio, getSettings, onExit, onScoreS
   rafId = window.requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
     if (rafId) window.cancelAnimationFrame(rafId);
+    rafId = 0;
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    feel.reset?.();
     hud.removeEventListener("click", onUiClick);
     overlay.removeEventListener("click", onUiClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
