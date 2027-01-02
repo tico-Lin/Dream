@@ -2,7 +2,7 @@
  * Dream 2.0 — NEON CONNECT Headless Engine (7x6 Connect Four vs 3-Tier Zero-GC AI)
  * Zero DOM dependencies, deterministic 120Hz fixed-timestep gravity drop + micro-bounce,
  * in-place make/unmake Alpha-Beta AI (Relaxed / Standard / Challenge) with center-first
- * move ordering (< 4ms budget), zero-GC TypedArrays, and auto-alternating rematch starter.
+ * move ordering (< 4ms budget), zero-GC TypedArrays, particle-isolated PRNG, and auto-alternating rematch starter.
  */
 
 export const WORLD_W = 360;
@@ -44,6 +44,7 @@ export const FIXED_DT = 1 / 120;
 export const MAX_FRAME_DT = 0.05;
 const GRAVITY = 4200;
 const AI_THINK_SEC = 0.22;
+const DEFAULT_SEED = 0x20261230;
 
 // Event bitflags (zero-GC)
 export const EVT_DROP_START = 1 << 0;
@@ -60,9 +61,21 @@ export const MAX_PARTICLES = 36;
 // Center-first column ordering maximizes Alpha-Beta cutoffs
 const COL_ORDER = new Uint8Array([3, 2, 4, 1, 5, 0, 6]);
 const COL_WEIGHTS = new Int8Array([1, 2, 4, 6, 4, 2, 1]);
+const WIN_DIRS = Object.freeze([
+  Object.freeze([0, 1]),
+  Object.freeze([1, 0]),
+  Object.freeze([1, 1]),
+  Object.freeze([1, -1]),
+]);
+
+function normalizeSeed(seed) {
+  if (typeof seed !== "number" || !Number.isFinite(seed)) return DEFAULT_SEED;
+  const s = seed >>> 0;
+  return s === 0 ? 0x9e3779b9 : s;
+}
 
 export class NeonConnectEngine {
-  constructor(mode = MODE_STANDARD, seed = 0x20261230) {
+  constructor(mode = MODE_STANDARD, seed = DEFAULT_SEED) {
     this.board = new Int8Array(ROWS * COLS);
     this.colHeight = new Uint8Array(COLS);
     this.winCells = new Int8Array(8); // [r0,c0, r1,c1, r2,c2, r3,c3]
@@ -108,12 +121,25 @@ export class NeonConnectEngine {
     this.pMaxLife = new Float32Array(MAX_PARTICLES);
     this.pHue = new Uint8Array(MAX_PARTICLES); // 0=cyan, 1=magenta, 2=gold
 
-    this._rng = (seed >>> 0) || 0x20261230;
+    this._rng = normalizeSeed(seed);
     this._accum = 0;
     this._evtFlags = 0;
 
     this.setMode(mode, true);
     this.newMatch(PLAYER, true);
+  }
+
+  setSeed(seed) {
+    this._rng = normalizeSeed(seed);
+  }
+
+  resetSession() {
+    this.score = 0;
+    this.wins = 0;
+    this.losses = 0;
+    this.draws = 0;
+    this.winStreak = 0;
+    this.bestStreak = 0;
   }
 
   _nextRand() {
@@ -131,10 +157,13 @@ export class NeonConnectEngine {
     return f;
   }
 
-  setMode(mode, silent = false) {
+  setMode(mode, silent = false, seed = null) {
     const m = mode === MODE_RELAXED || mode === MODE_CHALLENGE ? mode : MODE_STANDARD;
     if (this.mode === m && !silent) return false;
     this.mode = m;
+    if (seed !== null && seed !== undefined) {
+      this.setSeed(seed);
+    }
     if (!silent) {
       this._evtFlags |= EVT_MODE_CHANGE;
       this.newMatch(PLAYER, true);
@@ -142,7 +171,10 @@ export class NeonConnectEngine {
     return true;
   }
 
-  newMatch(starter = null, silent = false) {
+  newMatch(starter = null, silent = false, seed = null) {
+    if (seed !== null && seed !== undefined) {
+      this.setSeed(seed);
+    }
     if (starter === PLAYER || starter === AI) {
       this.starter = starter;
     } else if (this.state === STATE_GAME_OVER) {
@@ -236,15 +268,9 @@ export class NeonConnectEngine {
   }
 
   _checkWinAt(row, col, piece, recordCells = false) {
-    const dirs = [
-      [0, 1],
-      [1, 0],
-      [1, 1],
-      [1, -1],
-    ];
     for (let d = 0; d < 4; d++) {
-      const dr = dirs[d][0];
-      const dc = dirs[d][1];
+      const dr = WIN_DIRS[d][0];
+      const dc = WIN_DIRS[d][1];
       let count = 1;
 
       // Forward
@@ -521,14 +547,15 @@ export class NeonConnectEngine {
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
       if (this.pActive[i]) continue;
-      const a = this._nextRand() * Math.PI * 2;
-      const spd = (0.35 + this._nextRand() * 0.65) * speedScale;
+      // Keep visual particles on independent Math.random() so they never perturb AI PRNG
+      const a = Math.random() * Math.PI * 2;
+      const spd = (0.35 + Math.random() * 0.65) * speedScale;
       this.pActive[i] = 1;
       this.pX[i] = x;
       this.pY[i] = y;
       this.pVX[i] = Math.cos(a) * spd;
       this.pVY[i] = Math.sin(a) * spd;
-      this.pMaxLife[i] = 0.25 + this._nextRand() * 0.25;
+      this.pMaxLife[i] = 0.25 + Math.random() * 0.25;
       this.pLife[i] = this.pMaxLife[i];
       this.pHue[i] = hue;
       spawned++;
