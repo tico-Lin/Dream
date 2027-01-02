@@ -2,8 +2,8 @@
  * Dream 2.0 — PRISM PEAKS Cartridge (Zero-Pressure Compact Twin-Peak ±1 Solitaire)
  * Zero external dependencies, portrait-optimized 360x640 logical arena (y >= 196 > 166 safe zone),
  * 50x66px WCAG 2.2 AAA card hitboxes (>= 44px), dual-coded ranks + geometric emblems,
- * automatic ±1 playable glow (including A <-> K wrap), pentatonic streak escalation,
- * comfortMode low-glare palette, desktop Arrow/Space/S/1-3/R parity,
+ * per-mode deterministic dailySeed support, automatic ±1 playable glow (including A <-> K wrap),
+ * pentatonic streak escalation, comfortMode low-glare palette & soft audio, desktop Arrow/Space/S/1-3/R parity,
  * and strict Test 59 zero-pressure turn-based compliance (NEVER pops pause modals on focus loss).
  */
 
@@ -43,6 +43,17 @@ const STREAK_NOTES = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
 const CHORD_PEAK = [64, 67, 72, 76];
 const CHORD_WIN = [60, 64, 67, 72, 76];
 const CHORD_LOSE = [57, 60, 64];
+const MODE_TRACK_IDS = Object.freeze(["relaxed", "standard", "challenge"]);
+
+// Reusable options object for zero-GC card rendering
+const _cardOpts = {
+  playable: false,
+  blocked: false,
+  selected: false,
+  isBase: false,
+  pulse: 0,
+  comfort: false,
+};
 
 const VIVID_THEME = {
   bgTop: "#060b18",
@@ -222,19 +233,36 @@ function drawCardBack(ctx, x, y, w, h, theme) {
   ctx.restore();
 }
 
-export function mountPrismPeaks(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismPeaks(container, { audio, getSettings, onExit, onScoreSaved, dailySeed } = {}) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
+  const baseDailySeed = hasDailySeed ? Math.trunc(dailySeed) : null;
+
+  function dailySeedForMode(mode) {
+    if (!hasDailySeed) return null;
+    let h = (baseDailySeed ^ Math.imul(mode + 1, 0x9e3779b1)) >>> 0;
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x7feb352d) >>> 0;
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x846ca68b) >>> 0;
+    h ^= h >>> 16;
+    return h || 0x9e3779b9;
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
-  canvas.setAttribute("aria-label", "光稜接龍遊戲畫布");
+  if (typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "光稜接龍遊戲畫布");
+  }
   container.appendChild(canvas);
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new PrismPeaksEngine(MODE_STANDARD);
+  const engine = new PrismPeaksEngine(MODE_STANDARD, dailySeedForMode(MODE_STANDARD));
 
   // Top HUD overlay (strictly above y = 166 safe zone)
   const hud = document.createElement("div");
@@ -256,6 +284,8 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
 
   const savedRec = loadState()?.records?.["prism-peaks"] || null;
   let bestScore = savedRec?.bestScore || 0;
+  let lastSavedScore = 0;
+  let isNewBest = false;
 
   let viewW = WORLD_W;
   let viewH = WORLD_H;
@@ -278,6 +308,11 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
   let destroyed = false;
 
   const _pt = { x: 0, y: 0 };
+
+  function audioNow() {
+    const t = audio?.now?.();
+    return typeof t === "number" && Number.isFinite(t) ? t : 0;
+  }
 
   function resize() {
     const rect = container.getBoundingClientRect();
@@ -327,59 +362,92 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
   }
 
   function persistProgress() {
-    if (engine.score <= 0) return;
-    if (engine.score > bestScore) bestScore = engine.score;
+    if (engine.score <= 0 || engine.score === lastSavedScore) return;
+    if (engine.score > bestScore) {
+      bestScore = engine.score;
+      isNewBest = true;
+    }
+    lastSavedScore = engine.score;
     const res = recordGameResult("prism-peaks", {
-        score: engine.score,
-        combo: engine.bestStreak,
-        rank: engine.score >= 6000 ? "S" : engine.score >= 3500 ? "A" : engine.score >= 1800 ? "B" : "C",
-        clears: engine.clears,
-      });
+      score: engine.score,
+      combo: engine.bestStreak,
+      rank: engine.score >= 6000 ? "S" : engine.score >= 3500 ? "A" : engine.score >= 1800 ? "B" : "C",
+      clears: engine.clears,
+      trackId: MODE_TRACK_IDS[engine.mode] || "standard",
+    });
+    if (res?.record?.bestScore > bestScore) {
+      bestScore = res.record.bestScore;
+    }
     if (typeof onScoreSaved === "function") {
       onScoreSaved(res);
     }
+  }
+
+  function switchMode(mode) {
+    persistProgress();
+    lastSavedScore = 0;
+    isNewBest = false;
+    engine.setMode(mode, true, dailySeedForMode(mode));
+    handleEvents();
+    syncHud();
+  }
+
+  function startNewDeal(keepScore) {
+    if (!keepScore) {
+      persistProgress();
+      lastSavedScore = 0;
+      isNewBest = false;
+      engine.dealNewBoard(true, false, dailySeedForMode(engine.mode));
+    } else {
+      engine.dealNewBoard(true, true);
+    }
+    handleEvents();
+    syncHud();
   }
 
   function handleEvents() {
     const evt = engine.consumeEvents();
     if (!evt) return;
     const comfort = Boolean(getSettings?.().comfortMode);
+    const gainScale = comfort ? 0.76 : 1;
+    const now = audioNow();
 
     if (evt & EVT_MODE_CHANGE) {
-      audio?.playUiClick?.(1.1);
+      audio?.playUiClick?.(748);
     }
     if (evt & EVT_NEW_GAME) {
-      audio?.playUiClick?.(0.92);
+      audio?.playUiClick?.(626);
     }
     if (evt & EVT_INVALID) {
-      audio?.playUiClick?.(0.55);
+      audio?.playUiClick?.(374);
     }
     if (evt & EVT_STOCK_DRAW) {
-      audio?.playLead?.(0, 55, 0.08, 0.14, false);
+      audio?.playLead?.(now, 55, 0.08, 0.14 * gainScale, false);
     }
     if (evt & EVT_CARD_CLEAR) {
       const idx = Math.min(STREAK_NOTES.length - 1, Math.max(0, engine.streak - 1));
-      audio?.playLead?.(0, STREAK_NOTES[idx], 0.11, 0.18, false);
+      audio?.playLead?.(now, STREAK_NOTES[idx], 0.11, 0.18 * gainScale, false);
       feel.addShake(Math.min(0.28, 0.1 + engine.streak * 0.02), comfort);
     }
     if (evt & EVT_PEAK_CLEAR) {
-      audio?.playChord?.(0, CHORD_PEAK, 0.32, 0.2, false);
+      audio?.playChord?.(now, CHORD_PEAK, 0.32, 0.2 * gainScale, false);
       feel.addShake(0.3, comfort);
     }
     if (evt & EVT_WIN) {
-      audio?.playChord?.(0, CHORD_WIN, 0.55, 0.25, true);
+      audio?.playChord?.(now, CHORD_WIN, 0.55, 0.25 * gainScale, true);
       feel.addShake(0.42, comfort);
       persistProgress();
     } else if (evt & EVT_LOSE) {
-      audio?.playChord?.(0, CHORD_LOSE, 0.42, 0.19, true);
+      audio?.playChord?.(now, CHORD_LOSE, 0.42, 0.19 * gainScale, true);
       persistProgress();
     }
   }
 
   function onPointerDown(e) {
     if (destroyed) return;
+    if (e.isPrimary === false) return;
     if (e.button !== undefined && e.button !== 0) return;
-    canvasRect = canvas.getBoundingClientRect();
+    audio?.unlock?.();
     clientToWorld(e.clientX, e.clientY, _pt);
     const wx = _pt.x;
     const wy = _pt.y;
@@ -387,28 +455,21 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     // Bottom WCAG 2.2 AAA mode buttons
     for (let i = 0; i < MODE_BTNS.length; i++) {
       if (hitRect(wx, wy, MODE_BTNS[i])) {
-        engine.setMode(MODE_BTNS[i].mode);
-        handleEvents();
-        syncHud();
+        switchMode(MODE_BTNS[i].mode);
         return;
       }
     }
 
     // Bottom reset / new deal button
     if (hitRect(wx, wy, RESET_BTN)) {
-      engine.dealNewBoard(true, false);
-      handleEvents();
-      syncHud();
+      startNewDeal(false);
       return;
     }
 
     // Win/Lose tap-to-continue
     if (engine.state !== STATE_PLAYING) {
       if (wy >= 180 && wy <= 550) {
-        const keepScore = engine.state === STATE_WIN;
-        engine.dealNewBoard(true, keepScore);
-        handleEvents();
-        syncHud();
+        startNewDeal(engine.state === STATE_WIN);
       }
       return;
     }
@@ -433,60 +494,68 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
     const t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+    if (
+      t &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.tagName === "BUTTON" ||
+        t.isContentEditable ||
+        (typeof t.closest === "function" && t.closest("[data-ui-control]")))
+    ) {
       if (k !== "Escape") return;
     }
     if (k === "Escape") {
       if (typeof onExit === "function") onExit();
       return;
     }
-    if (k === "1") {
-      engine.setMode(MODE_RELAXED);
-      handleEvents();
-      syncHud();
-      return;
-    }
-    if (k === "2") {
-      engine.setMode(MODE_STANDARD);
-      handleEvents();
-      syncHud();
-      return;
-    }
-    if (k === "3") {
-      engine.setMode(MODE_CHALLENGE);
-      handleEvents();
-      syncHud();
-      return;
-    }
-    if (k === "r" || k === "R") {
-      engine.dealNewBoard(true, false);
-      handleEvents();
-      syncHud();
-      return;
-    }
-    if (engine.state !== STATE_PLAYING) {
-      if (k === " " || k === "Enter") {
-        e.preventDefault();
-        engine.dealNewBoard(true, engine.state === STATE_WIN);
-        handleEvents();
-        syncHud();
-      }
-      return;
-    }
     if (k === "ArrowLeft" || k === "a" || k === "A") {
+      if (engine.state !== STATE_PLAYING) return;
       e.preventDefault();
       engine.cycleSelection(-1);
       return;
     }
     if (k === "ArrowRight" || k === "d" || k === "D") {
+      if (engine.state !== STATE_PLAYING) return;
       e.preventDefault();
       engine.cycleSelection(1);
       return;
     }
+    if (e.repeat) return;
+    if (k === "1") {
+      audio?.unlock?.();
+      switchMode(MODE_RELAXED);
+      return;
+    }
+    if (k === "2") {
+      audio?.unlock?.();
+      switchMode(MODE_STANDARD);
+      return;
+    }
+    if (k === "3") {
+      audio?.unlock?.();
+      switchMode(MODE_CHALLENGE);
+      return;
+    }
+    if (k === "r" || k === "R") {
+      audio?.unlock?.();
+      startNewDeal(false);
+      return;
+    }
+    if (engine.state !== STATE_PLAYING) {
+      if (k === " " || k === "Enter") {
+        e.preventDefault();
+        audio?.unlock?.();
+        startNewDeal(engine.state === STATE_WIN);
+      }
+      return;
+    }
     if (k === "s" || k === "S") {
       e.preventDefault();
+      audio?.unlock?.();
       engine.drawFromStock();
       handleEvents();
       syncHud();
@@ -494,6 +563,7 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     }
     if (k === " " || k === "Enter") {
       e.preventDefault();
+      audio?.unlock?.();
       if (engine.selectedIdx >= 0 && engine.isCardPlayable(engine.selectedIdx)) {
         engine.playCard(engine.selectedIdx);
       } else {
@@ -529,17 +599,21 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const anyPlayable = engine.hasAnyPlayableCard();
+    const dailyPrefix = hasDailySeed ? "每日同盤 · " : "";
     const statusText =
       engine.state === STATE_WIN
         ? `全盤清空！剩餘牌庫 +${engine.lastBonus} 分`
         : engine.state === STATE_LOSE
           ? `無牌可接 · 最高連擊 ×${engine.bestStreak}`
           : anyPlayable
-            ? `點選亮框 ±1 牌消牌（A ↔ K 循環）`
-            : `無可接牌，點左下牌庫抽牌`;
+            ? `${dailyPrefix}點選亮框 ±1 牌消牌（A ↔ K 循環）`
+            : `${dailyPrefix}無可接牌，點左下牌庫抽牌`;
     ctx.fillText(statusText, WORLD_W * 0.5, 180);
 
     // Tableau Twin-Peak cards (drawn top-to-bottom so lower rows overlap upper rows cleanly)
+    _cardOpts.isBase = false;
+    _cardOpts.pulse = engine.pulseClock;
+    _cardOpts.comfort = comfort;
     for (let i = 0; i < engine.cardCount; i++) {
       if (!engine.cardAlive[i]) continue;
       const x = engine.cardX[i];
@@ -549,29 +623,18 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
       } else {
         const blocked = engine.isCardBlocked(i);
         const playable = !blocked && engine.isCardPlayable(i);
+        _cardOpts.playable = playable;
+        _cardOpts.blocked = blocked;
+        _cardOpts.selected = i === engine.selectedIdx;
         const flipScaleX = 0.2 + 0.8 * engine.cardFlipT[i];
         if (flipScaleX < 0.999) {
           ctx.save();
           ctx.translate(x + CARD_W * 0.5, y + CARD_H * 0.5);
           ctx.scale(flipScaleX, 1);
-          drawCardFace(ctx, -CARD_W * 0.5, -CARD_H * 0.5, CARD_W, CARD_H, engine.cardRank[i], engine.cardTier[i], theme, {
-            playable,
-            blocked,
-            selected: i === engine.selectedIdx,
-            isBase: false,
-            pulse: engine.pulseClock,
-            comfort,
-          });
+          drawCardFace(ctx, -CARD_W * 0.5, -CARD_H * 0.5, CARD_W, CARD_H, engine.cardRank[i], engine.cardTier[i], theme, _cardOpts);
           ctx.restore();
         } else {
-          drawCardFace(ctx, x, y, CARD_W, CARD_H, engine.cardRank[i], engine.cardTier[i], theme, {
-            playable,
-            blocked,
-            selected: i === engine.selectedIdx,
-            isBase: false,
-            pulse: engine.pulseClock,
-            comfort,
-          });
+          drawCardFace(ctx, x, y, CARD_W, CARD_H, engine.cardRank[i], engine.cardTier[i], theme, _cardOpts);
         }
       }
     }
@@ -610,6 +673,12 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
 
     // Active Base Card (bottom-right, y=452..538, 72x86px)
     const pulseScale = 1 + engine.basePulse * 0.08;
+    _cardOpts.playable = false;
+    _cardOpts.blocked = false;
+    _cardOpts.selected = false;
+    _cardOpts.isBase = true;
+    _cardOpts.pulse = engine.pulseClock;
+    _cardOpts.comfort = comfort;
     ctx.save();
     ctx.translate(BASE_RECT.x + BASE_RECT.w * 0.5, BASE_RECT.y + BASE_RECT.h * 0.5);
     ctx.scale(pulseScale, pulseScale);
@@ -622,7 +691,7 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
       engine.baseRank,
       engine.baseTier,
       theme,
-      { playable: false, blocked: false, selected: false, isBase: true, pulse: engine.pulseClock, comfort }
+      _cardOpts
     );
     ctx.restore();
 
@@ -639,20 +708,19 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     ctx.fillText(`${RANK_LABELS[prevR]} / ${RANK_LABELS[nextR]}`, BASE_RECT.x + BASE_RECT.w + 10, BASE_RECT.y + 52);
 
     // Flying cards (parabolic arc)
+    _cardOpts.playable = true;
+    _cardOpts.blocked = false;
+    _cardOpts.selected = false;
+    _cardOpts.isBase = false;
+    _cardOpts.pulse = 0;
+    _cardOpts.comfort = comfort;
     for (let i = 0; i < MAX_FLY; i++) {
       if (!engine.flyActive[i]) continue;
       const t = engine.flyT[i];
       const ease = 1 - (1 - t) * (1 - t);
       const fx = engine.flyStartX[i] + (engine.flyEndX[i] - engine.flyStartX[i]) * ease;
       const fy = engine.flyStartY[i] + (engine.flyEndY[i] - engine.flyStartY[i]) * ease - Math.sin(t * Math.PI) * 34;
-      drawCardFace(ctx, fx - CARD_W * 0.5, fy - CARD_H * 0.5, CARD_W, CARD_H, engine.flyRank[i], engine.flyTier[i], theme, {
-        playable: true,
-        blocked: false,
-        selected: false,
-        isBase: false,
-        pulse: 0,
-        comfort,
-      });
+      drawCardFace(ctx, fx - CARD_W * 0.5, fy - CARD_H * 0.5, CARD_W, CARD_H, engine.flyRank[i], engine.flyTier[i], theme, _cardOpts);
     }
 
     // Particles
@@ -671,7 +739,7 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
     if (engine.state !== STATE_PLAYING) {
       ctx.save();
       ctx.fillStyle = "rgba(6, 11, 24, 0.86)";
-      drawRoundRect(ctx, 34, 276, 292, 128, 16);
+      drawRoundRect(ctx, 34, 272, 292, 138, 16);
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = engine.state === STATE_WIN ? theme.baseBorder : theme.cardPlayableBorder;
@@ -681,19 +749,31 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
       ctx.font = "800 22px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(engine.state === STATE_WIN ? "全峰清空！" : "本局結束", WORLD_W * 0.5, 312);
+      ctx.fillText(engine.state === STATE_WIN ? "全峰清空！" : "本局結束", WORLD_W * 0.5, 304);
+
+      if (isNewBest || hasDailySeed) {
+        ctx.fillStyle = isNewBest ? theme.baseBorder : theme.cardPlayableBorder;
+        ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+        const badgeText =
+          isNewBest && hasDailySeed
+            ? "NEW BEST · 刷新紀錄 · 每日同盤"
+            : isNewBest
+              ? "NEW BEST · 刷新紀錄"
+              : "每日同盤挑戰";
+        ctx.fillText(badgeText, WORLD_W * 0.5, 328);
+      }
 
       ctx.fillStyle = theme.textSub;
       ctx.font = "600 13px system-ui, -apple-system, sans-serif";
       ctx.fillText(
         `分數 ${engine.score} · 最高 ${Math.max(bestScore, engine.score)} · 連擊 ×${engine.bestStreak}`,
         WORLD_W * 0.5,
-        344
+        isNewBest || hasDailySeed ? 352 : 344
       );
 
       ctx.fillStyle = theme.cardPlayableBorder;
       ctx.font = "700 14px system-ui, -apple-system, sans-serif";
-      ctx.fillText(engine.state === STATE_WIN ? "點擊畫面進入下一局 ▸" : "點擊畫面再來一局 ↺", WORLD_W * 0.5, 378);
+      ctx.fillText(engine.state === STATE_WIN ? "點擊畫面進入下一局 ▸" : "點擊畫面再來一局 ↺", WORLD_W * 0.5, 384);
       ctx.restore();
     }
 
@@ -754,12 +834,21 @@ export function mountPrismPeaks(container, { audio, getSettings, onExit, onScore
   rafId = window.requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
-    if (rafId) window.cancelAnimationFrame(rafId);
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     canvas.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resize);
     persistProgress();
+    feel.reset?.();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
     container.innerHTML = "";
   };
 }
