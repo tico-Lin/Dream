@@ -2,9 +2,10 @@
  * Dream 2.0 — PRISM FLOW Cartridge (5x5 / 6x6 Full-Grid Color-Pair Path Puzzle)
  * Zero external dependencies, portrait-optimized 360x640 arena (safe zone y >= 166),
  * WCAG 2.2 AAA touch targets (65.6px for 5x5, 54.67px for 6x6), colorblind dual-coded
- * endpoint symbols (circle, square, triangle, diamond, star, plus), drag-to-connect with
- * intuitive backtracking & cross-path cutting, ascending C-major pentatonic chimes,
- * comfortMode low-glare static palette, and strict Test 59 zero-pressure compliance.
+ * endpoint symbols (circle, square, triangle, diamond, star, plus), deterministic dailySeed
+ * level order & D4 symmetry, per-mode trackId (5x5/6x6) isolation, drag-to-connect with
+ * intuitive backtracking & cross-path cutting, ascending C-major pentatonic chimes with
+ * comfortMode attenuation, and strict Test 59 zero-pressure compliance.
  */
 
 import { FeelKit } from "../../core/feel-kit.js";
@@ -144,14 +145,19 @@ function drawPairSymbol(ctx, shapeIdx, cx, cy, r, color) {
   ctx.restore();
 }
 
-export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreSaved }) {
+export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreSaved, dailySeed = null }) {
   container.innerHTML = "";
   container.className = "bd-stage";
+
+  const hasDailySeed = typeof dailySeed === "number" && Number.isFinite(dailySeed);
 
   const canvas = document.createElement("canvas");
   canvas.className = "bd-canvas";
   canvas.style.touchAction = "none";
-  canvas.setAttribute("aria-label", "星流連線 PRISM FLOW 遊戲舞台");
+  if (typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "星流連線 PRISM FLOW 遊戲舞台");
+  }
   container.appendChild(canvas);
 
   const hud = document.createElement("div");
@@ -166,7 +172,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     </div>
     <div class="bd-hud-right">
       <div class="bd-stat">
-        <span class="bd-label">最高</span>
+        <span class="bd-label">最佳</span>
         <strong class="bd-val" data-field="best">0</strong>
       </div>
       <button type="button" class="bd-btn-icon" data-action="mode" data-ui-control="1" aria-label="切換 5×5 或 6×6 盤面">5×5</button>
@@ -188,12 +194,26 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
   const ctx = canvas.getContext("2d", { alpha: false });
   const feel = new FeelKit();
-  const engine = new PrismFlowEngine(5, Date.now() & 0xffffffff);
+  const engine = new PrismFlowEngine(
+    5,
+    Date.now() & 0xffffffff,
+    hasDailySeed ? dailySeed : null
+  );
 
-  const savedRec = loadState()?.records?.["prism-flow"] || null;
-  let bestScore = savedRec?.bestScore || 0;
+  function getTrackId() {
+    return engine.gridSize === 6 ? "6x6" : "5x5";
+  }
+
+  function readTrackBest(trackId) {
+    const rec = loadState()?.records?.["prism-flow"] || null;
+    const trackBest = rec?.tracks?.[trackId]?.bestScore;
+    if (typeof trackBest === "number" && Number.isFinite(trackBest)) return trackBest;
+    return trackId === "5x5" ? (rec?.bestScore || 0) : 0;
+  }
+
+  let bestScore = readTrackBest(getTrackId());
   engine.setBestScoreRef(bestScore);
-  bestEl.textContent = String(bestScore);
+  if (bestEl) bestEl.textContent = String(bestScore);
 
   let viewW = WORLD_W;
   let viewH = WORLD_H;
@@ -209,6 +229,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
   let lastHudScore = -1;
   let lastHudBest = -1;
+  let lastHudGridSize = -1;
   let lastLeadAudioMs = 0;
   let resultSavedForBoard = -1;
   let destroyed = false;
@@ -216,9 +237,24 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
   let lastFrameMs = 0;
 
   let activePointerId = null;
+  const _pt = { x: 0, y: 0 };
 
   function isComfort() {
     return Boolean(getSettings && getSettings().comfortMode);
+  }
+
+  function audioNow() {
+    return audio?.ctx?.currentTime ?? audio?.currentTime ?? 0;
+  }
+
+  function releaseActivePointer() {
+    if (activePointerId === null) return;
+    const pid = activePointerId;
+    activePointerId = null;
+    try {
+      canvas.releasePointerCapture?.(pid);
+    } catch {}
+    engine.endDrag();
   }
 
   function resize() {
@@ -231,33 +267,42 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     scale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
     offsetX = (viewW - WORLD_W * scale) * 0.5;
     offsetY = (viewH - WORLD_H * scale) * 0.5;
-    canvasRect = canvas.getBoundingClientRect();
+    canvasRect = rect;
     bgGrad = null;
   }
 
-  function clientToWorld(clientX, clientY) {
-    if (!canvasRect) canvasRect = canvas.getBoundingClientRect();
-    const x = (clientX - canvasRect.left - offsetX) / scale;
-    const y = (clientY - canvasRect.top - offsetY) / scale;
-    return { x, y };
+  function clientToWorld(clientX, clientY, out) {
+    const rect = canvasRect || canvas.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      out.x = -999;
+      out.y = -999;
+      return out;
+    }
+    out.x = (clientX - rect.left - offsetX) / scale;
+    out.y = (clientY - rect.top - offsetY) / scale;
+    return out;
   }
 
   function syncHud() {
     if (engine.score !== lastHudScore) {
       lastHudScore = engine.score;
-      scoreEl.textContent = String(engine.score);
+      if (scoreEl) scoreEl.textContent = String(engine.score);
     }
     const displayBest = Math.max(bestScore, engine.score);
     if (displayBest !== lastHudBest) {
       lastHudBest = displayBest;
-      bestEl.textContent = String(displayBest);
+      if (bestEl) bestEl.textContent = String(displayBest);
     }
-    modeBtn.textContent = engine.gridSize === 6 ? "6×6" : "5×5";
+    if (engine.gridSize !== lastHudGridSize) {
+      lastHudGridSize = engine.gridSize;
+      if (modeBtn) modeBtn.textContent = engine.gridSize === 6 ? "6×6" : "5×5";
+    }
   }
 
   function saveProgress() {
-    if (resultSavedForBoard === engine.boardsCleared) return;
+    if (resultSavedForBoard === engine.boardsCleared) return null;
     resultSavedForBoard = engine.boardsCleared;
+    const trackId = getTrackId();
     const rank =
       engine.streak >= 6 ? "S" :
       engine.streak >= 3 ? "A" :
@@ -266,20 +311,50 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       score: engine.score,
       combo: engine.bestStreak,
       rank,
+      trackId,
     });
-    if (res?.record?.bestScore > bestScore) {
-      bestScore = res.record.bestScore;
+    const trackBest = res?.record?.tracks?.[trackId]?.bestScore;
+    if (typeof trackBest === "number" && trackBest > bestScore) {
+      bestScore = trackBest;
+      engine.setBestScoreRef(bestScore);
+    } else if (engine.score > bestScore) {
+      bestScore = engine.score;
       engine.setBestScoreRef(bestScore);
     }
     if (onScoreSaved) onScoreSaved(res);
+    return res;
   }
 
-  function showClearOverlay() {
+  function hideOverlay() {
+    overlay.style.display = "none";
+    if (typeof overlay.removeAttribute === "function") {
+      overlay.removeAttribute("aria-labelledby");
+    }
+    overlay.innerHTML = "";
+  }
+
+  function focusPrimaryOverlayBtn() {
+    const primary = overlay.querySelector(".bd-btn-primary");
+    if (primary && typeof primary.focus === "function") {
+      try {
+        primary.focus({ preventScroll: true });
+      } catch {
+        primary.focus();
+      }
+    }
+  }
+
+  function showClearOverlay(isNewBest = false) {
     const modeLabel = engine.gridSize === 6 ? "6×6 標準" : "5×5 輕鬆";
+    const dailyTag = hasDailySeed ? " ・ 每日同盤" : "";
+    if (typeof overlay.setAttribute === "function") {
+      overlay.setAttribute("aria-labelledby", "pfClearTitle");
+    }
     overlay.innerHTML = `
       <div class="bd-card">
-        <div class="bd-card-kicker">${modeLabel} ・ 第 ${engine.boardsCleared} 關通關</div>
-        <h2 class="bd-card-title">星流貫通</h2>
+        <div class="bd-card-kicker">${modeLabel}${dailyTag} ・ 第 ${engine.boardsCleared} 關通關</div>
+        <h2 class="bd-card-title" id="pfClearTitle">星流貫通</h2>
+        ${isNewBest ? '<div class="bd-new-best">NEW BEST! 刷新紀錄</div>' : ""}
         <div class="bd-card-stats">
           <div><span>分數</span><strong>${engine.score}</strong></div>
           <div><span>連勝</span><strong>${engine.streak}</strong></div>
@@ -293,15 +368,32 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       </div>
     `;
     overlay.style.display = "flex";
+    focusPrimaryOverlayBtn();
   }
 
-  function hideOverlay() {
-    overlay.style.display = "none";
-    overlay.innerHTML = "";
+  function switchGridSize(nextSize) {
+    hideOverlay();
+    releaseActivePointer();
+    engine.setGridSize(nextSize);
+    resultSavedForBoard = -1;
+    lastHudScore = -1;
+    lastHudBest = -1;
+    lastHudGridSize = -1;
+    bestScore = readTrackBest(getTrackId());
+    engine.setBestScoreRef(bestScore);
+    syncHud();
   }
 
   function flushEvents(nowMs) {
+    if (engine.eventCount <= 0) return;
     const comfort = isComfort();
+    const volScale = comfort ? 0.76 : 1.0;
+    const at = audioNow();
+
+    let clearTriggered = false;
+    let newRecordTriggered = false;
+    let connectPair = -1;
+
     for (let i = 0; i < engine.eventCount; i++) {
       const t = engine.evtType[i];
       const a = engine.evtA[i];
@@ -310,44 +402,58 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
         if (audio && nowMs - lastLeadAudioMs >= 36) {
           lastLeadAudioMs = nowMs;
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, b - 1))];
-          audio.playLead(0, note, 0.085, 0.14);
+          audio.playLead?.(at, note, 0.085, 0.14 * volScale);
         }
       } else if (t === EVT_BACKTRACK) {
         if (audio && nowMs - lastLeadAudioMs >= 42) {
           lastLeadAudioMs = nowMs;
           const note = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.max(0, b - 1))] - 12;
-          audio.playLead(0, Math.max(48, note), 0.07, 0.10);
+          audio.playLead?.(at, Math.max(48, note), 0.07, 0.10 * volScale);
         }
       } else if (t === EVT_CUT) {
-        if (audio) audio.playUiClick(0.75);
+        audio?.playUiClick?.(0.75);
         feel.addShake(0.16, comfort);
       } else if (t === EVT_CONNECT) {
-        if (audio) {
-          const shift = (a % 3) * 2;
-          audio.playChord(0, CHORD_CONNECT.map((m) => m + shift), 0.24, 0.16, false);
-        }
+        connectPair = a;
         feel.addShake(0.24, comfort);
       } else if (t === EVT_CLEAR) {
-        if (audio) audio.playChord(0, CHORD_CLEAR, 0.48, 0.22, true);
+        clearTriggered = true;
         feel.addShake(0.44, comfort);
-        saveProgress();
-        showClearOverlay();
       } else if (t === EVT_NEW_RECORD) {
-        if (audio) audio.playChord(0, CHORD_RECORD, 0.35, 0.18, true);
+        newRecordTriggered = true;
       }
     }
+
+    if (audio) {
+      if (clearTriggered) {
+        audio.playChord?.(at, CHORD_CLEAR, 0.48, 0.22 * volScale, true);
+      } else if (newRecordTriggered) {
+        audio.playChord?.(at, CHORD_RECORD, 0.35, 0.18 * volScale, true);
+      } else if (connectPair >= 0) {
+        const shift = (connectPair % 3) * 2;
+        audio.playChord?.(at, CHORD_CONNECT.map((m) => m + shift), 0.24, 0.16 * volScale, false);
+      }
+    }
+
+    if (clearTriggered) {
+      const res = saveProgress();
+      const isNewBest = Boolean(res?.isNewBest) || newRecordTriggered;
+      showClearOverlay(isNewBest);
+    }
+
     engine.clearEvents();
   }
 
   function handlePointerDown(e) {
     if (destroyed || engine.state !== STATE_PLAYING) return;
+    if (e.isPrimary === false) return;
+    if (e.button !== undefined && e.button !== 0) return;
     if (e.target && e.target.closest && e.target.closest('[data-ui-control="1"]')) return;
     if (activePointerId !== null) return;
 
     audio?.unlock?.();
-    canvasRect = canvas.getBoundingClientRect();
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
-    const cell = engine.worldToCell(x, y);
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const cell = engine.worldToCell(_pt.x, _pt.y);
     if (cell < 0) return;
 
     if (engine.beginDrag(cell)) {
@@ -362,8 +468,8 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
   function handlePointerMove(e) {
     if (destroyed || activePointerId === null || e.pointerId !== activePointerId) return;
-    const { x, y } = clientToWorld(e.clientX, e.clientY);
-    const cell = engine.worldToCell(x, y);
+    clientToWorld(e.clientX, e.clientY, _pt);
+    const cell = engine.worldToCell(_pt.x, _pt.y);
     if (cell >= 0) {
       engine.moveDrag(cell);
       flushEvents(performance.now());
@@ -372,12 +478,8 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
   }
 
   function handlePointerUp(e) {
-    if (activePointerId === null || e.pointerId !== activePointerId) return;
-    activePointerId = null;
-    try {
-      canvas.releasePointerCapture(e.pointerId);
-    } catch {}
-    engine.endDrag();
+    if (destroyed || activePointerId === null || e.pointerId !== activePointerId) return;
+    releaseActivePointer();
     flushEvents(performance.now());
     syncHud();
   }
@@ -393,9 +495,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     if (action === "exit") {
       onExit?.();
     } else if (action === "mode") {
-      hideOverlay();
-      engine.setGridSize(engine.gridSize === 5 ? 6 : 5);
-      syncHud();
+      switchGridSize(engine.gridSize === 5 ? 6 : 5);
     } else if (action === "restart") {
       hideOverlay();
       engine.clearBoard();
@@ -416,9 +516,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       engine.nextBoard();
       syncHud();
     } else if (action === "toggle-mode") {
-      hideOverlay();
-      engine.setGridSize(engine.gridSize === 5 ? 6 : 5);
-      syncHud();
+      switchGridSize(engine.gridSize === 5 ? 6 : 5);
     } else if (action === "exit") {
       onExit?.();
     }
@@ -426,13 +524,23 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
   function handleKeyDown(e) {
     if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key;
     const t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
+    if (
+      t &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.tagName === "BUTTON" ||
+        t.isContentEditable ||
+        (typeof t.closest === "function" && t.closest("[data-ui-control]")))
+    ) {
       if (key !== "Escape") return;
     }
 
     if (key === "Escape") {
+      if (e.repeat) return;
       e.preventDefault();
       onExit?.();
       return;
@@ -440,6 +548,7 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
     if (engine.state === STATE_CLEARED) {
       if (key === "Enter" || key === " ") {
+        if (e.repeat) return;
         e.preventDefault();
         hideOverlay();
         engine.nextBoard();
@@ -465,19 +574,27 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       audio?.unlock?.();
       engine.moveCursor(0, 1);
     } else if (key === " " || key === "Enter") {
+      if (e.repeat) return;
       e.preventDefault();
       audio?.unlock?.();
       engine.toggleCursorFlow();
       audio?.playUiClick?.(1.1);
     } else if (key === "Tab") {
+      if (e.repeat) return;
       e.preventDefault();
+      audio?.unlock?.();
       engine.cycleNextEndpoint();
     } else if (key === "r" || key === "R") {
+      if (e.repeat) return;
       e.preventDefault();
+      audio?.unlock?.();
       engine.clearBoard();
     } else if (key === "m" || key === "M") {
+      if (e.repeat) return;
       e.preventDefault();
-      engine.setGridSize(engine.gridSize === 5 ? 6 : 5);
+      audio?.unlock?.();
+      switchGridSize(engine.gridSize === 5 ? 6 : 5);
+      return;
     } else {
       return;
     }
@@ -491,6 +608,10 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     const theme = comfort ? COMFORT_THEME : VIVID_THEME;
     const m = getCellMetrics(engine.gridSize);
     const stats = engine.getFlowStats();
+    const ox = m.originX;
+    const oy = m.originY;
+    const cs = m.cellSize;
+    const gn = m.n;
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -511,21 +632,24 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     ctx.translate(offsetX + feel.shakeX * scale, offsetY + feel.shakeY * scale);
     ctx.scale(scale, scale);
 
-    // Status header above board (y = 148..188, safely below HUD)
+    // Status header above board (y = 172..191, strictly inside safe zone y >= 166)
     const pct = Math.round((stats.filledCells / stats.totalCells) * 100);
     ctx.fillStyle = theme.textMain;
-    ctx.font = "700 14px system-ui, -apple-system, sans-serif";
+    ctx.font = "700 13px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(`連線 ${stats.connectedPairs}/${stats.pairCount}`, BOARD_X + 2, 166);
+    ctx.fillText(`連線 ${stats.connectedPairs}/${stats.pairCount}`, BOARD_X + 2, 172);
 
     ctx.fillStyle = theme.textSub;
     ctx.textAlign = "right";
-    ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-    ctx.fillText(`填滿 ${pct}% ・ 連勝 ${engine.streak}`, BOARD_X + BOARD_SIZE - 2, 166);
+    ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+    const rightStatus = hasDailySeed
+      ? `每日同盤 ・ 填滿 ${pct}% ・ 連勝 ${engine.streak}`
+      : `填滿 ${pct}% ・ 連勝 ${engine.streak}`;
+    ctx.fillText(rightStatus, BOARD_X + BOARD_SIZE - 2, 172);
 
     // Fill progress bar
-    const barY = 182;
+    const barY = 185;
     drawRoundRect(ctx, BOARD_X, barY, BOARD_SIZE, 6, 3);
     ctx.fillStyle = theme.barTrack;
     ctx.fill();
@@ -547,18 +671,18 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     // Cell tint fills for owned cells + gentle empty pulse when all pairs connected
     const pulseAlpha = comfort ? 0.25 : 0.22 + 0.22 * Math.sin(engine.time * 5.2);
     for (let cell = 0; cell < engine.totalCells; cell++) {
-      const r = (cell / m.n) | 0;
-      const c = cell % m.n;
-      const cx = m.originX + c * m.cellSize;
-      const cy = m.originY + r * m.cellSize;
+      const r = (cell / gn) | 0;
+      const c = cell % gn;
+      const cx = ox + c * cs;
+      const cy = oy + r * cs;
       const owner = engine.ownerAt[cell];
       if (owner >= 0) {
         ctx.fillStyle = theme.pairs[owner % theme.pairs.length].cellBg;
-        ctx.fillRect(cx + 1, cy + 1, m.cellSize - 2, m.cellSize - 2);
+        ctx.fillRect(cx + 1, cy + 1, cs - 2, cs - 2);
       } else if (stats.allConnectedNotFull) {
         ctx.fillStyle = theme.emptyPulse;
         ctx.globalAlpha = pulseAlpha;
-        drawRoundRect(ctx, cx + 6, cy + 6, m.cellSize - 12, m.cellSize - 12, 8);
+        drawRoundRect(ctx, cx + 6, cy + 6, cs - 12, cs - 12, 8);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -568,18 +692,18 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
     ctx.strokeStyle = theme.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = 1; i < m.n; i++) {
-      const gx = m.originX + i * m.cellSize;
-      const gy = m.originY + i * m.cellSize;
-      ctx.moveTo(gx, m.originY);
-      ctx.lineTo(gx, m.originY + m.cellSize * m.n);
-      ctx.moveTo(m.originX, gy);
-      ctx.lineTo(m.originX + m.cellSize * m.n, gy);
+    for (let i = 1; i < gn; i++) {
+      const gx = ox + i * cs;
+      const gy = oy + i * cs;
+      ctx.moveTo(gx, oy);
+      ctx.lineTo(gx, oy + cs * gn);
+      ctx.moveTo(ox, gy);
+      ctx.lineTo(ox + cs * gn, gy);
     }
     ctx.stroke();
 
-    // Draw continuous flow pipes
-    const pipeWidth = m.cellSize * 0.34;
+    // Draw continuous flow pipes (zero-GC inline cell center math)
+    const pipeWidth = cs * 0.34;
     for (let p = 0; p < engine.pairCount; p++) {
       const len = engine.pairLens[p];
       if (len < 2) continue;
@@ -596,9 +720,11 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
         ctx.lineWidth = pipeWidth * 1.55;
         ctx.beginPath();
         for (let i = 0; i < len; i++) {
-          const pos = engine.cellToWorldCenter(engine.pairPaths[base + i]);
-          if (i === 0) ctx.moveTo(pos.x, pos.y);
-          else ctx.lineTo(pos.x, pos.y);
+          const cell = engine.pairPaths[base + i];
+          const px = ox + ((cell % gn) + 0.5) * cs;
+          const py = oy + (((cell / gn) | 0) + 0.5) * cs;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         }
         ctx.stroke();
       }
@@ -608,9 +734,11 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
       ctx.lineWidth = pipeWidth;
       ctx.beginPath();
       for (let i = 0; i < len; i++) {
-        const pos = engine.cellToWorldCenter(engine.pairPaths[base + i]);
-        if (i === 0) ctx.moveTo(pos.x, pos.y);
-        else ctx.lineTo(pos.x, pos.y);
+        const cell = engine.pairPaths[base + i];
+        const px = ox + ((cell % gn) + 0.5) * cs;
+        const py = oy + (((cell / gn) | 0) + 0.5) * cs;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
       ctx.stroke();
 
@@ -626,44 +754,49 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
 
     // 3-second zero-text opening visual cue on pair 0 before first interaction
     if (!engine.hasInteracted && engine.state === STATE_PLAYING && engine.pairCount > 0) {
-      const posA = engine.cellToWorldCenter(engine.epA[0]);
-      const posB = engine.cellToWorldCenter(engine.epB[0]);
-      const ringR = m.cellSize * (0.36 + 0.08 * Math.sin(engine.time * 4.2));
+      const cA = engine.epA[0];
+      const cB = engine.epB[0];
+      const ax = ox + ((cA % gn) + 0.5) * cs;
+      const ay = oy + (((cA / gn) | 0) + 0.5) * cs;
+      const bx = ox + ((cB % gn) + 0.5) * cs;
+      const by = oy + (((cB / gn) | 0) + 0.5) * cs;
+      const ringR = cs * (0.36 + 0.08 * Math.sin(engine.time * 4.2));
       const pStyle = theme.pairs[0];
       ctx.save();
       ctx.strokeStyle = pStyle.fill;
       ctx.lineWidth = 2.5;
       ctx.globalAlpha = comfort ? 0.55 : 0.72;
       ctx.beginPath();
-      ctx.arc(posA.x, posA.y, ringR, 0, Math.PI * 2);
+      ctx.arc(ax, ay, ringR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(posB.x, posB.y, ringR, 0, Math.PI * 2);
+      ctx.arc(bx, by, ringR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Draw colorblind dual-coded endpoints
-    const nodeR = m.cellSize * 0.33;
+    // Draw colorblind dual-coded endpoints (zero-GC unrolled pair endpoints)
+    const nodeR = cs * 0.33;
     for (let p = 0; p < engine.pairCount; p++) {
       const style = theme.pairs[p % theme.pairs.length];
       const isActive = engine.activePair === p;
       const isDone = engine.pairConnected[p] === 1;
-      const eps = [engine.epA[p], engine.epB[p]];
 
       for (let k = 0; k < 2; k++) {
-        const pos = engine.cellToWorldCenter(eps[k]);
+        const epCell = k === 0 ? engine.epA[p] : engine.epB[p];
+        const px = ox + ((epCell % gn) + 0.5) * cs;
+        const py = oy + (((epCell / gn) | 0) + 0.5) * cs;
         ctx.save();
 
         if ((isActive || isDone) && !comfort) {
           ctx.beginPath();
-          ctx.arc(pos.x, pos.y, nodeR * 1.28, 0, Math.PI * 2);
+          ctx.arc(px, py, nodeR * 1.28, 0, Math.PI * 2);
           ctx.fillStyle = style.glow;
           ctx.fill();
         }
 
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, nodeR, 0, Math.PI * 2);
+        ctx.arc(px, py, nodeR, 0, Math.PI * 2);
         ctx.fillStyle = style.fill;
         ctx.fill();
 
@@ -673,19 +806,19 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
           ctx.stroke();
         }
 
-        drawPairSymbol(ctx, p, pos.x, pos.y, nodeR * 0.74, style.symbol);
+        drawPairSymbol(ctx, p, px, py, nodeR * 0.74, style.symbol);
         ctx.restore();
       }
     }
 
     // Keyboard cursor highlight
     if (engine.cursorVisible && engine.state === STATE_PLAYING) {
-      const r = (engine.cursorCell / m.n) | 0;
-      const c = engine.cursorCell % m.n;
-      const cx = m.originX + c * m.cellSize;
-      const cy = m.originY + r * m.cellSize;
+      const r = (engine.cursorCell / gn) | 0;
+      const c = engine.cursorCell % gn;
+      const cx = ox + c * cs;
+      const cy = oy + r * cs;
       ctx.save();
-      drawRoundRect(ctx, cx + 3, cy + 3, m.cellSize - 6, m.cellSize - 6, 8);
+      drawRoundRect(ctx, cx + 3, cy + 3, cs - 6, cs - 6, 8);
       ctx.strokeStyle = theme.cursorStroke;
       ctx.lineWidth = 2.5;
       ctx.stroke();
@@ -747,8 +880,18 @@ export function mountPrismFlow(container, { audio, getSettings, onExit, onScoreS
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    releaseActivePointer();
+    feel.reset();
+    bgGrad = null;
+    bgGradH = 0;
+    bgGradComfort = -1;
+    canvasRect = null;
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", handleKeyDown);
     canvas.removeEventListener("pointerdown", handlePointerDown);
