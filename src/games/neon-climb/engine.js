@@ -3,6 +3,7 @@
  * Zero external dependencies, zero-GC hot loop, swept top-edge 120Hz collision detection
  * (zero tunneling), mathematically guaranteed reachable platform generation (gap <= 0.76 * MAX_JUMP_H),
  * 3 dual-coded platform types (Solid / Moving / Fragile) + occasional Spring Pads,
+ * deterministic platform PRNG strictly isolated from cosmetic particle Math.random(),
  * seamless left/right screen wrap-around, squash-and-stretch feedback, and Test 58 pause support.
  */
 
@@ -40,9 +41,16 @@ export const EVT_NEW_RECORD = 1 << 4;
 export const MAX_PLATS = 28;
 export const MAX_PARTICLES = 40;
 
+function normalizeSeed(seed) {
+  return (Math.trunc(seed) >>> 0) || 0x9e3779b9;
+}
+
 export class NeonClimbEngine {
-  constructor(initialSeed = 0) {
-    this.rngState = (initialSeed >>> 0) || ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
+  constructor(initialSeed = null) {
+    this.rngState =
+      typeof initialSeed === "number" && Number.isFinite(initialSeed)
+        ? normalizeSeed(initialSeed)
+        : ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
     this.state = STATE_READY;
 
     // Player kinematics (world space: y decreases as player climbs upward)
@@ -106,9 +114,9 @@ export class NeonClimbEngine {
     this.bestScoreRef = Math.max(0, Math.floor(best || 0));
   }
 
-  reset(seed = 0) {
-    if (seed) {
-      this.rngState = (seed >>> 0) || 1;
+  reset(seed = null) {
+    if (typeof seed === "number" && Number.isFinite(seed)) {
+      this.rngState = normalizeSeed(seed);
     }
     this.state = STATE_PLAYING;
     this.px = WORLD_W * 0.5;
@@ -222,17 +230,18 @@ export class NeonClimbEngine {
   }
 
   _spawnParticles(wx, wy, count, colorIdx) {
+    // Strictly isolated on Math.random() so cosmetic particles never perturb dailySeed platform PRNG
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
       if (!this.partActive[i]) {
-        const ang = (Math.PI * 2 * spawned) / count + this._nextRand() * 0.5;
-        const spd = 55 + this._nextRand() * 125;
+        const ang = (Math.PI * 2 * spawned) / count + Math.random() * 0.5;
+        const spd = 55 + Math.random() * 125;
         this.partActive[i] = 1;
         this.partX[i] = wx;
         this.partY[i] = wy;
         this.partVx[i] = Math.cos(ang) * spd;
         this.partVy[i] = Math.sin(ang) * spd - 40;
-        this.partMaxLife[i] = 0.26 + this._nextRand() * 0.22;
+        this.partMaxLife[i] = 0.26 + Math.random() * 0.22;
         this.partLife[i] = this.partMaxLife[i];
         this.partColorIdx[i] = colorIdx % 3;
         spawned++;
