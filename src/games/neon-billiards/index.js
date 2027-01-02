@@ -29,12 +29,28 @@ import {
 const CANCEL_DEADZONE_PX = 16;
 const MAX_PULL_PX = 128;
 const SAFE_TOP_Y = 166;
+const IMPACT_AUDIO_COOLDOWN_MS = 45;
 
-// Pentatonic MIDI notes for pocket sink combo escalation
+// Pentatonic MIDI notes for pocket sink combo escalation (E4..C6)
 const POCKET_NOTES = [64, 67, 69, 72, 76, 79, 81, 84];
 const CHORD_CLEAR = [60, 64, 67, 72, 76];
 const CHORD_SCRATCH = [52, 48, 45];
 const CHORD_OVER = [57, 60, 63];
+
+const AIM_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "KeyA",
+  "KeyD",
+  "KeyW",
+  "KeyS",
+  "Space",
+  "Enter",
+]);
+const DASH_AIM = Object.freeze([5, 5]);
+const DASH_SOLID = Object.freeze([]);
 
 export function mountNeonBilliards(container, { audio, getSettings, onExit, onScoreSaved }) {
   container.innerHTML = "";
@@ -47,6 +63,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   canvas.style.height = "100%";
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
+  canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "霓虹一桿清台遊戲畫布");
   container.appendChild(canvas);
 
@@ -79,7 +96,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
         </div>
         <div style="text-align:center;">
           <div style="font-size:10px;opacity:0.65;letter-spacing:0.08em;">BEST</div>
-          <div id="nbBestVal" style="font-size:15px;font-weight:700;color:#94a3b8;">${bestScore}</div>
+          <div id="nbBestVal" style="font-size:15px;font-weight:700;color:#94a3b8;">${bestScore.toLocaleString()}</div>
         </div>
       </div>
       <button type="button" data-ui-control="1" id="nbResetBtn" class="ghost-btn" style="min-height:44px;min-width:44px;padding:0 12px;">↻ 重來</button>
@@ -108,7 +125,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     "position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(8,12,24,0.82);backdrop-filter:blur(6px);padding:20px;";
   overlay.innerHTML = `
     <div style="width:min(310px,92%);background:rgba(15,23,42,0.95);border:1px solid rgba(0,245,212,0.35);border-radius:18px;padding:22px 20px;text-align:center;color:#f8fafc;box-shadow:0 18px 40px rgba(0,0,0,0.45);">
-      <div style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">NEON BILLIARDS</div>
+      <div id="nbiOvSub" style="font-size:12px;letter-spacing:0.14em;color:#00f5d4;margin-bottom:4px;">NEON BILLIARDS</div>
       <h2 id="nbiOvTitle" style="margin:0 0 12px;font-size:24px;font-weight:900;">本局結算</h2>
       <div id="nbOverStats" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;font-variant-numeric:tabular-nums;"></div>
       <div style="display:flex;gap:10px;justify-content:center;">
@@ -119,15 +136,19 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   `;
   container.appendChild(overlay);
 
+  const ovSub = overlay.querySelector("#nbiOvSub");
+  const ovTitle = overlay.querySelector("#nbiOvTitle");
   const overStats = overlay.querySelector("#nbOverStats");
   const retryBtn = overlay.querySelector("#nbRetryBtn");
   const overExitBtn = overlay.querySelector("#nbOverExitBtn");
 
-  // Layout transform (world 360x640 -> viewport)
+  // Layout transform (world 360x640 -> viewport) + cached rect & scratch point (zero-GC / zero-reflow)
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
   let dpr = 1;
+  let canvasRect = null;
+  const _pt = { x: 0, y: 0 };
 
   function resize() {
     const rect = container.getBoundingClientRect();
@@ -139,14 +160,14 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     scale = Math.min(w / WORLD_W, h / WORLD_H);
     offsetX = (w - WORLD_W * scale) * 0.5;
     offsetY = (h - WORLD_H * scale) * 0.5;
+    canvasRect = canvas.getBoundingClientRect();
   }
 
   function clientToWorld(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+    const rect = canvasRect || (canvasRect = canvas.getBoundingClientRect());
+    _pt.x = (clientX - rect.left - offsetX) / scale;
+    _pt.y = (clientY - rect.top - offsetY) / scale;
+    return _pt;
   }
 
   // Pointer slingshot state
@@ -163,15 +184,44 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   let kbPower = 0.65;
   const keysDown = new Set();
 
+  // HUD scalar dirty-check cache
+  let lastStage = -1;
+  let lastShots = -1;
+  let lastScore = -1;
+  let lastBest = -1;
+  let lastShotsLow = null;
+
+  // Audio impact throttle clocks
+  let lastBallHitAudioMs = -1000;
+  let lastWallHitAudioMs = -1000;
+
   // Ambient pulse clock
   let elapsed = 0;
 
-  function syncHud() {
-    stageVal.textContent = String(engine.stage);
-    shotsVal.textContent = String(engine.shotsLeft);
-    shotsVal.style.color = engine.shotsLeft <= 2 ? "#fb7185" : "#fbbf24";
-    scoreVal.textContent = engine.score.toLocaleString();
-    bestVal.textContent = bestScore.toLocaleString();
+  const audioNow = () => (audio?.ctx ? audio.currentTime : 0);
+
+  function syncHud(force = false) {
+    if (force || engine.stage !== lastStage) {
+      lastStage = engine.stage;
+      stageVal.textContent = String(engine.stage);
+    }
+    if (force || engine.shotsLeft !== lastShots) {
+      lastShots = engine.shotsLeft;
+      shotsVal.textContent = String(engine.shotsLeft);
+    }
+    const shotsLow = engine.shotsLeft <= 2;
+    if (force || shotsLow !== lastShotsLow) {
+      lastShotsLow = shotsLow;
+      shotsVal.style.color = shotsLow ? "#fb7185" : "#fbbf24";
+    }
+    if (force || engine.score !== lastScore) {
+      lastScore = engine.score;
+      scoreVal.textContent = engine.score.toLocaleString();
+    }
+    if (force || bestScore !== lastBest) {
+      lastBest = bestScore;
+      bestVal.textContent = bestScore.toLocaleString();
+    }
   }
 
   function showBanner(text, color = "#00f5d4", duration = 1.15) {
@@ -180,8 +230,21 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     bannerTimer = duration;
   }
 
+  function cancelActiveInput() {
+    if (activePointerId !== -1) {
+      try {
+        if (canvas.hasPointerCapture?.(activePointerId)) {
+          canvas.releasePointerCapture(activePointerId);
+        }
+      } catch {}
+    }
+    dragging = false;
+    activePointerId = -1;
+    keysDown.clear();
+  }
+
   function saveFinalScore() {
-    if (scoreSavedForRun) return;
+    if (scoreSavedForRun) return null;
     scoreSavedForRun = true;
     const res = recordGameResult("neon-billiards", {
       score: engine.score,
@@ -196,10 +259,16 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     if (typeof onScoreSaved === "function") {
       onScoreSaved(res);
     }
+    return res;
   }
 
   function showGameOver() {
-    saveFinalScore();
+    const res = saveFinalScore();
+    const isNewBest = Boolean(res?.isNewBest);
+    const rank = engine.getRank();
+    ovSub.textContent = `NEON BILLIARDS · RANK ${rank}`;
+    ovTitle.textContent = isNewBest ? "★ 新紀錄達成！" : "本局結算";
+    ovTitle.style.color = isNewBest ? "#fbbf24" : "#f8fafc";
     overStats.innerHTML = `
       <div style="background:rgba(30,41,59,0.8);border-radius:12px;padding:10px;">
         <div style="font-size:11px;opacity:0.65;">總分</div>
@@ -219,30 +288,42 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       </div>
     `;
     overlay.style.display = "flex";
-    retryBtn?.focus?.();
+    retryBtn?.focus?.({ preventScroll: true });
+    return res;
+  }
+
+  function exitToHub() {
+    if (engine.score > 0) {
+      saveFinalScore();
+    }
+    if (typeof onExit === "function") onExit();
   }
 
   function restartGame() {
-    if (audio) {
-      audio.unlock();
-      audio.playUiClick(640);
+    audio?.unlock?.();
+    audio?.playUiClick?.(640);
+    if (engine.score > 0) {
+      saveFinalScore();
     }
+    cancelActiveInput();
+    feel.reset();
     engine.reset();
     scoreSavedForRun = false;
-    dragging = false;
-    activePointerId = -1;
     kbActive = false;
     kbAngle = -Math.PI * 0.5;
     kbPower = 0.65;
     overlay.style.display = "none";
     bannerTimer = 0;
-    syncHud();
+    lastTime = performance.now();
+    syncHud(true);
   }
 
-  function processEngineEvents() {
+  function processEngineEvents(nowMs) {
     const count = engine.consumeEvents();
     if (count === 0) return;
     const comfort = Boolean(getSettings?.().comfortMode);
+    const gainScale = comfort ? 0.76 : 1.0;
+    const nowAudio = audioNow();
 
     let ballHitsThisFrame = 0;
     let wallHitsThisFrame = 0;
@@ -254,7 +335,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       const val = engine.evtValue[i];
 
       if (type === EVT_SHOT) {
-        if (audio) audio.playKick(audio.currentTime, 0.28 + val * 0.35);
+        audio?.playKick?.(nowAudio, (0.28 + val * 0.35) * gainScale);
         feel.spawnRing(ex, ey, 8, 26 + val * 16, "#00f5d4", 0.26, 2.5, comfort);
         if (val > 0.72) {
           feel.addShake(0.18, comfort);
@@ -263,9 +344,10 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       } else if (type === EVT_BALL_HIT) {
         if (ballHitsThisFrame < 2) {
           ballHitsThisFrame++;
-          if (audio) {
+          if (nowMs - lastBallHitAudioMs >= IMPACT_AUDIO_COOLDOWN_MS) {
+            lastBallHitAudioMs = nowMs;
             const midi = 69 + Math.round(val * 10);
-            audio.playLead(audio.currentTime, midi, 0.06, 0.14 + val * 0.22);
+            audio?.playLead?.(nowAudio, midi, 0.06, (0.14 + val * 0.22) * gainScale);
           }
           feel.spawnBurst(ex, ey, 5, "#f8fafc", 70, 200, 3.2, comfort);
           if (val > 0.55) {
@@ -277,39 +359,42 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       } else if (type === EVT_WALL_HIT) {
         if (wallHitsThisFrame < 2) {
           wallHitsThisFrame++;
-          if (audio) audio.playKick(audio.currentTime, 0.12 + val * 0.18);
+          if (nowMs - lastWallHitAudioMs >= IMPACT_AUDIO_COOLDOWN_MS) {
+            lastWallHitAudioMs = nowMs;
+            audio?.playKick?.(nowAudio, (0.12 + val * 0.18) * gainScale);
+          }
           feel.spawnBurst(ex, ey, 3, "#38bdf8", 60, 160, 2.8, comfort);
         }
       } else if (type === EVT_POCKET) {
         const noteIdx = Math.min(POCKET_NOTES.length - 1, engine.combo + engine.shotPottedCount - 1);
-        if (audio) {
-          audio.playHitFeedback("perfect", engine.combo + engine.shotPottedCount, POCKET_NOTES[Math.max(0, noteIdx)]);
-        }
+        audio?.playLead?.(nowAudio, POCKET_NOTES[Math.max(0, noteIdx)], 0.14, 0.22 * gainScale);
         feel.spawnBurst(ex, ey, 12, "#00f5d4", 90, 280, 3.8, comfort);
         feel.spawnRing(ex, ey, 10, 40, "#fbbf24", 0.34, 3.2, comfort);
         feel.addShake(0.26, comfort);
         feel.triggerHitStop(0.036, comfort);
         feel.vibrate(22, comfort);
         if (engine.shotPottedCount >= 2) {
-          showBanner(`DOUBLE POT! +1 桿`, "#fbbf24", 1.2);
+          showBanner("DOUBLE POT! +1 桿", "#fbbf24", 1.2);
         } else {
           showBanner(`+${Math.round(val)}`, "#00f5d4", 0.85);
         }
       } else if (type === EVT_SCRATCH) {
-        if (audio) audio.playChord(audio.currentTime, CHORD_SCRATCH, 0.28, 0.22);
+        audio?.playChord?.(nowAudio, CHORD_SCRATCH, 0.28, 0.22 * gainScale);
         feel.spawnRing(ex, ey, 10, 42, "#fb7185", 0.34, 3.2, comfort);
         feel.addShake(0.32, comfort);
         feel.vibrate([20, 30, 20], comfort);
         showBanner("洗袋 -1 桿", "#fb7185", 1.25);
       } else if (type === EVT_STAGE_CLEAR) {
-        if (audio) audio.playChord(audio.currentTime, CHORD_CLEAR, 0.45, 0.26);
+        audio?.playChord?.(nowAudio, CHORD_CLEAR, 0.45, 0.26 * gainScale);
         feel.spawnBurst(ex, ey, 16, "#fbbf24", 100, 300, 4, comfort);
         feel.spawnRing(ex, ey, 14, 72, "#00f5d4", 0.42, 3.6, comfort);
         feel.vibrate([18, 24, 30], comfort);
         showBanner(`CLEAR! +${Math.round(val)}`, "#4ade80", 1.4);
       } else if (type === EVT_GAME_OVER) {
-        if (audio) audio.playChord(audio.currentTime, CHORD_OVER, 0.5, 0.22);
-        showGameOver();
+        const res = showGameOver();
+        if (!res?.isNewBest) {
+          audio?.playChord?.(nowAudio, CHORD_OVER, 0.5, 0.22 * gainScale);
+        }
       }
     }
     syncHud();
@@ -317,11 +402,15 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
 
   // Pointer handlers (full-canvas pull-back slingshot below safe zone y >= 166)
   function onPointerDown(e) {
+    if (destroyed) return;
+    if (e.isPrimary === false) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (dragging || activePointerId !== -1) return;
     if (e.target && e.target.closest && e.target.closest("[data-ui-control], button")) return;
     if (engine.state !== "aim") return;
     const pt = clientToWorld(e.clientX, e.clientY);
     if (pt.y < SAFE_TOP_Y) return;
-    if (audio) audio.unlock();
+    audio?.unlock?.();
     dragging = true;
     kbActive = false;
     activePointerId = e.pointerId;
@@ -333,14 +422,14 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   }
 
   function onPointerMove(e) {
-    if (!dragging || e.pointerId !== activePointerId) return;
+    if (destroyed || !dragging || e.pointerId !== activePointerId) return;
     const pt = clientToWorld(e.clientX, e.clientY);
     dragCurrX = pt.x;
     dragCurrY = pt.y;
   }
 
   function onPointerUp(e) {
-    if (!dragging || e.pointerId !== activePointerId) return;
+    if (destroyed || !dragging || e.pointerId !== activePointerId) return;
     const pt = clientToWorld(e.clientX, e.clientY);
     dragging = false;
     activePointerId = -1;
@@ -356,30 +445,47 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     syncHud();
   }
 
-  function onPointerCancel() {
-    dragging = false;
-    activePointerId = -1;
+  function onPointerCancel(e) {
+    if (e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    cancelActiveInput();
   }
 
   function onKeyDown(e) {
+    if (destroyed) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable || (typeof t.closest === "function" && t.closest("[data-ui-control]")))) {
-      if (e.code !== "Escape") return;
-    }
+    const isFormControl =
+      t &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.isContentEditable);
+    if (isFormControl) return;
+    const isUiBtn =
+      t &&
+      (t.tagName === "BUTTON" ||
+        (typeof t.closest === "function" && t.closest("[data-ui-control]")));
+    if (isUiBtn && e.code !== "Escape") return;
+
     if (e.code === "KeyR") {
+      if (e.repeat) return;
+      e.preventDefault();
       restartGame();
       return;
     }
     if (e.code === "Escape") {
-      if (typeof onExit === "function") onExit();
+      if (e.repeat) return;
+      e.preventDefault();
+      exitToHub();
       return;
     }
     if (engine.state !== "aim") return;
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS", "Space", "Enter"].includes(e.code)) {
+    if (AIM_KEYS.has(e.code)) {
       e.preventDefault();
-      if (audio) audio.unlock();
+      audio?.unlock?.();
       kbActive = true;
       if (e.code === "Space" || e.code === "Enter") {
+        if (e.repeat) return;
         engine.shoot(Math.cos(kbAngle), Math.sin(kbAngle), kbPower);
         syncHud();
       } else {
@@ -389,6 +495,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
   }
 
   function onKeyUp(e) {
+    if (destroyed) return;
     keysDown.delete(e.code);
   }
 
@@ -499,15 +606,15 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     const cy = engine.ballY[CUE_INDEX];
 
     if (!active) {
-      // Subtle pulsing ring around cue ball to invite drag (zero text needed!)
+      // Subtle pulsing ring around cue ball to invite drag (zero text needed, zero string GC)
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2);
-      ctx.strokeStyle = comfort
-        ? `rgba(78, 205, 196, ${0.28 + pulse * 0.22})`
-        : `rgba(0, 245, 212, ${0.35 + pulse * 0.35})`;
+      ctx.globalAlpha = comfort ? 0.28 + pulse * 0.22 : 0.35 + pulse * 0.35;
+      ctx.strokeStyle = comfort ? "#4ecdc4" : "#00f5d4";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(cx, cy, BALL_R + 5 + pulse * 4, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
       return;
     }
 
@@ -516,7 +623,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     // 1. Primary dashed trajectory from cue ball to ghost impact point
     if (preview.valid) {
       ctx.save();
-      ctx.setLineDash([5, 5]);
+      ctx.setLineDash(DASH_AIM);
       ctx.strokeStyle = comfort ? "rgba(238, 242, 246, 0.55)" : "rgba(248, 250, 252, 0.72)";
       ctx.lineWidth = 1.8;
       ctx.beginPath();
@@ -525,7 +632,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
       ctx.stroke();
 
       // Ghost ball outline at impact point
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_SOLID);
       ctx.strokeStyle = comfort ? "rgba(238, 242, 246, 0.45)" : "rgba(0, 245, 212, 0.65)";
       ctx.lineWidth = 1.4;
       ctx.beginPath();
@@ -651,7 +758,6 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
 
   function frame(now) {
     if (destroyed) return;
-    rafId = requestAnimationFrame(frame);
 
     const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
@@ -671,7 +777,7 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
 
     if (feel.hitStopSec <= 0) {
       engine.step(rawDt);
-      processEngineEvents();
+      processEngineEvents(now);
     }
 
     if (bannerTimer > 0) {
@@ -695,43 +801,64 @@ export function mountNeonBilliards(container, { audio, getSettings, onExit, onSc
     drawBanner();
 
     ctx.restore();
+    rafId = requestAnimationFrame(frame);
   }
 
-  // Bind listeners
-  backBtn.addEventListener("click", () => {
-    if (audio) audio.playUiClick(520);
-    if (typeof onExit === "function") onExit();
-  });
+  function onBackClick() {
+    audio?.unlock?.();
+    audio?.playUiClick?.(520);
+    exitToHub();
+  }
+
+  function onOverExitClick() {
+    audio?.unlock?.();
+    audio?.playUiClick?.(520);
+    exitToHub();
+  }
+
+  // Bind listeners (Test 59 zero-pressure: blur cancels active drag/keys without popping pause modal)
+  backBtn.addEventListener("click", onBackClick);
   resetBtn.addEventListener("click", restartGame);
   retryBtn.addEventListener("click", restartGame);
-  overExitBtn.addEventListener("click", () => {
-    if (audio) audio.playUiClick(520);
-    if (typeof onExit === "function") onExit();
-  });
+  overExitBtn.addEventListener("click", onOverExitClick);
 
   canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("lostpointercapture", onPointerCancel);
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("blur", cancelActiveInput);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("resize", resize);
 
   resize();
-  syncHud();
+  syncHud(true);
   rafId = requestAnimationFrame(frame);
 
   return function destroy() {
+    if (destroyed) return;
     destroyed = true;
     cancelAnimationFrame(rafId);
+    rafId = 0;
+    cancelActiveInput();
+    feel.reset();
+    backBtn.removeEventListener("click", onBackClick);
+    resetBtn.removeEventListener("click", restartGame);
+    retryBtn.removeEventListener("click", restartGame);
+    overExitBtn.removeEventListener("click", onOverExitClick);
     canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("lostpointercapture", onPointerCancel);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", cancelActiveInput);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("resize", resize);
     cachedFeltGrad = null;
+    cachedFeltComfort = null;
+    canvasRect = null;
     container.innerHTML = "";
   };
 }
